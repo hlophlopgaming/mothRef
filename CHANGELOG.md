@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.0-alpha.3 — 2026-12-01
+
 - Selecting an image no longer enlarges it. During a drag, the image leans gently in proportion to horizontal pointer speed and settles when the pointer stops.
 
 - Mark images with a star, diamond or colored dot from the context menu or selection bar. Marks move with their images and support undo. The CLI adds `edit --image-mark`. Boards save as schema 13, which requires an updated MothRef to open.
