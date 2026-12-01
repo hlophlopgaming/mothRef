@@ -62,6 +62,14 @@ fn monochrome(rgb: vec3<f32>, tint: vec4<f32>) -> vec3<f32> {
 }
 fn sample_mip(in: Out, level: f32) -> vec4<f32> {
     let size = vec2<f32>(textureDimensions(images, i32(level)));
+    if (in.appearance.w > 0.5 && in.appearance.z < 0.) {
+        // A whole preview maps the image edges to texel edges, giving each
+        // source pixel the same width, including the first and last.
+        let extent = max(vec2(1.), floor(abs(in.region.zw) / exp2(level)));
+        let local = select(in.local, vec2(1.) - in.local, in.region.zw < vec2(0.));
+        let pixel = vec2<i32>(clamp(floor(local * extent), vec2(0.), extent - vec2(1.)));
+        return textureLoad(images, pixel, i32(in.layer), i32(level));
+    }
     var uv: vec2<f32>;
     if (in.appearance.z > 0.5) {
         // Missing tile cells share one continuous base-preview coordinate system.

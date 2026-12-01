@@ -192,6 +192,7 @@ impl App {
             screen,
         );
         let view = texture.texture.create_view(&Default::default());
+        let animation = self.workspace.board.gif.draw_item(item, &gpu.registry);
         gpu.registry.draw(
             &gpu.device,
             &gpu.queue,
@@ -204,7 +205,7 @@ impl App {
                 opacity: self.workspace.board.appearance.images
                     * self.workspace.board.appearance.window,
             },
-            &[item],
+            &[animation.as_ref().unwrap_or(item)],
             camera,
         )?;
         image.window.pre_present_notify();

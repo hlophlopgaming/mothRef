@@ -94,6 +94,7 @@ fn request_priority(
 }
 pub(super) struct Document {
     pub(super) view: View,
+    pub(super) gif: super::gif::Player,
     pub(super) appearance: super::window_mode::Appearance,
     pub(super) motion: super::item_motion::Items,
     ui_id: Uuid,
@@ -156,6 +157,9 @@ pub(super) struct Notices {
     pub(super) pixel_info: Option<moth_platform::export::PixelInfo>,
     /// The last measured color gamut, shown in the Color gamut panel.
     pub(super) gamut: Option<moth_scene::Gamut>,
+    /// A board that could not open because another MothRef process holds it,
+    /// with the path to show in the dialog.
+    pub(super) board_busy: Option<String>,
     pub(super) conversion_prompt: bool,
 }
 /// Where the board lives on disk and where saving, closing and conversion stand.
@@ -218,10 +222,15 @@ impl Document {
         }
     }
     /// Opening a scene recounts once; normal edits maintain the count incrementally.
+    /// Every image joins the player's probe queue, so GIFs on a reopened board
+    /// start playing without being added again.
     pub(super) fn replace_scene(&mut self, scene: Scene) {
         self.image_count = scene.items().filter(|item| item.blob().is_some()).count();
         self.gamut_count = scene.items().filter(|item| item.gamut().is_some()).count();
         self.stroke_count = scene.items().filter(|item| item.stroke().is_some()).count();
+        for item in scene.items().filter(|item| item.blob().is_some()) {
+            self.gif.inserted(item.id);
+        }
         self.scene = scene;
     }
     /// Called only for commands acknowledged by the journal worker.
@@ -249,6 +258,12 @@ impl Document {
                 .or_else(|| self.scene.get(id).cloned())
         });
         let inverse = self.scene.apply(command)?;
+        if image_delta > 0
+            && !self.intake.loading
+            && let Some(id) = id
+        {
+            self.gif.inserted(id);
+        }
         self.image_count = self.image_count.saturating_add_signed(image_delta);
         self.gamut_count = self.gamut_count.saturating_add_signed(gamut_delta);
         self.stroke_count = self.stroke_count.saturating_add_signed(stroke_delta);
@@ -657,6 +672,7 @@ impl Document {
         };
         Ok(Self {
             view: View::default(),
+            gif: super::gif::Player::default(),
             appearance: super::window_mode::Appearance::default(),
             motion: super::item_motion::Items::default(),
             ui_id: Uuid::now_v7(),
@@ -1667,6 +1683,36 @@ mod tests {
         assert_eq!(board.image_count, 1);
         board.replace_scene(Scene::default());
         assert_eq!(board.image_count, 0);
+        drop(board);
+        let _ = std::fs::remove_dir_all(root);
+    }
+    #[test]
+    fn replacing_a_scene_queues_every_image_for_gif_discovery() {
+        let root = std::env::temp_dir().join(format!("mothref-gif-open-{}", Uuid::now_v7()));
+        let mut board = Document::with_storage(
+            Arc::new(moth_platform::DesktopStorage::in_directory(root.clone())),
+            Arc::new(|| {}),
+            false,
+        )
+        .unwrap();
+        let rect = Rect {
+            x: 0.,
+            y: 0.,
+            width: 40.,
+            height: 60.,
+        };
+        let image = Item::image(BlobId::from_bytes([1; 32]), rect, None);
+        let mut opened = Scene::default();
+        opened.apply(Command::Insert(image.clone())).unwrap();
+        opened
+            .apply(Command::Insert(Item::text("note", rect, None)))
+            .unwrap();
+        board.replace_scene(opened);
+        assert_eq!(
+            board.gif.inserted,
+            vec![image.id],
+            "notes are skipped, images join the probe queue"
+        );
         drop(board);
         let _ = std::fs::remove_dir_all(root);
     }

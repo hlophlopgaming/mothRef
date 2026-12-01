@@ -1011,7 +1011,17 @@ fn note_svg(
         } else {
             ("", NoteLine::Plain, paragraph)
         };
-        let line = format!("{indent}{}{body}", style.marker());
+        // shortcut: inline emphasis is flattened for vector export; the markers are
+        // stripped so `**bold**` never leaks into the SVG.
+        let body_plain: String = if item.transform.note_markup {
+            moth_scene::inline_spans(body)
+                .into_iter()
+                .map(|s| s.text)
+                .collect()
+        } else {
+            body.to_owned()
+        };
+        let line = format!("{indent}{}{body_plain}", style.marker());
         let font = size * style.scale();
         let wrapped = if item.transform.note_wrap {
             note_export_lines(&line, font, width, options)?

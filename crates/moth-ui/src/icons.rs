@@ -54,6 +54,10 @@ pub enum Icon {
     Shrink,
     /// Mark an item for later.
     Star,
+    /// A diamond mark.
+    Diamond,
+    /// A solid color dot.
+    Dot,
     /// Stacked layers: the board's tree.
     Layers,
     /// Done, confirmed.
@@ -111,6 +115,16 @@ pub enum Icon {
     NumberedList,
     /// List with checkboxes.
     Checklist,
+    /// Bold inline text.
+    Bold,
+    /// Italic inline text.
+    Italic,
+    /// Underlined inline text.
+    Underline,
+    /// Struck-through inline text.
+    Strike,
+    /// Highlighted inline text.
+    Highlight,
     /// Find boards.
     Search,
     /// Recently used boards.
@@ -369,6 +383,44 @@ pub fn paint(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
             line(&[(2., 11.), (6., 11.), (6., 15.), (2., 15.), (2., 11.)]);
             line(&[(8., 13.), (16., 13.)]);
         }
+        Icon::Bold | Icon::Italic | Icon::Underline | Icon::Strike | Icon::Highlight => {
+            let (letter, family) = match icon {
+                Icon::Bold => ("B", egui::FontFamily::Name("Noto Sans Bold".into())),
+                Icon::Italic => ("I", egui::FontFamily::Name("Noto Sans Italic".into())),
+                _ => ("T", egui::FontFamily::Proportional),
+            };
+            let glyph = |text: &str| {
+                ui.painter().text(
+                    r.center(),
+                    egui::Align2::CENTER_CENTER,
+                    text,
+                    egui::FontId::new(14. * scale, family.clone()),
+                    color,
+                );
+            };
+            match icon {
+                Icon::Underline => {
+                    glyph("U");
+                    line(&[(5., 14.5), (13., 14.5)]);
+                }
+                Icon::Strike => {
+                    glyph("S");
+                    line(&[(4., 9.), (14., 9.)]);
+                }
+                Icon::Highlight => {
+                    ui.painter().rect_filled(
+                        egui::Rect::from_center_size(
+                            r.center(),
+                            egui::vec2(13. * scale, 9. * scale),
+                        ),
+                        egui::CornerRadius::same((2. * scale) as u8),
+                        color.gamma_multiply(0.28),
+                    );
+                    glyph("A");
+                }
+                _ => glyph(letter),
+            }
+        }
         Icon::Check => line(&[(3., 9.5), (7.5, 14.), (15., 4.5)]),
         Icon::OpenExternal => {
             // A frame open at its top-right corner, with an arrow leaving through it.
@@ -380,6 +432,10 @@ pub fn paint(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
             line(&[(2., 6.), (9., 2.5), (16., 6.), (9., 9.5), (2., 6.)]);
             line(&[(2., 9.5), (9., 13.), (16., 9.5)]);
             line(&[(2., 13.), (9., 16.5), (16., 13.)]);
+        }
+        Icon::Diamond => line(&[(9., 2.), (16., 9.), (9., 16.), (2., 9.), (9., 2.)]),
+        Icon::Dot => {
+            ui.painter().circle_filled(r.center(), 5. * scale, color);
         }
         Icon::Star => line(&[
             (9., 1.5),

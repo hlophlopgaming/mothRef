@@ -231,7 +231,7 @@ fn item_json(item: &Item) -> Value {
         "parent":item.parent.map(|id|id.to_string()),"rect":[r.x,r.y,r.width,r.height],
         "bounds":rect_json(moth_scene::footprint(item)),"center":[r.x+r.width/2.,r.y+r.height/2.],
         "transform":{"rotation":t.rotation,"opacity":t.opacity,"grayscale":t.grayscale,"sampling":t.sampling as u8,
-        "note_font_size":t.note_font_size,"note_wrap":t.note_wrap,"note_markup":t.note_markup,"note_kind":t.note_kind.code(),"flip":t.flip,"content_offset":t.content_offset,
+        "note_font_size":t.note_font_size,"note_wrap":t.note_wrap,"note_markup":t.note_markup,"note_kind":t.note_kind.code(),"note_color":t.note_color,"image_mark":t.image_mark.name(),"flip":t.flip,"content_offset":t.content_offset,
         "content_scale":t.content_scale,"content_rotation":t.content_rotation}})
 }
 fn rect_json(rect: Rect) -> [f32; 4] {

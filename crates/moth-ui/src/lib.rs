@@ -35,6 +35,12 @@ pub enum Text {
     GifStep,
     GifVideoMemory,
     GifFailed,
+    GifFastPreview,
+    GifFastPreviewHint,
+    GifAutoplay,
+    GifAutoplayHint,
+    BoardOpenElsewhere,
+    BoardOpenElsewhereBody,
     DrawPen,
     DrawMarker,
     DrawArrow,
@@ -50,6 +56,24 @@ pub enum Text {
     NoteHeading,
     NoteBullet,
     NoteChecklist,
+    NoteBold,
+    NoteItalic,
+    NoteUnderline,
+    NoteStrike,
+    NoteHighlight,
+    NoteColor,
+    ImageMark,
+    ImageMarkStar,
+    ImageMarkDiamond,
+    ImageMarkRemove,
+    NoteColorDefault,
+    NoteColorYellow,
+    NoteColorPink,
+    NoteColorBlue,
+    NoteColorGreen,
+    NoteColorPurple,
+    NoteColorOrange,
+    NoteColorGray,
     NoteFormattingHint,
     NoteTooLong,
     NoteTooLarge,
@@ -1351,6 +1375,24 @@ pub fn theme(ctx: &Context, tokens: &Tokens) {
         ))),
     );
     fonts.font_data.insert(
+        "Noto Sans Bold".into(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            "../fonts/NotoSans-Bold.ttf"
+        ))),
+    );
+    fonts.font_data.insert(
+        "Noto Sans Italic".into(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            "../fonts/NotoSans-Italic.ttf"
+        ))),
+    );
+    fonts.font_data.insert(
+        "Noto Sans Bold Italic".into(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            "../fonts/NotoSans-BoldItalic.ttf"
+        ))),
+    );
+    fonts.font_data.insert(
         "Bricolage Grotesque".into(),
         std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
             "../fonts/BricolageGrotesque-Bold.ttf"
@@ -1367,6 +1409,23 @@ pub fn theme(ctx: &Context, tokens: &Tokens) {
     fonts.families.insert(
         egui::FontFamily::Proportional,
         vec!["Noto Sans".into(), "Hack".into()],
+    );
+    fonts.families.insert(
+        egui::FontFamily::Name("Noto Sans Bold".into()),
+        vec!["Noto Sans Bold".into(), "Noto Sans".into()],
+    );
+    fonts.families.insert(
+        egui::FontFamily::Name("Noto Sans Italic".into()),
+        vec!["Noto Sans Italic".into(), "Noto Sans".into()],
+    );
+    fonts.families.insert(
+        egui::FontFamily::Name("Noto Sans Bold Italic".into()),
+        vec![
+            "Noto Sans Bold Italic".into(),
+            "Noto Sans Bold".into(),
+            "Noto Sans Italic".into(),
+            "Noto Sans".into(),
+        ],
     );
     fonts
         .families

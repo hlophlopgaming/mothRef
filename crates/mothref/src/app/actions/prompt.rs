@@ -22,6 +22,7 @@ impl App {
             DismissRecovery | RestoreRecovery => {
                 !self.workspace.recovery_paths().is_empty() && self.workspace.board.idle()
             }
+            DismissBoardBusy => self.workspace.board.notices.board_busy.is_some(),
             CancelArrange => self.workspace.board.intake.burst.prompt().is_some(),
             _ => {
                 // The added-images toast: its layouts and undo.
@@ -69,6 +70,10 @@ impl App {
             CancelDialog => Intent::CancelDialog,
             DismissRecovery => Intent::DismissRecovery,
             RestoreRecovery => Intent::RestoreRecovery,
+            DismissBoardBusy => {
+                self.workspace.board.notices.board_busy = None;
+                return None;
+            }
             DismissAdded => {
                 self.workspace.finish_added();
                 return None;

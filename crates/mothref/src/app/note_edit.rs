@@ -129,6 +129,58 @@ pub(super) fn format(ctx: &egui::Context, id: egui::Id, editing: &mut Editing, s
     editing.focus = true;
 }
 
+/// Toggles an inline marker around the selection, or inserts an empty pair at the
+/// caret. Keeps egui's selection and undo history, as [`format`] does.
+pub(super) fn format_inline(
+    ctx: &egui::Context,
+    id: egui::Id,
+    editing: &mut Editing,
+    marker: &str,
+) {
+    let state = TextEdit::load_state(ctx, id).unwrap_or_default();
+    let selection = state.cursor.char_range().unwrap_or_default();
+    let before = (selection, editing.draft.clone());
+    let lo = byte(&before.1, selection.primary).min(byte(&before.1, selection.secondary));
+    let hi = byte(&before.1, selection.primary).max(byte(&before.1, selection.secondary));
+    let (replacement, caret_at) = toggle_inline(&before.1, lo, hi, marker);
+    let mut draft = before.1.clone();
+    draft.replace_range(lo..hi, &replacement);
+    if draft.len() > moth_scene::MAX_NOTE_BYTES {
+        return;
+    }
+    editing.draft = draft;
+    let caret = caret(&editing.draft, caret_at);
+    record(
+        ctx,
+        id,
+        state,
+        before,
+        (CCursorRange::one(caret), editing.draft.clone()),
+    );
+    editing.focus = true;
+}
+
+/// The replacement and final caret of an inline toggle; pure so it can be tested.
+fn toggle_inline(text: &str, lo: usize, hi: usize, marker: &str) -> (String, usize) {
+    let unwrap = hi > lo
+        && text[lo..hi].starts_with(marker)
+        && text[lo..hi].ends_with(marker)
+        && hi - lo >= 2 * marker.len();
+    let replacement = if unwrap {
+        text[lo + marker.len()..hi - marker.len()].to_owned()
+    } else {
+        format!("{marker}{}{marker}", &text[lo..hi])
+    };
+    let caret_at = if unwrap {
+        lo + (hi - lo - 2 * marker.len())
+    } else if hi > lo {
+        hi + 2 * marker.len()
+    } else {
+        lo + marker.len()
+    };
+    (replacement, caret_at)
+}
+
 pub(super) fn display_list_markers(text: &str) -> String {
     text.split_inclusive('\n')
         .map(|line| {
@@ -389,5 +441,22 @@ mod tests {
         assert_eq!(text, "  - ёж\n  - лиса\nостальной текст");
         indent(&mut text, selected, true).unwrap();
         assert_eq!(text, "- ёж\n- лиса\nостальной текст");
+    }
+
+    #[test]
+    fn inline_toggle_wraps_unwraps_and_places_the_caret() {
+        // Wrapping a selection puts the caret after the run.
+        let (replacement, caret) = toggle_inline("привет", 0, "привет".len(), "**");
+        assert_eq!(replacement, "**привет**");
+        assert_eq!(caret, "**привет**".len());
+        // Wrapping an empty selection leaves the caret between the markers.
+        let (replacement, caret) = toggle_inline("", 0, 0, "**");
+        assert_eq!(replacement, "****");
+        assert_eq!(caret, 2);
+        // Unwrapping a fully-marked run strips the markers.
+        let marked = "**привет**";
+        let (replacement, caret) = toggle_inline(marked, 0, marked.len(), "**");
+        assert_eq!(replacement, "привет");
+        assert_eq!(caret, "привет".len());
     }
 }

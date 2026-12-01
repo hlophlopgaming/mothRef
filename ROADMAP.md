@@ -339,11 +339,12 @@ Open:
 <details>
 <summary>Done</summary>
 
-- [x] Animated GIFs play on the board with a scrubber, steps of 1, 2, 4 or 5 frames, variable speed and a loop toggle. Copy a frame or drag it onto the board as a still. The CLI can inspect timing, export a frame as PNG or insert it.
+- [x] Animated GIFs start looping when added, keep playing after deselection and follow image smoothing settings. Select a GIF for the scrubber, steps of 1, 2, 4 or 5 frames, variable speed and a loop toggle. Copy a frame or drag it onto the board as a still. The CLI can inspect timing, export a frame as PNG or insert it.
 - [x] Update notice and What’s new. Check GitHub Releases at startup at most once a day, show the version and release notes, and offer Download, Later and Skip this version. Configure startup checks and open the installed version’s release notes in Settings › General.
 - [x] Self-update for Windows portable and Setup, installed macOS bundles, and Linux archives and AppImages. Verify `SHA256SUMS`, retain the previous executable or bundle until first launch, and restore open boards from their files and journals. System packages follow their package manager. Native update qualification is part of the release checklist in [RELEASING.md](docs/RELEASING.md#desktop-updates).
 - [x] Minimap / navigator: board overview with the viewport rectangle; click or drag to move the camera; toggle with a shortcut — shipped early with configurable size, position and opacity (0.1.0-alpha.9–10)
 - [x] Vector annotations: freehand Pen, translucent Marker and Arrow in the bottom toolbar, with color and thickness in Settings › Canvas and navigation. Strokes are editable and exportable, with native `stroke`.
+- [x] Image marks above references: star, diamond or a colored dot via the context menu and image selection bar. Marks persist and support undo and native `edit --image-mark`.
 - [x] Borderless labels, note cards and list cards in Insert. Notes fit their text and support headings, nested bullets, numbers and clickable checklists. The editor continues lists with Enter and changes level with Tab. CLI `note --kind` creates each form.
 - [x] Context-menu point-snapping controls shared by Collect and View: inline spacing, dots only while enabled, both axes, Shift bypass and native `snap-grid`
 - [x] Folder-origin grouping: explicit action and optional automatic grouping on addition, preserved hierarchy, persistent group origins (schema 10), native CLI equivalents; old boards without origin metadata remain unchanged

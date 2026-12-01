@@ -104,6 +104,14 @@ Use `note` with `# Heading`, `- Item`, `1. Item` and `- [ ] Task` for
 formatted cards. Use `--kind label` for a borderless literal label or `--kind list`
 for a list card. JSON takes the optional `kind` field. Text and font-size edits reflow the card. Use `edit --note-markup`
 to enable formatting on a legacy note and `--rect` to specify its frame explicitly.
+A note card's color is set with `--note-color 0..7` on `note` or `edit` (0 is the
+neutral default). Inline emphasis is written as Markdown markers (`**bold**`,
+`*italic*`, `__underline__`, `~~strike~~`, `==highlight==`).
+
+Use `mothref edit BOARD --id ID --image-mark star` to attach a mark above an
+image. Values are `star`, `diamond`, `yellow`, `blue`, `green` and `none` to
+remove it. In JSON, set `transform.image_mark` on `edit` and inspect it with
+`info`.
 
 Create a vector annotation with
 `mothref stroke BOARD --style arrow --point 40,40 --point 160,90`. For freehand or
@@ -113,5 +121,6 @@ JSON uses `{"op":"stroke","style":"arrow","points":[[40,40],[160,90]]}`.
 
 
 For animated references, use `mothref gif-info BOARD --id UUID` to read frame delays.
+Use `mothref edit BOARD --id UUID --sampling 0..3` to set image smoothing during playback.
 Use `mothref gif-frame BOARD frame.png --id UUID --frame 3` to export a composited PNG.
 Omit the PNG filename to add a still to the board. Frame numbers start at 1.

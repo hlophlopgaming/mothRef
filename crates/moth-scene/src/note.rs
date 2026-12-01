@@ -129,6 +129,104 @@ impl NoteLine {
     }
 }
 
+/// Inline style bits carried by a [`NoteSpan`].
+pub mod span {
+    /// Bold, rendered with the bold face.
+    pub const BOLD: u8 = 1;
+    /// Italic, rendered with the italic face.
+    pub const ITALIC: u8 = 2;
+    /// Underlined.
+    pub const UNDERLINE: u8 = 4;
+    /// Struck through.
+    pub const STRIKE: u8 = 8;
+    /// A highlighted background.
+    pub const HIGHLIGHT: u8 = 16;
+}
+
+/// One inline formatting run inside a note line body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoteSpan<'a> {
+    /// Bitmask of [`span`] styles active on this run.
+    pub style: u8,
+    /// The run's text with its markup markers stripped.
+    pub text: &'a str,
+}
+
+/// Markdown markers tested in this order, so `**` wins over `*` and `~~` over `~`.
+const INLINE_MARKERS: [(&str, u8); 5] = [
+    ("**", span::BOLD),
+    ("~~", span::STRIKE),
+    ("__", span::UNDERLINE),
+    ("==", span::HIGHLIGHT),
+    ("*", span::ITALIC),
+];
+
+/// Appends `body[start..end]` as a run with `style`, skipping empty spans.
+fn push_span<'a>(
+    spans: &mut Vec<NoteSpan<'a>>,
+    body: &'a str,
+    style: u8,
+    start: usize,
+    end: usize,
+) {
+    if start < end {
+        spans.push(NoteSpan {
+            style,
+            text: &body[start..end],
+        });
+    }
+}
+
+/// Splits a note line body into inline runs, stripping `**bold**`, `*italic*`,
+/// `~~strike~~`, `__underline__` and `==highlight==` markers. A backslash before a
+/// marker keeps it literal; an unmatched marker stays literal too.
+///
+/// shortcut: markers do not nest across each other — a `*` inside `**…**` stays
+/// literal. Fine for short notes; upgrade to a real tokenizer if rich notes grow.
+pub fn inline_spans(body: &str) -> Vec<NoteSpan<'_>> {
+    let marker_at = |at: usize| {
+        INLINE_MARKERS
+            .iter()
+            .find(|(m, _)| body[at..].starts_with(m))
+            .map(|&(m, b)| (m, b))
+    };
+    let mut spans: Vec<NoteSpan<'_>> = Vec::new();
+    let style = 0u8;
+    let mut run_start = 0usize;
+    let mut i = 0usize;
+    while i < body.len() {
+        if body.as_bytes()[i] == b'\\'
+            && let Some((marker, _)) = marker_at(i + 1)
+        {
+            // An escaped marker is literal text without its backslash.
+            push_span(&mut spans, body, style, run_start, i);
+            run_start = i + 1;
+            i += 1 + marker.len();
+            continue;
+        }
+        let Some((marker, bit)) = marker_at(i) else {
+            i += body[i..].chars().next().unwrap().len_utf8();
+            continue;
+        };
+        let close = body[i + marker.len()..]
+            .find(marker)
+            .map(|at| at + i + marker.len());
+        if let Some(close) = close
+            && !body[i + marker.len()..close].is_empty()
+        {
+            push_span(&mut spans, body, style, run_start, i);
+            push_span(&mut spans, body, style ^ bit, i + marker.len(), close);
+            run_start = close + marker.len();
+            i = run_start;
+            continue;
+        }
+        // No closing marker (or an empty run): keep the marker as literal text.
+        i += marker.len();
+    }
+    push_span(&mut spans, body, style, run_start, body.len());
+    spans
+}
+
 /// Interior space in board units between a note's content and its frame.
 pub fn note_padding(font_size: f32) -> f32 {
     font_size / 4.
@@ -157,5 +255,32 @@ mod tests {
             NoteLine::parse(r"\- literal"),
             ("", NoteLine::Plain, "- literal")
         );
+    }
+
+    #[test]
+    fn inline_spans_strip_markers_and_keep_literal_text() {
+        use span::{BOLD, HIGHLIGHT, ITALIC, STRIKE, UNDERLINE};
+        let run = |style, text| NoteSpan { style, text };
+        assert_eq!(
+            inline_spans("a **bold** b"),
+            vec![run(0, "a "), run(BOLD, "bold"), run(0, " b")]
+        );
+        assert_eq!(
+            inline_spans("*it* __u__ ~~s~~ ==h=="),
+            vec![
+                run(ITALIC, "it"),
+                run(0, " "),
+                run(UNDERLINE, "u"),
+                run(0, " "),
+                run(STRIKE, "s"),
+                run(0, " "),
+                run(HIGHLIGHT, "h"),
+            ]
+        );
+        // An unmatched marker and an escaped marker stay literal.
+        assert_eq!(inline_spans("2 * 3"), vec![run(0, "2 * 3")]);
+        assert_eq!(inline_spans(r"a \* b"), vec![run(0, "a "), run(0, "* b")]);
+        // Empty emphasis is literal.
+        assert_eq!(inline_spans("**"), vec![run(0, "**")]);
     }
 }

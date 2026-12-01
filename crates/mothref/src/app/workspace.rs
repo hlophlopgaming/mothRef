@@ -843,6 +843,11 @@ impl Workspace {
                         }
                         self.finish_added();
                         self.board.file.restoring = None;
+                        // An open refused by another process gets a dialog instead
+                        // of the notice; capture the path before loading clears it.
+                        let busy = (e == "This board is already open in another process.")
+                            .then(|| self.board.file.path.clone())
+                            .filter(|path| !path.is_empty());
                         if self.board.intake.loading {
                             self.board.file.restart_journal = None;
                             self.board.intake.loading = false;
@@ -850,7 +855,11 @@ impl Workspace {
                             self.board.file.path.clear();
                             self.board.file.dirty = !self.board.scene.is_empty();
                         }
-                        self.board.notices.message = e.into();
+                        if let Some(path) = busy {
+                            self.board.notices.board_busy = Some(path);
+                        } else {
+                            self.board.notices.message = e.into();
+                        }
                         self.board.file.close_after_save = false;
                     }
                     _ => {}

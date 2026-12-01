@@ -2,7 +2,7 @@
 //! Playback keeps a compositor and a preview while decoding successive frames.
 
 use moth_format::{Handle, ReadSeek, Storage};
-use moth_io::{ImageFormat, content_hash, gif_animation};
+use moth_io::{content_hash, gif_animation};
 use std::{
     borrow::Cow,
     io::{self, Cursor, Write},
@@ -56,7 +56,7 @@ fn gif_preview_memory_stays_bounded_across_frames() {
     let mut preview = None;
     for index in 0..frames {
         let frame = reader.frame(&original, Handle(0), index).unwrap();
-        preview = Some(gif_animation::preview(frame, key, ImageFormat::Rgba8));
+        preview = Some(gif_animation::preview(frame, key, 512, false));
     }
     std::hint::black_box(preview);
     let stats = dhat::HeapStats::get();

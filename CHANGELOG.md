@@ -2,7 +2,18 @@
 
 ## Unreleased
 
-- Select an animated GIF to show playback controls directly on the image. Play or pause it, scrub and step through frames, adjust playback speed or loop it. Copy a full-resolution frame or drag it onto the board as a still image. The CLI adds `gif-info` and `gif-frame`.
+- Selecting an image no longer enlarges it. During a drag, the image leans gently in proportion to horizontal pointer speed and settles when the pointer stops.
+
+- Mark images with a star, diamond or colored dot from the context menu or selection bar. Marks move with their images and support undo. The CLI adds `edit --image-mark`. Boards save as schema 13, which requires an updated MothRef to open.
+
+- Notes support inline formatting: bold, italic, underline, strikethrough and highlight. Type Markdown-style markers (`**bold**`, `*italic*`, `__underline__`, `~~strike~~`, `==highlight==`) or use the toolbar buttons and Ctrl/⌘+B, I, U, Shift+X, Shift+H while editing. Note cards get a soft drop shadow and a folded corner, like a sticky note.
+- Give a note a pastel card color from the selection bar or context menu (yellow, pink, blue, green, purple, orange, gray, or the neutral default). The CLI adds `note-color` to `note` and `edit`.
+- Animated GIFs start looping when added and keep playing after deselection. They follow the image smoothing setting during playback. Select a GIF to pause, scrub, step, adjust speed or toggle looping. Copy a full-resolution frame or drag it onto the board as a still image. The CLI adds `gif-info` and `gif-frame`.
+- GIFs on a reopened board start playing on their own, not only freshly added ones. Settings › Performance adds "Play GIFs automatically" and "Fast GIF previews" (nearest-neighbor downsampling instead of the parallel area average).
+- Opening a board that is already open in another MothRef window shows a dialog explaining the protection instead of a bare notice.
+- GIF playback follows the file's frame timing under decode load. Sharp Pixels preserves source colors at every available preview level, and short, small GIFs reuse their frames from a bounded video-memory budget.
+- Short GIFs build their playback cache in one sequential decode pass, so large boards spend less time rereading earlier frames.
+- Many GIFs animate at once without stuttering: each keeps its own decoder within a bounded memory budget, and frame decoding spreads across several threads so batches no longer wait on one decode. Zooming out reuses the resident frame pyramid instead of re-decoding it.
 - Check for updates at startup in standalone release builds. Download and install verified Windows, macOS and Linux updates from the app, with open boards restored after restart.
 - The What’s new window displays the release notes from GitHub before installation and after a successful update. Open the installed version’s notes from Settings › General.
 

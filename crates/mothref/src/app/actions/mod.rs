@@ -38,8 +38,10 @@ pub(super) fn area(action: Action) -> Area {
     use Action::*;
     match action {
         SaveAndClose | Discard | KeepOpen | CancelDialog | ContinueConversion | SaveConversion
-        | DismissRecovery | RestoreRecovery | CancelArrange | AddedHorizontal | AddedVertical
-        | AddedGrid | AddedOptimal | UndoAdded | DismissAdded => Area::Prompt,
+        | DismissRecovery | RestoreRecovery | DismissBoardBusy | CancelArrange
+        | AddedHorizontal | AddedVertical | AddedGrid | AddedOptimal | UndoAdded | DismissAdded => {
+            Area::Prompt
+        }
         Palette | Shortcuts | BindingSettings | Settings | New | Open | Images | Save | Library
         | CloseTab | NextTab | CloseWindow | ClearDiskCache | ShellIntegration | OpenBackup
         | UpdateDownload | UpdateInstall | UpdateLater | UpdateSkip | UpdateWhatsNew
@@ -57,8 +59,11 @@ pub(super) fn area(action: Action) -> Area {
         | BringFront | SendBack | BringForward | SendBackward | EditItem | ApplyItem
         | CancelItem | ResetRotation | ResetFlip | ResetScale | NormalizeScale
         | SamplingDefault | SamplingSmooth | SamplingNearest | SamplingAutomatic | NoteHeading
-        | NoteBullet | NoteNumbered | NoteChecklist | SaveNoteDraft | CancelNoteDraft
-        | AddLabel | AddList => Area::Edit,
+        | NoteBullet | NoteNumbered | NoteChecklist | NoteBold | NoteItalic | NoteUnderline
+        | NoteStrike | NoteHighlight | NoteColorDefault | NoteColorYellow | NoteColorPink
+        | NoteColorBlue | NoteColorGreen | NoteColorPurple | NoteColorOrange | NoteColorGray
+        | SaveNoteDraft | CancelNoteDraft | AddLabel | AddList | MarkStar | MarkDiamond
+        | MarkYellow | MarkBlue | MarkGreen | MarkRemove => Area::Edit,
         GroupOrigin | Group | Ungroup | EnterGroup | RenameGroup | GroupNeutral | GroupSage
         | GroupAmber | GroupSky | GroupWing | GroupLilac | GroupCustom | ApplyGroupColor
         | CancelGroupColor => Area::Group,
@@ -97,11 +102,12 @@ pub(super) fn gate(action: Action) -> Gate {
     use Action::*;
     match action {
         SaveAndClose | Discard | KeepOpen | CancelDialog | ContinueConversion | SaveConversion
-        | DismissRecovery | RestoreRecovery | CancelArrange | AddedHorizontal | AddedVertical
-        | AddedGrid | AddedOptimal | UndoAdded | DismissAdded | CancelGroupColor | NoteHeading
-        | NoteBullet | NoteNumbered | NoteChecklist | SaveNoteDraft | CancelNoteDraft
-        | UpdateDownload | UpdateInstall | UpdateLater | UpdateSkip | UpdateWhatsNew
-        | UpdateShowOffer => Gate::None,
+        | DismissRecovery | RestoreRecovery | DismissBoardBusy | CancelArrange
+        | AddedHorizontal | AddedVertical | AddedGrid | AddedOptimal | UndoAdded | DismissAdded
+        | CancelGroupColor | NoteHeading | NoteBullet | NoteNumbered | NoteChecklist | NoteBold
+        | NoteItalic | NoteUnderline | NoteStrike | NoteHighlight | SaveNoteDraft
+        | CancelNoteDraft | UpdateDownload | UpdateInstall | UpdateLater | UpdateSkip
+        | UpdateWhatsNew | UpdateShowOffer => Gate::None,
         Layers | DrawingSession | ClickThrough => Gate::NoSession,
         GifPlay | GifPrevious | GifNext | GifLoop | GifCopy | GifAdd => Gate::Board,
         Palette | BindingSettings | Shortcuts | Settings | CloseWindow | New | Open | Images
@@ -131,7 +137,9 @@ pub(super) fn gate(action: Action) -> Gate {
         | DuplicateDrag | PanDrag | PanSpaceDrag | PanAltDrag | ZoomDrag | GamutRefresh
         | GamutWindows | GamutCells | GamutShares | GamutSortShare | GamutSortWarm
         | GamutSortLight | GamutSortHue | GamutSortSaturation | DrawPen | DrawMarker
-        | DrawArrow => Gate::Ready,
+        | NoteColorDefault | NoteColorYellow | NoteColorPink | NoteColorBlue | NoteColorGreen
+        | NoteColorPurple | NoteColorOrange | NoteColorGray | DrawArrow | MarkStar
+        | MarkDiamond | MarkYellow | MarkBlue | MarkGreen | MarkRemove => Gate::Ready,
     }
 }
 impl App {

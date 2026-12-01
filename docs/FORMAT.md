@@ -1,4 +1,4 @@
-# MothRef format, schema 11
+# MothRef format, schema 13
 
 All integers and IEEE-754 f32 coordinates are little-endian. Core readers accept
 seekable byte streams and never open a path. From schema 9 an image may carry its
@@ -7,12 +7,16 @@ as opaque metadata, see decision 0027. Schema 1 is the
 first persistent format; there is no schema 0 board to migrate. Schema 2 adds item
 content transforms; schema 3 adds text notes; schema 4 adds appearance and source
 filenames; schema 5 adds image sampling and fixed-width note metrics; schema 6 adds
-nested groups; schema 7 adds the board preview record; schema 8 adds custom RGB group colors; schema 9 adds image sources and color gamut cards. Schema 10 adds automatic group origins. Schema 11 adds vector annotations and formatted notes. The reader keeps the schema 1–10 record layouts, so every older board and journal still opens: a schema 1 insert
-carries no transform and migrates to the identity transform. Future schemas must
-retain both readers and provide explicit migrations.
+nested groups; schema 7 adds the board preview record; schema 8 adds custom RGB
+group colors; schema 9 adds image sources and color gamut cards. Schema 10 adds
+automatic group origins. Schema 11 adds vector annotations and formatted notes.
+Schema 12 adds note card colors. Schema 13 adds image marks. The reader keeps
+the older record layouts, so older boards and journals still open. A schema 1
+insert carries no transform and migrates to the identity transform. Future
+schemas must retain those readers and provide explicit migrations.
 
-The 16-byte header is `MOTH`, u32 schema version `11`, then eight zero bytes.
-Readers accept versions 1 through 11 and reject every other version. Every record
+The 16-byte header is `MOTH`, u32 schema version `13`, then eight zero bytes.
+Readers accept versions 1 through 13 and reject every other version. Every record
 consists of a payload followed by a 96-byte footer:
 
 | Footer offset | Size | Meaning |
@@ -77,9 +81,9 @@ Frozen migration fixtures are `corpus/moth/v1.moth` through `v4.moth`.
 Schema 5 writes tags `11` (image insert), `12` (note insert) and `13`
 (SetTransform). Its transform is 32 bytes: the existing 26 bytes followed by
 u8 sampling (`0` inherit canvas preference, `1` smooth, `2` nearest neighbor,
-`3` automatic), f32 note font size in world units, and u8 note wrapping (`0`/`1`).
+`3` automatic), f32 note font size in world units, and a u8 whose low bit stores note wrapping. From schema 13 its upper bits store the image mark.
 The font size must be finite in `[0, 1e9]`; wrapping requires a positive font size.
-Unknown sampling codes and non-boolean wrap flags are rejected. Image tag `11`
+Unknown sampling and image mark codes are rejected. Image tag `11`
 stores the filename length at offset 97; note tag `12` stores it immediately after
 the transform. Tag `13` is 49 bytes total. Appearance resets preserve sampling.
 
@@ -296,3 +300,23 @@ A leading backslash escapes a formatting prefix. Bits 3–4 store the presentati
 Schema 10 and earlier use plain text and the note card presentation. The next save of an older board uses atomic compaction and writes schema 11.
 The frozen schema-10 fixture stays readable. Schema 11 includes grouped and loose
 strokes and a formatted note in `corpus/moth/v11.moth`.
+
+## Migration 11 → 12: note card colors
+
+Bits 5–7 of the transform flag byte store a note's card color (0–7). Code 0 is the
+neutral default; codes 1–7 map to the theme's pastel swatches and render with the
+same translucency as the default card. The record size is unchanged, so every
+schema-11 tag keeps its layout; older files simply read these bits as 0 (neutral).
+The next save of an older board uses atomic compaction and writes schema 12. The
+frozen schema-11 fixture stays readable, and `corpus/moth/v12.moth` holds a colored
+note.
+
+## Migration 12 → 13: image marks
+
+Bit 0 of the final transform byte still stores note wrapping. The upper bits
+store the image mark code: 0 (none), 1 (star), 2 (diamond), 3 (yellow dot),
+4 (blue dot), 5 (green dot). Other codes are reserved. Only images can carry
+a nonzero mark. Schema 12 and earlier used 0 or 1 for the entire byte, so they
+read with no mark and keep their original wrapping and note colors. The next
+save uses atomic compaction to update the header. The schema-12 fixture stays
+frozen, and `corpus/moth/v13.moth` includes a marked image.

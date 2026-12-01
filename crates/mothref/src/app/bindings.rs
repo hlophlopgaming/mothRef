@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! One bounded action inventory for dispatch, persisted chords and every shortcut label.
 use egui::Key;
-use moth_ui::Text;
+use moth_scene::ImageMark;
+use moth_ui::{Text, icons::Icon};
 use std::collections::{BTreeMap, HashSet};
 
 macro_rules! actions {
@@ -125,6 +126,7 @@ actions! {
     SaveConversion, SaveAsMoth, "", Some(moth_ui::icons::Icon::Save);
     DismissRecovery, DiscardRecovery, "", None;
     RestoreRecovery, RestoreRecovery, "", None;
+    DismissBoardBusy, Close, "", None;
     CancelArrange, Cancel, "", None;
     AddedHorizontal, Horizontal, "", Some(moth_ui::icons::Icon::ArrangeHorizontal);
     AddedVertical, Vertical, "", Some(moth_ui::icons::Icon::ArrangeVertical);
@@ -206,6 +208,25 @@ actions! {
     NoteBullet, NoteBullet, "", Some(moth_ui::icons::Icon::List);
     NoteNumbered, NoteNumbered, "", Some(moth_ui::icons::Icon::NumberedList);
     NoteChecklist, NoteChecklist, "", Some(moth_ui::icons::Icon::Checklist);
+    NoteBold, NoteBold, "Cmd+B", Some(moth_ui::icons::Icon::Bold);
+    NoteItalic, NoteItalic, "Cmd+I", Some(moth_ui::icons::Icon::Italic);
+    NoteUnderline, NoteUnderline, "Cmd+U", Some(moth_ui::icons::Icon::Underline);
+    NoteStrike, NoteStrike, "Cmd+Shift+X", Some(moth_ui::icons::Icon::Strike);
+    NoteHighlight, NoteHighlight, "Cmd+Shift+H", Some(moth_ui::icons::Icon::Highlight);
+    NoteColorDefault, NoteColorDefault, "", None;
+    NoteColorYellow, NoteColorYellow, "", None;
+    NoteColorPink, NoteColorPink, "", None;
+    NoteColorBlue, NoteColorBlue, "", None;
+    NoteColorGreen, NoteColorGreen, "", None;
+    NoteColorPurple, NoteColorPurple, "", None;
+    NoteColorOrange, NoteColorOrange, "", None;
+    NoteColorGray, NoteColorGray, "", None;
+    MarkStar, ImageMarkStar, "", Some(Icon::Star);
+    MarkDiamond, ImageMarkDiamond, "", Some(Icon::Diamond);
+    MarkYellow, NoteColorYellow, "", Some(Icon::Dot);
+    MarkBlue, NoteColorBlue, "", Some(Icon::Dot);
+    MarkGreen, NoteColorGreen, "", Some(Icon::Dot);
+    MarkRemove, ImageMarkRemove, "", Some(Icon::Close);
     SaveNoteDraft, Save, "Cmd+Enter", Some(moth_ui::icons::Icon::Check);
     CancelNoteDraft, Cancel, "", Some(moth_ui::icons::Icon::Close);
     DrawPen, DrawPen, "", Some(moth_ui::icons::Icon::Pen);
@@ -221,6 +242,31 @@ pub(super) const GROUP_COLORS: [Action; moth_scene::GROUP_COLORS as usize] = [
     Action::GroupSky,
     Action::GroupWing,
     Action::GroupLilac,
+];
+impl Action {
+    pub fn image_mark(self) -> Option<ImageMark> {
+        Some(match self {
+            Self::MarkStar => ImageMark::Star,
+            Self::MarkDiamond => ImageMark::Diamond,
+            Self::MarkYellow => ImageMark::Yellow,
+            Self::MarkBlue => ImageMark::Blue,
+            Self::MarkGreen => ImageMark::Green,
+            Self::MarkRemove => ImageMark::None,
+            _ => return None,
+        })
+    }
+}
+
+/// Note card swatches in palette-code order, starting with the neutral default.
+pub(super) const NOTE_COLORS: [Action; moth_scene::NOTE_COLORS as usize] = [
+    Action::NoteColorDefault,
+    Action::NoteColorYellow,
+    Action::NoteColorPink,
+    Action::NoteColorBlue,
+    Action::NoteColorGreen,
+    Action::NoteColorPurple,
+    Action::NoteColorOrange,
+    Action::NoteColorGray,
 ];
 impl Action {
     pub fn pan_direction(self) -> Option<[f32; 2]> {

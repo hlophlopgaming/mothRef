@@ -12,6 +12,12 @@
   copied unchanged from the Arch Linux `noto-fonts` package (font version 2.015). SIL Open Font License 1.1,
   reproduced in `crates/moth-ui/fonts/LICENSE-Noto.txt`.
 
+- `crates/moth-ui/fonts/NotoSans-Bold.ttf`, `NotoSans-Italic.ttf`,
+  `NotoSans-BoldItalic.ttf`: static instances of Noto Sans (font version 2.015),
+  Copyright 2022 The Noto Project Authors; copied unchanged from the
+  `notofonts/notofonts.github.io` repository (`fonts/NotoSans/hinted/ttf/`). SIL
+  Open Font License 1.1, reproduced in `crates/moth-ui/fonts/LICENSE-Noto.txt`.
+
 - `crates/moth-ui/fonts/BricolageGrotesque-Bold.ttf`: Copyright 2022 The
   Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage).
   SIL Open Font License 1.1, reproduced in `crates/moth-ui/fonts/LICENSE-Bricolage.txt`.

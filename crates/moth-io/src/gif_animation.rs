@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Bounded timing inspection and sequential compositing for animated GIFs.
-use crate::{DecodeError, Decoded, ImageFormat};
+use crate::{DecodeError, Decoded};
 use image::{AnimationDecoder, Frames, ImageDecoder, RgbaImage};
 use moth_format::{Handle, Storage};
 use std::{
@@ -11,7 +11,15 @@ use std::{
 
 const MAX_FRAMES: usize = 10_000;
 const MAX_PIXELS: u64 = 16 * 1024 * 1024;
-const PREVIEW_SIDE: u32 = 512;
+
+fn frame_delay(milliseconds: u32) -> Duration {
+    // Common GIF viewers treat absent or single-tick delays as 100 ms.
+    Duration::from_millis(u64::from(if milliseconds <= 10 {
+        100
+    } else {
+        milliseconds
+    }))
+}
 
 fn source(
     storage: &dyn Storage,
@@ -66,13 +74,7 @@ pub fn timeline(
             if delays.len() == MAX_FRAMES || frame.width == 0 || frame.height == 0 {
                 return Err(DecodeError::Budget);
             }
-            // Common GIF viewers treat absent or single-tick delays as 100 ms.
-            let delay = if frame.delay <= 1 {
-                100
-            } else {
-                u64::from(frame.delay) * 10
-            };
-            delays.push(Duration::from_millis(delay));
+            delays.push(frame_delay(u32::from(frame.delay) * 10));
         }
         if delays.len() < 2 {
             return Ok(None);
@@ -137,33 +139,79 @@ impl Reader {
     }
 }
 
-/// Keeps preview uploads inexpensive and separate from the full-resolution still used for capture.
-/// The caller supplies a transient texture identity independent of the original.
-pub fn preview(frame: RgbaImage, key: blake3::Hash, format: ImageFormat) -> Decoded {
+/// Builds an uncompressed viewport preview. Live frames bypass BC7 encoding, and
+/// nearest-neighbor downsampling preserves sharp texels when the source is larger.
+pub fn preview(frame: RgbaImage, key: blake3::Hash, side: u32, sharp: bool) -> Decoded {
     let [w, h] = [frame.width(), frame.height()];
     let longer = w.max(h);
-    let frame = if longer > PREVIEW_SIDE {
-        image::imageops::thumbnail(
+    let side = side.clamp(1, crate::MAX_SIDE);
+    let downsample = |frame: &RgbaImage, w, h| {
+        if sharp {
+            image::imageops::resize(frame, w, h, image::imageops::FilterType::Nearest)
+        } else if u64::from(frame.width()) * u64::from(frame.height()) > 256 * 256 {
+            // The first, large downscale dominates: run it across the rayon pool.
+            box_downsample(frame, w, h)
+        } else {
+            image::imageops::thumbnail(frame, w, h)
+        }
+    };
+    let frame = if longer > side {
+        downsample(
             &frame,
-            (w * PREVIEW_SIDE / longer).max(1),
-            (h * PREVIEW_SIDE / longer).max(1),
+            (w * side / longer).max(1),
+            (h * side / longer).max(1),
         )
     } else {
         frame
     };
-    // BC7 cannot represent a mip thinner than a block. The registry still sees
-    // the original aspect through the item's geometry.
-    let frame = if format == ImageFormat::Bc7 && (frame.width() < 4 || frame.height() < 4) {
-        image::imageops::resize(
-            &frame,
-            frame.width().max(4),
-            frame.height().max(4),
-            image::imageops::FilterType::Nearest,
-        )
-    } else {
-        frame
-    };
-    crate::apply_format(format, crate::pyramid(frame, key, [w, h]))
+    crate::pyramid_with(frame, key, [w, h], downsample)
+}
+
+/// Parallel integer area average for playback frames. Each output row sums its
+/// source rows into u32 accumulators and slides a window horizontally; rows run
+/// on the rayon pool, so one large frame spreads across cores. Tiled windows
+/// replace thumbnail's fractional edges: every source pixel counts exactly once.
+fn box_downsample(image: &RgbaImage, width: u32, height: u32) -> RgbaImage {
+    use rayon::prelude::*;
+    let (src_w, src_h) = image.dimensions();
+    debug_assert!(width >= 1 && height >= 1);
+    let source = image.as_raw();
+    let mut out = vec![0u8; width as usize * height as usize * 4];
+    out.par_chunks_mut(width as usize * 4)
+        .enumerate()
+        .for_each(|(oy, out_row)| {
+            let oy = oy as u64;
+            let bottom = oy * u64::from(src_h) / u64::from(height);
+            let top = ((oy + 1) * u64::from(src_h) / u64::from(height)).max(bottom + 1);
+            // Sum this output row's source rows into per-column accumulators.
+            let mut sums = vec![0u32; src_w as usize * 4];
+            for y in bottom..top {
+                let start = y as usize * src_w as usize * 4;
+                let row = &source[start..start + src_w as usize * 4];
+                for (sum, &pixel) in sums.iter_mut().zip(row) {
+                    *sum += u32::from(pixel);
+                }
+            }
+            // The windows tile the row, so averaging whole columns is exact.
+            for ox in 0..u64::from(width) {
+                let left = ox * u64::from(src_w) / u64::from(width);
+                let right = ((ox + 1) * u64::from(src_w) / u64::from(width)).max(left + 1);
+                let mut acc = [0u32; 4];
+                for x in left..right {
+                    let sum = &sums[x as usize * 4..][..4];
+                    acc[0] += sum[0];
+                    acc[1] += sum[1];
+                    acc[2] += sum[2];
+                    acc[3] += sum[3];
+                }
+                let divisor = (top - bottom) * (right - left);
+                let out = &mut out_row[ox as usize * 4..][..4];
+                for channel in 0..4 {
+                    out[channel] = (u64::from(acc[channel]) / divisor) as u8;
+                }
+            }
+        });
+    RgbaImage::from_raw(width, height, out).expect("preview dimensions and bytes agree")
 }
 
 #[cfg(test)]
@@ -185,6 +233,26 @@ mod tests {
         fn sync(&self, _: Handle) -> io::Result<()> {
             Err(io::ErrorKind::Unsupported.into())
         }
+    }
+
+    #[test]
+    fn sharp_preview_preserves_source_colors_in_every_mip() {
+        let frame = RgbaImage::from_fn(768, 2, |x, _| {
+            let value = if x % 2 == 0 { 0 } else { 255 };
+            image::Rgba([value, value, value, 255])
+        });
+        let key = crate::content_hash(b"stripes");
+        let sharp = preview(frame.clone(), key, 1024, true);
+        assert_eq!(sharp.mips[0].width, 768);
+        assert_eq!(sharp.mips[0].bytes, frame.as_raw().as_slice());
+        assert!(
+            sharp
+                .mips
+                .iter()
+                .all(|mip| mip.bytes.iter().all(|&b| b == 0 || b == 255))
+        );
+        let smooth = preview(frame, key, 1024, false);
+        assert!(smooth.mips[1].bytes.iter().any(|&b| b != 0 && b != 255));
     }
 
     #[test]
@@ -213,5 +281,25 @@ mod tests {
             [red, green, red]
         );
         assert!(reader.frame(&original, handle, 4).is_err());
+    }
+
+    #[test]
+    fn box_downsample_averages_whole_source_windows() {
+        let frame = RgbaImage::from_fn(4, 4, |x, y| {
+            image::Rgba([x as u8 * 16, y as u8 * 16, 0, 255])
+        });
+        let half = box_downsample(&frame, 2, 2);
+        assert_eq!(half.get_pixel(0, 0).0, [8, 8, 0, 255]);
+        assert_eq!(half.get_pixel(1, 0).0, [40, 8, 0, 255]);
+        assert_eq!(half.get_pixel(0, 1).0, [8, 40, 0, 255]);
+        assert_eq!(half.get_pixel(1, 1).0, [40, 40, 0, 255]);
+
+        // A uniform frame keeps its color at any size; odd ratios tile without seams.
+        let flat = RgbaImage::from_pixel(31, 17, image::Rgba([11, 22, 33, 44]));
+        let small = box_downsample(&flat, 8, 4);
+        assert!(small.pixels().all(|pixel| pixel.0 == [11, 22, 33, 44]));
+        // One output pixel averages every source pixel.
+        let one = box_downsample(&flat, 1, 1);
+        assert_eq!(one.get_pixel(0, 0).0, [11, 22, 33, 44]);
     }
 }

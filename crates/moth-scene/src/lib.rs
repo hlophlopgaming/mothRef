@@ -6,7 +6,7 @@ use rstar::{AABB, RTree, RTreeObject};
 use std::collections::{BTreeSet, HashMap};
 pub use uuid::Uuid;
 mod note;
-pub use note::{NoteKind, NoteLine, note_padding};
+pub use note::{NoteKind, NoteLine, NoteSpan, inline_spans, note_padding, span};
 mod stroke;
 pub use stroke::{MAX_STROKE_POINTS, Stroke, StrokeStyle};
 
@@ -221,6 +221,9 @@ impl Group {
 /// Note font size in world units; the renderer and the UI share it so measured
 /// note frames match what is drawn.
 pub const NOTE_FONT_SIZE: f32 = 24.0;
+/// Number of note card colors; code 0 is the neutral default, 1..NOTE_COLORS-1 are
+/// the theme's pastel swatches.
+pub const NOTE_COLORS: u8 = 8;
 /// Estimates a note's frame from its text, so importers can size notes without
 /// a font. shortcut: assumes an average glyph advance of `0.6em`; the UI
 /// re-measures with the real font when a note is created or edited.
@@ -336,6 +339,54 @@ impl Sampling {
         }
     }
 }
+/// A single visual mark attached to an image's frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ImageMark {
+    /// The image has no mark.
+    #[default]
+    None = 0,
+    /// An outlined star.
+    Star = 1,
+    /// An outlined diamond.
+    Diamond = 2,
+    /// A yellow dot.
+    Yellow = 3,
+    /// A blue dot.
+    Blue = 4,
+    /// A green dot.
+    Green = 5,
+}
+
+impl ImageMark {
+    /// All mark choices in persisted code order.
+    pub const ALL: [Self; 6] = [
+        Self::None,
+        Self::Star,
+        Self::Diamond,
+        Self::Yellow,
+        Self::Blue,
+        Self::Green,
+    ];
+
+    /// Rejects unassigned or reserved persisted codes.
+    pub fn from_code(code: u8) -> Option<Self> {
+        Self::ALL.get(usize::from(code)).copied()
+    }
+
+    /// Stable name shared by the CLI and the native agent protocol.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Star => "star",
+            Self::Diamond => "diamond",
+            Self::Yellow => "yellow",
+            Self::Blue => "blue",
+            Self::Green => "green",
+        }
+    }
+}
+
 /// How item content sits inside its frame, plus the frame's own rotation.
 /// Content stays clipped by the frame, so scaling never grows an item's footprint.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -356,6 +407,10 @@ pub struct Transform {
     pub note_markup: bool,
     /// Presentation of a text item.
     pub note_kind: NoteKind,
+    /// Card color of a text item: `0` is the neutral default, `1..` a theme swatch.
+    pub note_color: u8,
+    /// A canvas mark attached to an image, independent of its pixel content.
+    pub image_mark: ImageMark,
     /// Mirrors content horizontally, then vertically, before `content_rotation`.
     pub flip: [bool; 2],
     /// Pans content inside the frame, in frame widths and heights.
@@ -376,6 +431,8 @@ impl Default for Transform {
             note_wrap: false,
             note_markup: false,
             note_kind: NoteKind::Card,
+            note_color: 0,
+            image_mark: ImageMark::None,
             flip: [false; 2],
             content_offset: [0.0; 2],
             content_scale: 1.0,
@@ -394,6 +451,8 @@ impl Transform {
             note_wrap: self.note_wrap,
             note_markup: self.note_markup,
             note_kind: self.note_kind,
+            note_color: self.note_color,
+            image_mark: self.image_mark,
             ..Self::default()
         }
     }
@@ -413,6 +472,7 @@ impl Transform {
             && self.note_font_size.is_finite()
             && (0.0..=1e9).contains(&self.note_font_size)
             && (!self.note_wrap || self.note_font_size > 0.)
+            && self.note_color < NOTE_COLORS
             && self.opacity.is_finite()
             && (0.0..=1.0).contains(&self.opacity)
     }
@@ -821,6 +881,7 @@ impl Scene {
             Command::Insert(item) => {
                 if !item.rect.valid()
                     || !item.transform.valid()
+                    || (item.transform.image_mark != ImageMark::None && item.blob().is_none())
                     || item.id.get_version_num() != 7
                     || item.name.len() > 1024
                     || item.note().is_some_and(|text| text.len() > MAX_NOTE_BYTES)
@@ -912,7 +973,9 @@ impl Scene {
                     return Err(SceneError::Invalid);
                 }
                 let item = self.items.get(&id).ok_or(SceneError::Missing)?;
-                if item.is_group() && transform != Transform::default() {
+                if (item.is_group() && transform != Transform::default())
+                    || (transform.image_mark != ImageMark::None && item.blob().is_none())
+                {
                     return Err(SceneError::Invalid);
                 }
                 let old = item.transform;
@@ -1298,12 +1361,12 @@ mod tests {
         assert_eq!(scene.bounds(), None);
     }
     proptest! {
-     #[test] fn apply_undo_identity(x in -10000f32..10000., y in -10000f32..10000., w in 1f32..4096., h in 1f32..4096., rot in -10f32..10., scale in 0.01f32..100., dx in -10f32..10., dy in -10f32..10., opacity in 0f32..=1., grayscale in any::<bool>(), sampling in 0u8..4, note_font_size in 1f32..200., note_wrap in any::<bool>()) {
+     #[test] fn apply_undo_identity(x in -10000f32..10000., y in -10000f32..10000., w in 1f32..4096., h in 1f32..4096., rot in -10f32..10., scale in 0.01f32..100., dx in -10f32..10., dy in -10f32..10., opacity in 0f32..=1., grayscale in any::<bool>(), sampling in 0u8..4, note_font_size in 1f32..200., note_wrap in any::<bool>(), note_color in 0u8..NOTE_COLORS, mark in 0..ImageMark::ALL.len()) {
       let mut scene=Scene::default(); let item=Item::image(blake3::hash(b"image"),Rect{x,y,width:w,height:h},None);
       let id=item.id; let inverse=scene.apply(Command::Insert(item.clone())).unwrap();
       let snapshot=scene.query(item.rect).into_iter().cloned().collect::<Vec<_>>();
       let undo=scene.apply(Command::SetRect{id,rect:Rect{x:x+10.,..item.rect}}).unwrap(); scene.apply(undo).unwrap();
-      let transform=Transform{opacity,grayscale,sampling:Sampling::from_code(sampling).unwrap(),note_font_size,note_wrap,rotation:rot,content_offset:[dx,dy],content_scale:scale,..Transform::default()};
+      let transform=Transform{opacity,grayscale,sampling:Sampling::from_code(sampling).unwrap(),note_font_size,note_wrap,note_color,image_mark:ImageMark::ALL[mark],rotation:rot,content_offset:[dx,dy],content_scale:scale,..Transform::default()};
       let undo=scene.apply(Command::SetTransform{id,transform}).unwrap();
       prop_assert_eq!(scene.get(id).unwrap().transform,transform);
       scene.apply(undo).unwrap();

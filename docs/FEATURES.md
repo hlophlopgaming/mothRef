@@ -177,6 +177,7 @@ As in PureRef: when nothing is selected, arrange/align/normalize actions apply t
 
 ### GIFs (M4)
 - [x] Play / pause, timeline scrubbing, playback speed, frame step and loop toggle (PR)
+- [x] Start looping when added, keep playing after deselection, and follow image smoothing during playback.
 - [x] Copy a single frame or drag it onto the board as a new image item (PR). The CLI provides `gif-info` and `gif-frame`.
 
 ### Drawing (M4)
@@ -251,6 +252,7 @@ Inventory of [Milanote](https://milanote.com) features from its [help center](ht
 ### Organizing
 - [x] Group loose images by their source folders, explicitly or automatically when adding; existing hierarchy stays intact (M4)
 - [ ] **Unsorted tray** per board: imported and clipped items land there first, then get dragged onto the canvas; the browser extension can send to it (M6)
+- [x] **Image marks**: a star, diamond or colored dot above an image, with an action to replace or remove it.
 - [ ] **Item labels**: colored labels on any item, rename updates everywhere, usage count, find all items with a label. Same tag system as board tags in the library (M6)
 - [ ] **Synced notes**: duplicate a note as a linked copy that stays in sync, within one board file (M6); across board files (after 1.0)
 - ~~Item **trash**~~: dropped by the maintainer on 2026-10-30; deleting a board goes to the OS trash, and undo covers items inside a board

@@ -1103,49 +1103,67 @@ mod tests {
     }
     #[test]
     fn nearest_and_smooth_instances_share_a_texture_without_mixing_pixels() {
+        sampling_matches_image_settings(false);
+    }
+
+    #[test]
+    fn animated_frames_follow_image_smoothing() {
+        sampling_matches_image_settings(true);
+    }
+
+    fn sampling_matches_image_settings(animated: bool) {
         let _gpu = gpu();
         use super::*;
         use moth_scene::Sampling;
         pollster::block_on(async {
             let instance =
                 wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-            let (_, device, queue) = crate::request_device(&instance, None, false).await.unwrap();
-            let mut registry =
-                Registry::new(&device, wgpu::TextureFormat::Rgba8Unorm, ImageFormat::Rgba8);
+            let (adapter, device, queue) =
+                crate::request_device(&instance, None, false).await.unwrap();
+            let format = if animated {
+                crate::pick_image_format(&adapter)
+            } else {
+                ImageFormat::Rgba8
+            };
+            let mut registry = Registry::new(&device, wgpu::TextureFormat::Rgba8Unorm, format);
             registry.keep_all = true;
-            registry.tile_detail = false;
+            registry.tile_detail = animated;
             let image = Decoded {
                 hash: hash_fixture(1234),
-                original: [2, 1],
+                original: [3, 1],
                 tile: None,
                 format: ImageFormat::Rgba8,
                 mips: vec![Mip {
-                    width: 2,
+                    width: 3,
                     height: 1,
-                    bytes: vec![255, 0, 0, 255, 0, 0, 255, 255],
+                    bytes: vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255],
                 }],
             };
-            registry.upload(&device, &queue, &image);
+            if animated {
+                assert!(registry.upload_animation(&device, &queue, &image));
+            } else {
+                registry.upload(&device, &queue, &image);
+            }
             let mut sharp = Item::image(
                 image.hash,
                 Rect {
                     x: 0.,
                     y: 0.,
-                    width: 32.,
-                    height: 16.,
+                    width: 30.,
+                    height: 10.,
                 },
                 None,
             );
             let mut smooth = Item::image(
                 image.hash,
                 Rect {
-                    x: 32.,
+                    x: 30.,
                     ..sharp.rect
                 },
                 None,
             );
             smooth.transform.sampling = Sampling::Smooth;
-            let texture = target(&device, 64, 16);
+            let texture = target(&device, 64, 10);
             let view = texture.create_view(&Default::default());
             let allocated = registry.allocated_bytes();
             for (item_sampling, default) in [
@@ -1163,7 +1181,7 @@ mod tests {
                             &queue,
                             crate::Target {
                                 view: &view,
-                                screen: [64., 16.],
+                                screen: [64., 10.],
                                 clip: None,
                                 clear: wgpu::Color::BLACK,
                                 grid: None,
@@ -1174,14 +1192,11 @@ mod tests {
                         )
                         .unwrap();
                     let pixels = readback(&device, &queue, &texture, 256).unwrap();
-                    for x in 0..32 {
-                        let offset = 8 * 256 + x * 4;
-                        let red = (x < 16) != flipped;
-                        let expected = if red {
-                            [255u8, 0, 0, 255]
-                        } else {
-                            [0u8, 0, 255, 255]
-                        };
+                    for x in 0..30 {
+                        let offset = 5 * 256 + x * 4;
+                        let source = if flipped { (29 - x) / 10 } else { x / 10 };
+                        let mut expected = [0u8, 0, 0, 255];
+                        expected[source] = 255;
                         assert!(
                             pixels[offset..offset + 4]
                                 .iter()
@@ -1189,9 +1204,9 @@ mod tests {
                                 .all(|(&actual, expected)| actual.abs_diff(expected) <= 2)
                         );
                     }
-                    let center = 8 * 256 + 48 * 4;
+                    let center = 5 * 256 + 37 * 4;
                     assert!(
-                        pixels[center] > 100 && pixels[center + 2] > 100,
+                        pixels[center] > 100 && pixels[center + 1] > 100,
                         "smooth neighbor must keep interpolation"
                     );
                     assert_eq!(registry.allocated_bytes(), allocated);
@@ -1419,17 +1434,23 @@ mod tests {
                 key,
                 Rect {
                     x: 16.,
-                    ..left.rect
+                    y: 0.,
+                    width: 4096.,
+                    height: 4096.,
                 },
                 Some(&left.z),
             );
+            registry.tile_detail = true;
             let texture = target(&device, 32, 16);
             let view = texture.create_view(&Default::default());
             let allocated = registry.allocated_bytes();
             for color in [100, 200] {
-                let mut frame = fixture(color, 16);
+                let mut frame = fixture(20, 16);
+                frame.mips[1] = fixture(color, 8).mips.remove(0);
                 frame.hash = key;
+                frame.original = [4096, 4096];
                 assert!(registry.upload_animation(&device, &queue, &frame));
+                assert!(registry.set_detail_lod(key, 1.));
                 registry
                     .draw(
                         &device,

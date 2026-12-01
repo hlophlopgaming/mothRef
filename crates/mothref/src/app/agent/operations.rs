@@ -2,7 +2,7 @@
 //! Agent operations reuse the GUI geometry helpers and the durable storage worker.
 use super::*;
 use crate::app::{arrange, groups};
-use moth_scene::{FractionalIndex, Sampling, Uuid};
+use moth_scene::{FractionalIndex, ImageMark, Sampling, Uuid};
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, Deserialize, clap::Subcommand)]
@@ -66,6 +66,8 @@ pub(super) enum Operation {
         kind: Option<String>,
         #[arg(long, value_parser = super::cli::pair, allow_hyphen_values = true)]
         at: Option<[f32; 2]>,
+        #[arg(long)]
+        note_color: Option<u8>,
     },
     #[command(about = "Draw a vector pen stroke, marker stroke or arrow.")]
     Stroke {
@@ -301,7 +303,11 @@ pub(super) struct Patch {
     opacity: Option<f32>,
     #[arg(long, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
     grayscale: Option<bool>,
-    #[arg(long, allow_hyphen_values = true)]
+    #[arg(
+        long,
+        allow_hyphen_values = true,
+        help = "Image smoothing for stills and GIF playback (0=canvas, 1=smooth, 2=nearest, 3=automatic)."
+    )]
     sampling: Option<u8>,
     #[arg(long, allow_hyphen_values = true)]
     note_font_size: Option<f32>,
@@ -309,6 +315,10 @@ pub(super) struct Patch {
     note_wrap: Option<bool>,
     #[arg(long, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
     note_markup: Option<bool>,
+    #[arg(long)]
+    note_color: Option<u8>,
+    #[arg(long, value_parser = ["none", "star", "diamond", "yellow", "blue", "green"])]
+    image_mark: Option<String>,
     #[arg(long, value_parser = super::cli::flip)]
     flip: Option<[bool; 2]>,
     #[arg(long, value_parser = super::cli::pair, allow_hyphen_values = true)]
@@ -589,10 +599,21 @@ impl Session {
                     json!({"id":identity.to_string(),"item":self.scene.get(identity).map(item_json)}),
                 )
             }
-            Note { mut text, at, kind } => {
+            Note {
+                mut text,
+                at,
+                kind,
+                note_color,
+            } => {
                 use moth_scene::{NoteKind, NoteLine};
                 let kind = NoteKind::from_code(kind.as_deref().unwrap_or("note"))
                     .context("kind must be note, label or list")?;
+                let note_color = note_color.unwrap_or(0);
+                ensure!(
+                    note_color < moth_scene::NOTE_COLORS,
+                    "note-color must be 0..{}",
+                    moth_scene::NOTE_COLORS
+                );
                 if kind == NoteKind::List {
                     text = text
                         .split('\n')
@@ -622,6 +643,7 @@ impl Session {
                 item.transform.note_font_size = moth_scene::NOTE_FONT_SIZE;
                 item.transform.note_markup = markup;
                 item.transform.note_kind = kind;
+                item.transform.note_color = note_color;
                 let identity = item.id.to_string();
                 let geometry = item_json(&item);
                 self.apply(vec![Command::Insert(item)])?;
@@ -710,6 +732,7 @@ impl Session {
                         note_font_size,
                         note_wrap,
                         note_markup,
+                        note_color,
                         flip,
                         content_offset,
                         content_scale,
@@ -717,6 +740,22 @@ impl Session {
                     );
                     if let Some(code) = p.sampling {
                         t.sampling = Sampling::from_code(code).context("sampling must be 0..3")?;
+                    }
+                    if let Some(mark) = &p.image_mark {
+                        ensure!(item.blob().is_some(), "image marks require an image");
+                        t.image_mark = ImageMark::ALL
+                            .into_iter()
+                            .find(|candidate| candidate.name() == mark)
+                            .context(
+                                "image-mark must be none, star, diamond, yellow, blue or green",
+                            )?;
+                    }
+                    if let Some(code) = p.note_color {
+                        ensure!(
+                            code < moth_scene::NOTE_COLORS,
+                            "note-color must be 0..{}",
+                            moth_scene::NOTE_COLORS
+                        );
                     }
                 }
                 if bounds.is_none()

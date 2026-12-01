@@ -2,8 +2,8 @@
 //! Versioned append-only records. A checksummed footer commits one record.
 use crate::ReadSeek;
 use moth_scene::{
-    BlobId, Command, Content, Gamut, Group, Item, NoteKind, Rect, Scene, Source, Stroke, Transform,
-    Uuid,
+    BlobId, Command, Content, Gamut, Group, ImageMark, Item, NoteKind, Rect, Scene, Source, Stroke,
+    Transform, Uuid,
 };
 use std::{
     collections::HashMap,
@@ -12,8 +12,12 @@ use std::{
 
 /// Schema the writer produces. Boards with an older header are compacted to it before
 /// a checkpoint is appended, so a file never mixes record layouts across headers.
-pub const SCHEMA: u8 = 11;
-const HEADER: &[u8; 16] = b"MOTH\x0b\0\0\0\0\0\0\0\0\0\0\0";
+pub const SCHEMA: u8 = 13;
+const HEADER: &[u8; 16] = b"MOTH\x0d\0\0\0\0\0\0\0\0\0\0\0";
+/// Schema-12 boards use only the low bit of the note wrap byte.
+const HEADER_V12: &[u8; 16] = b"MOTH\x0c\0\0\0\0\0\0\0\0\0\0\0";
+/// Schema-11 boards predate note card colors.
+const HEADER_V11: &[u8; 16] = b"MOTH\x0b\0\0\0\0\0\0\0\0\0\0\0";
 const HEADER_V10: &[u8; 16] = b"MOTH\x0a\0\0\0\0\0\0\0\0\0\0\0";
 const HEADER_V9: &[u8; 16] = b"MOTH\x09\0\0\0\0\0\0\0\0\0\0\0";
 /// Schema-8 boards predate image sources.
@@ -193,6 +197,8 @@ pub fn peek_preview(reader: &mut dyn ReadSeek) -> Result<Option<Preview>, Error>
     let mut header = [0; 16];
     reader.read_exact(&mut header)?;
     if &header != HEADER
+        && &header != HEADER_V12
+        && &header != HEADER_V11
         && &header != HEADER_V10
         && &header != HEADER_V9
         && &header != HEADER_V8
@@ -531,7 +537,13 @@ fn transform_bytes(bytes: &mut Vec<u8>, t: Transform) {
         NoteKind::Label => 8,
         NoteKind::List => 16,
     };
-    bytes.push(t.flip[0] as u8 | (t.flip[1] as u8) << 1 | (t.note_markup as u8) << 2 | kind);
+    bytes.push(
+        t.flip[0] as u8
+            | (t.flip[1] as u8) << 1
+            | (t.note_markup as u8) << 2
+            | kind
+            | (t.note_color << 5),
+    );
     for v in t.content_offset {
         bytes.extend_from_slice(&v.to_le_bytes());
     }
@@ -541,7 +553,7 @@ fn transform_bytes(bytes: &mut Vec<u8>, t: Transform) {
     bytes.push(t.grayscale as u8);
     bytes.push(t.sampling as u8);
     bytes.extend_from_slice(&t.note_font_size.to_le_bytes());
-    bytes.push(t.note_wrap as u8);
+    bytes.push(t.note_wrap as u8 | (t.image_mark as u8) << 1);
 }
 fn decode(bytes: &[u8]) -> Result<Command, Error> {
     if bytes.first() == Some(&23) {
@@ -595,6 +607,11 @@ fn decode(bytes: &[u8]) -> Result<Command, Error> {
     };
     let transform = |start: usize| -> Result<Transform, Error> {
         let flags = *bytes.get(start + 4).ok_or(Error::Invalid)?;
+        let wrap_and_mark = if matches!(bytes[0], 11..=15 | 21 | 22 | 24) {
+            *bytes.get(start + 31).ok_or(Error::Invalid)?
+        } else {
+            0
+        };
         Ok(Transform {
             rotation: float(start, 0)?,
             opacity: if matches!(bytes[0], 8..=15 | 21 | 22 | 24) {
@@ -622,15 +639,8 @@ fn decode(bytes: &[u8]) -> Result<Command, Error> {
             } else {
                 0.
             },
-            note_wrap: if matches!(bytes[0], 11..=15 | 21 | 22 | 24) {
-                match bytes.get(start + 31) {
-                    Some(0) => false,
-                    Some(1) => true,
-                    _ => return Err(Error::Invalid),
-                }
-            } else {
-                false
-            },
+            note_wrap: wrap_and_mark & 1 != 0,
+            image_mark: ImageMark::from_code(wrap_and_mark >> 1).ok_or(Error::Invalid)?,
             note_markup: flags & 4 != 0,
             note_kind: match flags & 24 {
                 0 => NoteKind::Card,
@@ -638,6 +648,7 @@ fn decode(bytes: &[u8]) -> Result<Command, Error> {
                 16 => NoteKind::List,
                 _ => return Err(Error::Invalid),
             },
+            note_color: (flags >> 5) & 7,
             flip: [flags & 1 != 0, flags & 2 != 0],
             content_offset: [float(start + 5, 0)?, float(start + 5, 1)?],
             content_scale: float(start + 13, 0)?,
@@ -1027,6 +1038,8 @@ pub fn read(reader: &mut dyn ReadSeek) -> Result<Board, Error> {
     let mut header = [0; 16];
     reader.read_exact(&mut header)?;
     if &header != HEADER
+        && &header != HEADER_V12
+        && &header != HEADER_V11
         && &header != HEADER_V10
         && &header != HEADER_V9
         && &header != HEADER_V8
@@ -1142,6 +1155,8 @@ pub fn read(reader: &mut dyn ReadSeek) -> Result<Board, Error> {
                 // Previews are derived data for the library: the scene never reads them.
                 PREVIEW
                     if &header == HEADER
+                        || &header == HEADER_V12
+                        || &header == HEADER_V11
                         || &header == HEADER_V10
                         || &header == HEADER_V9
                         || &header == HEADER_V8
@@ -1317,6 +1332,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn schema_twelve_migrates_with_unmarked_images_and_keeps_note_colors() {
+        let bytes = include_bytes!("../../../corpus/moth/v12.moth");
+        assert_eq!(bytes[4], 12);
+        let old = read(&mut Cursor::new(bytes.as_slice())).unwrap();
+        assert!(
+            old.scene
+                .items()
+                .all(|item| item.transform.image_mark == ImageMark::None)
+        );
+        assert!(
+            old.scene
+                .items()
+                .any(|item| item.note().is_some() && item.transform.note_color != 0)
+        );
+        let migrated = restore(&snapshot(&old.scene).unwrap(), &old.blobs).unwrap();
+        for item in old.scene.items() {
+            assert_eq!(migrated.get(item.id), Some(item));
+        }
+    }
+
     fn base() -> (Vec<u8>, Item) {
         let mut bytes = Vec::new();
         initialize(&mut bytes).unwrap();
@@ -1358,6 +1394,23 @@ mod tests {
         }
         assert!(read(&mut Cursor::new(&bytes)).unwrap().scene.is_empty());
     }
+    #[test]
+    fn marked_checkpoint_is_atomic_at_every_truncation() {
+        let (mut bytes, item) = base();
+        let mut scene = Scene::default();
+        let mut marked = item.clone();
+        marked.transform.image_mark = ImageMark::Star;
+        scene.apply(Command::Insert(marked.clone())).unwrap();
+        let start = bytes.len();
+        append(&mut bytes, start as u64, 3, &snapshot(&scene).unwrap()).unwrap();
+        for cut in start..bytes.len() {
+            let board = read(&mut Cursor::new(&bytes[..cut])).unwrap();
+            assert_eq!(board.scene.get(item.id), Some(&item));
+        }
+        let board = read(&mut Cursor::new(bytes)).unwrap();
+        assert_eq!(board.scene.get(item.id), Some(&marked));
+    }
+
     #[test]
     fn checkpoint_is_atomic_at_every_truncation() {
         let (mut bytes, item) = base();
@@ -1838,7 +1891,7 @@ mod tests {
         }
     }
     #[test]
-    fn invalid_schema_five_sampling_and_note_fields_are_rejected() {
+    fn invalid_sampling_and_wrap_mark_byte_are_rejected() {
         let (_, item) = base();
         let transform = Transform {
             note_font_size: 24.,
@@ -1850,7 +1903,7 @@ mod tests {
             transform,
         });
         assert!(decode(&valid).is_ok());
-        for (offset, value) in [(17 + 26, 4), (17 + 31, 2)] {
+        for (offset, value) in [(17 + 26, 4), (17 + 31, 0xfe)] {
             let mut invalid = valid.clone();
             invalid[offset] = value;
             assert!(decode(&invalid).is_err());
@@ -1893,6 +1946,7 @@ mod tests {
     fn transform_survives_records_checkpoints_and_truncation() {
         let (mut bytes, item) = base();
         let transform = Transform {
+            image_mark: ImageMark::Diamond,
             rotation: 0.75,
             flip: [true, false],
             content_offset: [-0.25, 1.5],
@@ -2016,10 +2070,10 @@ mod tests {
     }
     proptest! {
         #[test]
-        fn scene_roundtrip(x in -10000f32..10000., y in -10000f32..10000., rotation in -10f32..10., scale in 0.01f32..100., dx in -5f32..5., dy in -5f32..5., mirror in any::<bool>(), spin in -10f32..10., opacity in 0f32..=1., grayscale in any::<bool>(), sampling in 0u8..4, note_font_size in 1f32..200., note_wrap in any::<bool>(), note_markup in any::<bool>(), name in "[a-zA-Z0-9_]{0,40}[.]png") {
+        fn scene_roundtrip(x in -10000f32..10000., y in -10000f32..10000., rotation in -10f32..10., scale in 0.01f32..100., dx in -5f32..5., dy in -5f32..5., mirror in any::<bool>(), spin in -10f32..10., opacity in 0f32..=1., grayscale in any::<bool>(), sampling in 0u8..4, note_font_size in 1f32..200., note_wrap in any::<bool>(), note_markup in any::<bool>(), note_color in 0u8..moth_scene::NOTE_COLORS, mark in 0..ImageMark::ALL.len(), name in "[a-zA-Z0-9_]{0,40}[.]png") {
             let (mut bytes,mut item)=base();
             item.rect.x=x; item.rect.y=y; item.name=name;
-            item.transform=Transform{opacity,grayscale,sampling:moth_scene::Sampling::from_code(sampling).unwrap(),note_font_size,note_wrap,note_markup,note_kind: NoteKind::Card,rotation,flip:[mirror,!mirror],content_offset:[dx,dy],content_scale:scale,content_rotation:spin};
+            item.transform=Transform{opacity,grayscale,sampling:moth_scene::Sampling::from_code(sampling).unwrap(),note_font_size,note_wrap,note_markup,note_kind: NoteKind::Card,note_color,image_mark:ImageMark::ALL[mark],rotation,flip:[mirror,!mirror],content_offset:[dx,dy],content_scale:scale,content_rotation:spin};
             let offset=bytes.len() as u64;
             append(&mut bytes,offset,2,&encode(&Command::Remove(item.id))).unwrap();
             let offset=bytes.len() as u64;

@@ -28,6 +28,7 @@ macro_rules! pane {
 pane! {
     window: WindowState,
     workspace: workspace::Workspace,
+    gif_decoder: gif::Decoder,
     settings_window: settings::SettingsWindow,
     library_screen: library::LibraryScreen,
     modal: modal::Modal,
@@ -263,6 +264,7 @@ impl App {
             workspace,
             settings_window: settings::SettingsWindow::default(),
             library_screen: library::LibraryScreen::new(library),
+            gif_decoder: gif::Decoder::default(),
             modal: modal::Modal::default(),
             camera_motion: camera_motion::CameraMotion::default(),
             camera_active: false,

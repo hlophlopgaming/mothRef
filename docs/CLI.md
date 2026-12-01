@@ -51,7 +51,7 @@ explicit ids. Angles are radians; points/rectangles use comma-separated numbers.
 | `save BOARD [NEW.moth]` | Checkpoint BOARD, or save to a new destination |
 | `add BOARD [IMAGE ...]` | Add local images; `--at x,y` is available for one image; `--group-origin` groups them by source folder |
 | `add BOARD --url URL` | Explicit HTTP(S) image download; optional `--at x,y` |
-| `note BOARD TEXT` | Add a note, borderless label or list with `--kind note\|label\|list`. Optional `--at x,y` |
+| `note BOARD TEXT` | Add a note, borderless label or list with `--kind note\|label\|list` and `--note-color 0..7`. Optional `--at x,y` |
 | `stroke BOARD` | Draw a vector stroke from repeated `--point x,y`. Optional `--style pen\|marker\|arrow`, `--width N`, `--color 0xRRGGBB` |
 | `info BOARD` | Inspect state; `--offset 0 --limit 1000` (page size capped at 1000) |
 | `check BOARD` | Read native integrity/recovery status; recovered/torn files fail; saving the board, in place or to a new file, removes a torn tail after its originals |
@@ -86,9 +86,13 @@ explicit ids. Angles are radians; points/rectangles use comma-separated numbers.
 
 `edit` accepts `--rect x,y,w,h`, `--text TEXT`, `--name TEXT`, `--rotation N`,
 `--opacity N`, `--grayscale [true|false]`, `--sampling 0..3`, `--note-font-size N`,
-`--note-wrap [true|false]`, `--note-markup [true|false]`, `--flip true,false`, `--content-offset x,y`,
+`--note-wrap [true|false]`, `--note-markup [true|false]`, `--note-color 0..7`, `--flip true,false`, `--content-offset x,y`,
 `--content-scale N`, and `--content-rotation N`. Optional booleans default to true
 when the flag is present without a value. Unspecified transform fields are kept.
+For images, use `--image-mark star|diamond|yellow|blue|green|none`. Use
+`none` to remove the mark. JSON `edit` accepts `transform.image_mark`; `info`
+reports it with the other transform fields.
+
 Use `group-edit` for group titles. `edit --name` renames images, notes and strokes.
 
 Notes recognize `# Heading`, `- Item`, `1. Item`, `- [ ] To do` and
@@ -114,6 +118,7 @@ last. Item JSON carries the source as `{"file": PATH}`, `{"archive": PATH,
 "entry": NAME}`, `{"url": URL}` or `null`.
 
 GIF frames are numbered from 1. In JSON, `gif-frame` takes `id`, `frame`, and an optional `path` or `at`. A PNG export creates a new file. Adding the frame creates an independent still and leaves the GIF item on the board.
+Use `edit --sampling 0..3` to set the GIF's live image smoothing to the canvas setting, smooth, nearest neighbor, or automatic. Play, pause and loop are live window controls.
 
 Scene export chooses PNG/SVG/PDF from the destination extension. `original`
 requires one image UUID; `originals` creates a new directory; `archive` creates ZIP.

@@ -16,7 +16,8 @@ impl App {
                     .any(|id| self.workspace.board.scene.get(*id).is_some_and(kind))
         };
         match action {
-            SamplingDefault | SamplingSmooth | SamplingNearest | SamplingAutomatic => {
+            MarkStar | MarkDiamond | MarkYellow | MarkBlue | MarkGreen | MarkRemove
+            | SamplingDefault | SamplingSmooth | SamplingNearest | SamplingAutomatic => {
                 self.workspace.board.idle()
                     && !self.workspace.board.locked
                     && !self.workspace.board.selection.is_empty()
@@ -33,6 +34,12 @@ impl App {
                     && !self.workspace.board.locked
                     && single(|item| item.note().is_some())
             }
+            NoteColorDefault | NoteColorYellow | NoteColorPink | NoteColorBlue | NoteColorGreen
+            | NoteColorPurple | NoteColorOrange | NoteColorGray => {
+                self.workspace.board.idle()
+                    && !self.workspace.board.locked
+                    && single(|item| item.note().is_some())
+            }
             EditItem | CancelItem => self.workspace.board.selection.len() == 1,
             ApplyItem => {
                 self.workspace.board.selection.len() == 1
@@ -40,7 +47,8 @@ impl App {
                         self.workspace.board.selection.contains(&id) && r.valid() && t.valid()
                     })
             }
-            NoteHeading | NoteBullet | NoteNumbered | NoteChecklist => {
+            NoteHeading | NoteBullet | NoteNumbered | NoteChecklist | NoteBold | NoteItalic
+            | NoteUnderline | NoteStrike | NoteHighlight => {
                 self.editing.as_ref().is_some_and(|edit| {
                     edit.kind != moth_scene::NoteKind::Label
                         && (action != NoteHeading || edit.kind != moth_scene::NoteKind::List)
@@ -60,6 +68,22 @@ impl App {
         use Action::*;
         let items = Self::selected_items(&self.workspace.board, action);
         let intent = match action {
+            MarkStar | MarkDiamond | MarkYellow | MarkBlue | MarkGreen | MarkRemove => {
+                let image_mark = action.image_mark()?;
+                Intent::Commands(
+                    items
+                        .into_iter()
+                        .filter(|item| item.transform.image_mark != image_mark)
+                        .map(|item| Command::SetTransform {
+                            id: item.id,
+                            transform: Transform {
+                                image_mark,
+                                ..item.transform
+                            },
+                        })
+                        .collect(),
+                )
+            }
             NoteHeading | NoteBullet | NoteNumbered | NoteChecklist => {
                 let style = match action {
                     NoteHeading => moth_scene::NoteLine::Heading,
@@ -69,6 +93,36 @@ impl App {
                 };
                 self.format_note_line(style);
                 return None;
+            }
+            NoteBold | NoteItalic | NoteUnderline | NoteStrike | NoteHighlight => {
+                let marker = match action {
+                    NoteBold => "**",
+                    NoteItalic => "*",
+                    NoteUnderline => "__",
+                    NoteStrike => "~~",
+                    _ => "==",
+                };
+                self.format_note_inline(marker);
+                return None;
+            }
+            NoteColorDefault | NoteColorYellow | NoteColorPink | NoteColorBlue | NoteColorGreen
+            | NoteColorPurple | NoteColorOrange | NoteColorGray => {
+                let code = super::super::bindings::NOTE_COLORS
+                    .iter()
+                    .position(|candidate| *candidate == action)
+                    .unwrap_or(0) as u8;
+                let items = items
+                    .into_iter()
+                    .filter(|item| item.note().is_some() && item.transform.note_color != code)
+                    .map(|item| Command::SetTransform {
+                        id: item.id,
+                        transform: Transform {
+                            note_color: code,
+                            ..item.transform
+                        },
+                    })
+                    .collect();
+                Intent::Commands(items)
             }
             SaveNoteDraft => Intent::CommitNote,
             CancelNoteDraft => {

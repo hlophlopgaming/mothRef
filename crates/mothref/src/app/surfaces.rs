@@ -100,10 +100,21 @@ pub(super) const VIEW: &[Slot] = &[
     A(Shortcuts),
     A(Palette),
 ];
+const IMAGE_MARK: &[Slot] = &[
+    A(MarkStar),
+    A(MarkDiamond),
+    S,
+    A(MarkYellow),
+    A(MarkBlue),
+    A(MarkGreen),
+    S,
+    A(MarkRemove),
+];
 pub(super) const CONTEXT_MENU: &[Slot] = &[
     G(Text::CategoryView, VIEW),
     G(Text::Content, TRANSFORM),
     G(Text::ImageSampling, SAMPLING),
+    G(Text::ImageMark, IMAGE_MARK),
     G(Text::Arrange, ARRANGE),
     G(Text::Normalize, NORMALIZE),
     G(Text::AlignGroup, ALIGN),
@@ -116,6 +127,7 @@ pub(super) const CONTEXT_MENU: &[Slot] = &[
     A(EnterGroup),
     A(RenameGroup),
     G(Text::GroupColor, GROUP_COLOR),
+    G(Text::NoteColor, NOTE_COLOR),
     S,
     A(Duplicate),
     A(CopyImage),
@@ -187,6 +199,7 @@ pub(super) enum SelectionKind {
 }
 const IMAGE_BAR: &[Slot] = &[
     G(Text::ImageSampling, SAMPLING),
+    G(Text::ImageMark, IMAGE_MARK),
     A(Focus),
     A(RotateCw),
     A(FlipHorizontal),
@@ -203,7 +216,13 @@ const MULTI_BAR: &[Slot] = &[
     A(Duplicate),
 ];
 const STROKE_BAR: &[Slot] = &[A(EditItem), A(Duplicate), A(Delete)];
-const NOTE_BAR: &[Slot] = &[A(EditNote), A(EditItem), A(Duplicate), A(Delete)];
+const NOTE_BAR: &[Slot] = &[
+    A(EditNote),
+    A(EditItem),
+    G(Text::NoteColor, NOTE_COLOR),
+    A(Duplicate),
+    A(Delete),
+];
 pub(super) const GAMUT_VIEW: &[Slot] = &[A(GamutWindows), A(GamutCells), A(GamutShares)];
 pub(super) const GAMUT_SORT: &[Slot] = &[
     A(GamutSortShare),
@@ -227,6 +246,16 @@ pub(super) const GROUP_COLOR: &[Slot] = &[
     A(GroupWing),
     A(GroupLilac),
     A(GroupCustom),
+];
+pub(super) const NOTE_COLOR: &[Slot] = &[
+    A(NoteColorDefault),
+    A(NoteColorYellow),
+    A(NoteColorPink),
+    A(NoteColorBlue),
+    A(NoteColorGreen),
+    A(NoteColorPurple),
+    A(NoteColorOrange),
+    A(NoteColorGray),
 ];
 const GROUP_BAR: &[Slot] = &[
     A(DrawingSession),
@@ -256,7 +285,13 @@ pub(super) fn button(
     let swatch = super::bindings::GROUP_COLORS
         .iter()
         .position(|candidate| *candidate == action)
-        .map(|code| moth_ui::tokens(ui.ctx()).group(code as u32));
+        .map(|code| moth_ui::tokens(ui.ctx()).group(code as u32))
+        .or_else(|| {
+            super::bindings::NOTE_COLORS
+                .iter()
+                .position(|candidate| *candidate == action)
+                .map(|code| moth_ui::tokens(ui.ctx()).note_color(code as u8))
+        });
     let enabled = enabled.get(action as usize).copied().unwrap_or(false);
     if icon_only && let Some(icon) = action.icon() {
         let response = moth_ui::icons::enabled_button(
@@ -296,13 +331,29 @@ pub(super) fn button(
                 ui.painter()
                     .circle_filled(rect.center(), rect.height() / 2., color);
             } else if let Some(icon) = action.icon() {
-                moth_ui::icons::paint(ui, rect, icon, ui.visuals().text_color());
+                let color = action
+                    .image_mark()
+                    .and_then(|mark| mark_color(moth_ui::tokens(ui.ctx()), mark))
+                    .unwrap_or_else(|| ui.visuals().text_color());
+                moth_ui::icons::paint(ui, rect, icon, color);
             }
         }
         result.response
     });
     let response = result.inner;
     response.clicked()
+}
+pub(super) fn mark_color(
+    tokens: moth_ui::Tokens,
+    mark: moth_scene::ImageMark,
+) -> Option<egui::Color32> {
+    use moth_scene::ImageMark;
+    Some(match mark {
+        ImageMark::Yellow => tokens.group(2),
+        ImageMark::Blue => tokens.group(3),
+        ImageMark::Green => tokens.group(1),
+        _ => return None,
+    })
 }
 /// Repeat only while held; a release must not add another zoom step.
 fn repeat_zoom(response: &egui::Response) -> bool {
@@ -582,6 +633,7 @@ pub(super) fn menu_bar(
     const MENU_IMAGE: &[Slot] = &[
         G(Text::Content, TRANSFORM),
         G(Text::ImageSampling, SAMPLING),
+        G(Text::ImageMark, IMAGE_MARK),
         S,
         A(CopyImage),
         A(OpenOriginal),

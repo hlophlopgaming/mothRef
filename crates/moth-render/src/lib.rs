@@ -183,12 +183,14 @@ struct Slot {
     used: u64,
     original: [u32; 2],
     tile: bool,
+    animation: bool,
     /// Number of mips written for this image; the shader's lod clamps to this.
     mips: u32,
     detail_lod: f32,
 }
 struct Array {
     size: u32,
+    format: ImageFormat,
     /// Mip levels the texture holds: a full chain for previews, one for detail tiles,
     /// which have their coarser levels as tiles of their own.
     levels: u32,
@@ -495,15 +497,18 @@ impl Registry {
         let Some(&(size, layers)) = CLASSES.iter().find(|c| c.0 >= side) else {
             return true;
         };
-        let levels = page_levels(image, size, self.image_format);
+        let levels = page_levels(image, size, image.format);
         if self.resident(hash, side)
             || self.arrays.iter().rev().flatten().any(|a| {
-                a.size == size && a.levels == levels && a.slots.iter().any(Option::is_none)
+                a.size == size
+                    && a.format == image.format
+                    && a.levels == levels
+                    && a.slots.iter().any(Option::is_none)
             })
         {
             return true;
         }
-        self.allocated + array_bytes(size, layers, levels, self.image_format) <= self.ceiling
+        self.allocated + array_bytes(size, layers, levels, image.format) <= self.ceiling
     }
     /// Reports actual texture allocation, rather than the sum of resident source sizes.
     pub fn allocated_bytes(&self) -> u64 {
@@ -628,7 +633,7 @@ impl Registry {
         let reserved: u64 = reserved_pages
             .into_iter()
             .filter_map(|p| self.arrays[p].as_ref())
-            .map(|a| array_bytes(a.size, a.slots.len() as u32, a.levels, self.image_format))
+            .map(|a| array_bytes(a.size, a.slots.len() as u32, a.levels, a.format))
             .sum();
         let pages =
             self.ceiling.saturating_sub(reserved) / array_bytes(side, layers, 1, self.image_format);
@@ -713,8 +718,7 @@ impl Registry {
                 .is_some_and(|a| a.slots.iter().all(Option::is_none))
             {
                 let a = array.take().expect("empty page was just checked");
-                self.allocated -=
-                    array_bytes(a.size, a.slots.len() as u32, a.levels, self.image_format);
+                self.allocated -= array_bytes(a.size, a.slots.len() as u32, a.levels, a.format);
             }
         }
     }
@@ -730,17 +734,31 @@ impl Registry {
         queue: &wgpu::Queue,
         frame: &Decoded,
     ) -> bool {
-        if frame.format != self.image_format || !self.fits(frame) {
+        if !self.fits(frame) {
             return false;
         }
         self.remove_preview_slots(frame.hash);
         self.upload_mip(device, queue, frame, 0, false);
-        self.resident(frame.hash, 1)
+        self.locations
+            .get(&frame.hash)
+            .and_then(|&(page, layer)| self.arrays[page].as_mut()?.slots[layer].as_mut())
+            .is_some_and(|slot| {
+                slot.animation = true;
+                true
+            })
     }
 
-    /// Releases the transient GIF slot when its player changes image or closes.
+    /// Releases a transient GIF slot when the image is no longer being shown.
     pub fn release_animation(&mut self, key: BlobId) {
         self.remove_preview_slots(key);
+        self.release_empty_pages();
+    }
+
+    /// Releases the frames of a short animation before reclaiming its empty pages.
+    pub fn release_animations(&mut self, keys: &[BlobId]) {
+        for &key in keys {
+            self.remove_preview_slots(key);
+        }
         self.release_empty_pages();
     }
 
@@ -795,7 +813,7 @@ impl Registry {
         let hash = image.tile.map_or(image.hash, |tile| tile.key(image.hash));
         // A device-loss recreation can change the chosen format; skip stale results.
         // The preview path re-decodes with the current format on the next miss.
-        if image.format != self.image_format {
+        if evict && image.format != self.image_format {
             return;
         }
         let Some(first) = image.mips.get(first_mip) else {
@@ -827,8 +845,8 @@ impl Registry {
                 a.slots[l] = None;
             }
         }
-        let levels = page_levels(image, size, self.image_format);
-        let Some(index) = self.page(device, size, layers, levels, evict) else {
+        let levels = page_levels(image, size, image.format);
+        let Some(index) = self.page(device, size, layers, levels, image.format, evict) else {
             return;
         };
         let Some(array) = self.arrays[index].as_mut() else {
@@ -864,6 +882,7 @@ impl Registry {
             side: size,
             original: image.original,
             tile: image.tile.is_some(),
+            animation: false,
             dimensions: [first.width, first.height],
             used: self.clock,
             mips: ((image.mips.len() - first_mip) as u32).min(levels),
@@ -877,7 +896,7 @@ impl Registry {
             .enumerate()
         {
             // BC7 blocks are 4x4; the write extent and stride are block-aligned.
-            let (width, height, bytes_per_row, rows) = match self.image_format {
+            let (width, height, bytes_per_row, rows) = match image.format {
                 ImageFormat::Rgba8 => (mip.width, mip.height, mip.width * 4, mip.height),
                 ImageFormat::Bc7 => (
                     mip.width.next_multiple_of(4),
@@ -926,19 +945,23 @@ impl Registry {
         size: u32,
         layers: u32,
         levels: u32,
+        format: ImageFormat,
         evict: bool,
     ) -> Option<usize> {
         // Newest pages are the ones still filling; searching from the end keeps a
         // board-sized upload linear instead of rescanning every full page.
         let free = self.arrays.iter().rposition(|a| {
             a.as_ref().is_some_and(|a| {
-                a.size == size && a.levels == levels && a.slots.iter().any(Option::is_none)
+                a.size == size
+                    && a.format == format
+                    && a.levels == levels
+                    && a.slots.iter().any(Option::is_none)
             })
         });
         let index = if let Some(i) = free {
             i
         } else {
-            let bytes = array_bytes(size, layers, levels, self.image_format);
+            let bytes = array_bytes(size, layers, levels, format);
             self.budget = budget_for(self.allocated.saturating_add(bytes), self.ceiling);
             if !evict && self.allocated + bytes > self.budget {
                 return None;
@@ -952,7 +975,7 @@ impl Registry {
                     .filter_map(|(index, array)| {
                         array
                             .as_ref()
-                            .filter(|a| a.size == size && a.levels == levels)
+                            .filter(|a| a.size == size && a.format == format && a.levels == levels)
                             .map(|a| {
                                 (
                                     index,
@@ -980,7 +1003,7 @@ impl Registry {
             i
         };
         if self.arrays[index].is_none() {
-            let bytes = array_bytes(size, layers, levels, self.image_format);
+            let bytes = array_bytes(size, layers, levels, format);
             // Video memory can run out before the detected limit (Windows reports
             // shared memory in it, other apps use it too). An out-of-memory error
             // here must not end the app: the board keeps what fits and loads the
@@ -996,7 +1019,7 @@ impl Registry {
                 mip_level_count: levels,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu_format(self.image_format),
+                format: wgpu_format(format),
                 usage: wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::COPY_DST
                     | wgpu::TextureUsages::COPY_SRC,
@@ -1036,6 +1059,7 @@ impl Registry {
             });
             self.arrays[index] = Some(Array {
                 size,
+                format,
                 levels,
                 texture,
                 bind,
@@ -1050,12 +1074,14 @@ impl Registry {
         let Some(&(source, source_layer)) = self.locations.get(&hash) else {
             return;
         };
-        let slot = self.arrays[source]
-            .as_ref()
-            .and_then(|a| a.slots[source_layer]);
-        let Some(slot) = slot else { return };
+        let Some(array) = &self.arrays[source] else {
+            return;
+        };
+        let Some(slot) = array.slots[source_layer] else {
+            return;
+        };
         // Keep zoom headroom so small wheel reversals do not trigger another decode.
-        if slot.side <= side.saturating_mul(4) {
+        if slot.animation || slot.side <= side.saturating_mul(4) {
             return;
         }
         let size = side.saturating_mul(2).clamp(16, 2048).next_power_of_two();
@@ -1067,8 +1093,9 @@ impl Registry {
             return;
         };
         // Never evict the source (or another visible image) to make room for a copy.
-        let levels = mip_levels(size, self.image_format);
-        let Some(dest) = self.page(device, size, layers, levels, false) else {
+        let slot_format = array.format;
+        let levels = mip_levels(size, slot_format);
+        let Some(dest) = self.page(device, size, layers, levels, slot_format, false) else {
             return;
         };
         let layer = self.arrays[dest]
@@ -1167,8 +1194,7 @@ impl Registry {
                     self.forget(slot.hash, (i, layer));
                 }
             }
-            self.allocated -=
-                array_bytes(a.size, a.slots.len() as u32, a.levels, self.image_format);
+            self.allocated -= array_bytes(a.size, a.slots.len() as u32, a.levels, a.format);
         }
         while self.arrays.last().is_some_and(Option::is_none) {
             self.arrays.pop();
@@ -1398,7 +1424,9 @@ impl Registry {
                 ]
             },
         );
-        let tiles = if self.tile_detail {
+        // A live GIF has one preview pyramid. Looking for original-image tiles
+        // would force each missing tile to sample mip zero of that preview.
+        let tiles = if self.tile_detail && !slot.animation {
             tiles::visible(
                 item,
                 slot.original,
@@ -1414,6 +1442,8 @@ impl Registry {
         if tiles.is_empty() {
             let mut shape = content(item, slot.original, camera, target.screen);
             shape.region = source_region(slot.dimensions.map(|v| v as f32), item.transform.flip);
+            let mut appearance = appearance;
+            appearance[2] = -1.;
             instances.push(Instance {
                 corners: shape.corners,
                 frame: shape.frame,
@@ -1586,8 +1616,7 @@ impl Registry {
         self.opacity.clear();
         for array in &mut self.arrays {
             if let Some(a) = array.take() {
-                self.allocated -=
-                    array_bytes(a.size, a.slots.len() as u32, a.levels, self.image_format);
+                self.allocated -= array_bytes(a.size, a.slots.len() as u32, a.levels, a.format);
             }
         }
         self.locations.clear();

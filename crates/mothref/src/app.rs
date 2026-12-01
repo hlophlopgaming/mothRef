@@ -102,7 +102,7 @@ pub struct App {
     settings: settings::Settings,
     settings_window: settings::SettingsWindow,
     updates: update::Updates,
-    gif: gif::Player,
+    gif_decoder: gif::Decoder,
     resolved_recoveries: Vec<std::path::PathBuf>,
     shortcuts: shortcuts::Shortcuts,
     global_shortcuts: Option<moth_platform::shortcuts::Shortcuts>,
@@ -187,7 +187,7 @@ impl App {
             settings: settings::Settings::default(),
             settings_window: settings::SettingsWindow::default(),
             updates: update::Updates::new(),
-            gif: gif::Player::default(),
+            gif_decoder: gif::Decoder::default(),
             resolved_recoveries: Vec::new(),
             shortcuts: shortcuts::Shortcuts::default(),
             global_shortcuts: None,
@@ -714,6 +714,14 @@ impl App {
         };
         let id = canvas::note_editor_id(editing.id);
         note_edit::format(self.shell.context(), id, editing, style);
+    }
+
+    fn format_note_inline(&mut self, marker: &'static str) {
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        let id = canvas::note_editor_id(editing.id);
+        note_edit::format_inline(self.shell.context(), id, editing, marker);
     }
 
     fn toggle_note_check(&mut self, id: Uuid, at: usize) {
@@ -2375,7 +2383,6 @@ impl App {
             self.workspace.board.notices.message = error.into();
         }
         self.results();
-        self.tick_gif(window.id());
         self.picked_save_path(event_loop);
         self.picked_export_path(event_loop);
         if let Some(gpu) = &mut self.shell.gpu {
@@ -2450,6 +2457,7 @@ impl App {
                 return Ok(());
             }
         }
+        self.tick_gif();
         let Some((output, intents)) = self.run_ui(&window) else {
             return Ok(());
         };
@@ -2458,9 +2466,9 @@ impl App {
         }
         self.settle_session_window();
         self.rebase_drag();
-        let result = self.render(output, window.id());
+        let result = self.render(output);
         self.schedule_autosave();
-        self.schedule_gif(window.id());
+        self.schedule_gif();
         result
     }
     fn run_ui(&mut self, window: &Window) -> Option<(egui::FullOutput, Vec<Intent>)> {
@@ -2627,9 +2635,8 @@ impl App {
                         .and_then(|id| self.workspace.board.scene.get(*id))
                 {
                     let board = &self.workspace.board;
-                    intents.extend(self.gif.show(
+                    intents.extend(board.gif.show(
                         ui,
-                        window.id(),
                         item,
                         board.view.camera,
                         board.view.viewport,
@@ -2714,7 +2721,7 @@ impl App {
         }
         Some((output, intents))
     }
-    fn render(&mut self, output: egui::FullOutput, window: WindowId) -> anyhow::Result<()> {
+    fn render(&mut self, output: egui::FullOutput) -> anyhow::Result<()> {
         let covered = self.covered_by_preload();
         let tokens = moth_ui::tokens(self.shell.context());
         let canvas_color = tokens.canvas;
@@ -2872,19 +2879,16 @@ impl App {
                     .collect::<Vec<_>>(),
             );
         }
-        let animation = if stage.is_none() && !covered {
-            visible
-                .iter()
-                .find_map(|item| self.gif.draw_item(window, item, &gpu.registry))
-        } else {
-            None
-        };
-        if let Some(animation) = &animation {
-            for item in &mut visible {
-                if item.id == animation.id {
-                    *item = animation;
+        let mut animations = Vec::new();
+        if stage.is_none() && !covered {
+            for (index, item) in visible.iter().enumerate() {
+                if let Some(frame) = self.workspace.board.gif.draw_item(item, &gpu.registry) {
+                    animations.push((index, frame));
                 }
             }
+        }
+        for (index, frame) in &animations {
+            visible[*index] = frame;
         }
         groups::backdrops_first(&self.workspace.board.scene, &mut visible);
         let overlay = if stage.is_some() || self.workspace.library {

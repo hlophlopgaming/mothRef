@@ -3,7 +3,7 @@
 use super::document::View;
 use super::{Document, Editing, Intent};
 use crate::gpu::Gpu;
-use moth_scene::{Camera, Item, NoteKind, NoteLine, Rect, Uuid, note_padding};
+use moth_scene::{Camera, ImageMark, Item, NoteKind, NoteLine, Rect, Uuid, note_padding};
 use moth_ui::Actions;
 
 /// Read-only inputs the canvas draws from; bundled to keep the call small.
@@ -94,21 +94,8 @@ fn hover(ui: &mut egui::Ui, c: &Canvas<'_>, view: &View) -> (Option<Uuid>, f32, 
     let (pointer, tool) = (c.pointer, *c.tool);
     let hover = pointer
         .filter(|p| view.viewport.contains(egui::pos2(p[0], p[1])))
-        .and_then(|p| {
-            let world = view.camera.world(p);
-            board
-                .scene
-                .query(Rect {
-                    x: world[0],
-                    y: world[1],
-                    width: 1. / view.camera.zoom,
-                    height: 1. / view.camera.zoom,
-                })
-                .into_iter()
-                .rev()
-                .find(|item| board.presented(item) && item.hits(world, 3. / view.camera.zoom))
-                .map(|item| item.id)
-        });
+        .and_then(|[x, y]| hit_at(board, view, egui::pos2(x, y), 3.))
+        .map(|item| item.id);
     let over_canvas = pointer.is_some_and(|p| view.viewport.contains(egui::pos2(p[0], p[1])));
     // The same rule the press uses (`resize::grab`), so a lit handle is exactly what
     // a drag will pull.
@@ -268,9 +255,10 @@ fn items(
     let gpu = c.gpu;
     let compact = c.compact;
     let overlay = c.overlay;
-    let origin = view
-        .camera
-        .world([view.viewport.min.x, view.viewport.min.y]);
+    let bounds = view
+        .viewport
+        .expand(moth_ui::theme::IMAGE_MARK_SIZE + f32::from(moth_ui::tokens(ui.ctx()).space_tight));
+    let origin = view.camera.world([bounds.min.x, bounds.min.y]);
     let mut returning: std::collections::HashMap<_, _> = motion
         .returning(&board.scene, motion.now(), settings.reduced_motion)
         .into_iter()
@@ -282,8 +270,8 @@ fn items(
     let mut visible = board.scene.query(Rect {
         x: origin[0],
         y: origin[1],
-        width: view.viewport.width() / view.camera.zoom,
-        height: view.viewport.height() / view.camera.zoom,
+        width: bounds.width() / view.camera.zoom,
+        height: bounds.height() / view.camera.zoom,
     });
 
     let transitions = board.motion.copies(motion.now());
@@ -370,6 +358,7 @@ fn items(
             }
             Some(_) => {}
         }
+        draw_image_mark(ui, &view.camera, item);
         if !overlay && !matches!(*c.tool, super::gesture::Tool::Draw(_)) {
             let selected = board.selection.len() == 1 && board.selection.contains(&item.id);
             let hot = hot
@@ -547,6 +536,26 @@ fn selection(
     }
 }
 
+fn hit_at<'a>(
+    board: &'a super::document::Document,
+    view: &View,
+    pos: egui::Pos2,
+    tolerance: f32,
+) -> Option<&'a Item> {
+    let world = view.camera.world([pos.x, pos.y]);
+    board
+        .scene
+        .query(Rect {
+            x: world[0],
+            y: world[1],
+            width: 1. / view.camera.zoom,
+            height: 1. / view.camera.zoom,
+        })
+        .into_iter()
+        .rev()
+        .find(|item| board.presented(item) && item.hits(world, tolerance / view.camera.zoom))
+}
+
 /// The context menu, double-click (edit a note, enter a group, focus an image,
 /// add a note) and the inline note editor.
 fn input(ui: &mut egui::Ui, c: &mut Canvas<'_>, view: &View, intents: &mut Vec<Intent>) {
@@ -564,6 +573,19 @@ fn input(ui: &mut egui::Ui, c: &mut Canvas<'_>, view: &View, intents: &mut Vec<I
             egui::Sense::click(),
         );
         if !secondary_gesture {
+            if response.secondary_clicked()
+                && activate
+                && board.idle()
+                && !board.locked
+                && editing.is_none()
+                && let Some(pos) = response.interact_pointer_pos()
+                && let Some(item) = hit_at(board, view, pos, 0.)
+                && item.blob().is_some()
+                && !board.selection.contains(&item.id)
+            {
+                intents.push(Intent::SelectItem(item.id));
+                ui.ctx().request_repaint();
+            }
             response.context_menu(|ui| {
                 super::surfaces::context(ui, c.settings, enabled, registry, intents)
             });
@@ -576,17 +598,7 @@ fn input(ui: &mut egui::Ui, c: &mut Canvas<'_>, view: &View, intents: &mut Vec<I
             && let Some(pos) = response.interact_pointer_pos()
         {
             let world = view.camera.world([pos.x, pos.y]);
-            let hit = board
-                .scene
-                .query(Rect {
-                    x: world[0],
-                    y: world[1],
-                    width: 1. / view.camera.zoom,
-                    height: 1. / view.camera.zoom,
-                })
-                .into_iter()
-                .rev()
-                .find(|i| board.presented(i) && i.hits(world, 3. / view.camera.zoom));
+            let hit = hit_at(board, view, pos, 3.);
             let chip = super::groups::chip_rects(ui.ctx())
                 .into_iter()
                 .rev()
@@ -615,25 +627,11 @@ fn input(ui: &mut egui::Ui, c: &mut Canvas<'_>, view: &View, intents: &mut Vec<I
             && board.idle()
             && !board.locked
             && let Some(pos) = response.interact_pointer_pos()
+            && let Some(item) = hit_at(board, view, pos, 0.)
+            && super::selection::target(&board.scene, board.entered, item.id) == item.id
+            && let Some(at) = note_checkbox_at(ui.ctx(), item, &view.camera, pos)
         {
-            let world = view.camera.world([pos.x, pos.y]);
-            let hit = board
-                .scene
-                .query(Rect {
-                    x: world[0],
-                    y: world[1],
-                    width: 1. / view.camera.zoom,
-                    height: 1. / view.camera.zoom,
-                })
-                .into_iter()
-                .rev()
-                .find(|item| board.presented(item) && item.hits(world, 0.));
-            if let Some(item) = hit
-                && super::selection::target(&board.scene, board.entered, item.id) == item.id
-                && let Some(at) = note_checkbox_at(ui.ctx(), item, &view.camera, pos)
-            {
-                intents.push(Intent::ToggleNoteCheck(item.id, at));
-            }
+            intents.push(Intent::ToggleNoteCheck(item.id, at));
         }
         // The inline note editor floats above the canvas.
         if let Some(editing) = editing {
@@ -673,6 +671,11 @@ fn input(ui: &mut egui::Ui, c: &mut Canvas<'_>, view: &View, intents: &mut Vec<I
                                                         | NoteBullet
                                                         | NoteNumbered
                                                         | NoteChecklist
+                                                        | NoteBold
+                                                        | NoteItalic
+                                                        | NoteUnderline
+                                                        | NoteStrike
+                                                        | NoteHighlight
                                                         | SaveNoteDraft
                                                         | CancelNoteDraft
                                                 ) || !enabled
@@ -697,6 +700,20 @@ fn input(ui: &mut egui::Ui, c: &mut Canvas<'_>, view: &View, intents: &mut Vec<I
                                     if action == NoteHeading && editing.kind == NoteKind::List {
                                         continue;
                                     }
+                                    if super::surfaces::button(
+                                        ui, action, enabled, registry, true, false,
+                                    ) {
+                                        editor_action = Some(action);
+                                    }
+                                }
+                                ui.separator();
+                                for action in [
+                                    NoteBold,
+                                    NoteItalic,
+                                    NoteUnderline,
+                                    NoteStrike,
+                                    NoteHighlight,
+                                ] {
                                     if super::surfaces::button(
                                         ui, action, enabled, registry, true, false,
                                     ) {
@@ -886,6 +903,38 @@ fn screen_corners(camera: &Camera, rect: Rect, rotation: f32) -> [egui::Pos2; 4]
         let point = camera.screen(corner);
         egui::pos2(point[0], point[1])
     })
+}
+
+fn draw_image_mark(ui: &egui::Ui, camera: &Camera, item: &Item) {
+    use moth_ui::{
+        icons::{self, Icon},
+        theme::{IMAGE_MARK_ICON_SIZE, IMAGE_MARK_SIZE},
+    };
+    let mark = item.transform.image_mark;
+    let icon = match mark {
+        ImageMark::None => return,
+        ImageMark::Star => Icon::Star,
+        ImageMark::Diamond => Icon::Diamond,
+        ImageMark::Yellow | ImageMark::Blue | ImageMark::Green => Icon::Dot,
+    };
+    let envelope = item.rect.rotated_envelope(item.transform.rotation);
+    let [x, y] = camera.screen([item.rect.x + item.rect.width / 2., envelope.lower()[1]]);
+    let tokens = moth_ui::tokens(ui.ctx());
+    let radius = IMAGE_MARK_SIZE / 2.;
+    let center = egui::pos2(x, y - radius - f32::from(tokens.space_tight));
+    ui.painter().circle(
+        center,
+        radius,
+        tokens.surface,
+        egui::Stroke::new(1., tokens.border),
+    );
+    let color = super::surfaces::mark_color(tokens, mark).unwrap_or(tokens.accent_text);
+    icons::paint(
+        ui,
+        egui::Rect::from_center_size(center, egui::Vec2::splat(IMAGE_MARK_ICON_SIZE)),
+        icon,
+        color,
+    );
 }
 
 /// Draws a color gamut card in screen space: its title, the wheel in the card's view,
@@ -1161,7 +1210,9 @@ fn draw_note(ui: &egui::Ui, camera: &Camera, item: &Item) {
     let font_size = item.note_font_size() * zoom;
     let tokens = moth_ui::tokens(ui.ctx());
     let color = tokens.text.gamma_multiply(item.transform.opacity);
-    let fill = tokens.note_fill().gamma_multiply(item.transform.opacity);
+    let fill = tokens
+        .note_color(item.transform.note_color)
+        .gamma_multiply(item.transform.opacity);
     let stroke = egui::Stroke::new(1., tokens.border.gamma_multiply(item.transform.opacity));
     let rotation = item.transform.rotation;
     let corners = item.rect.corners(rotation).map(|corner| {
@@ -1171,14 +1222,27 @@ fn draw_note(ui: &egui::Ui, camera: &Camera, item: &Item) {
     if item.transform.note_kind != NoteKind::Label {
         if rotation.abs() < 1e-4 {
             let card = egui::Rect::from_min_max(corners[0], corners[3]);
-            ui.painter()
-                .rect_filled(card, tokens.radius_s as f32 * zoom, fill);
-            ui.painter().rect_stroke(
-                card,
-                tokens.radius_s as f32 * zoom,
-                stroke,
-                egui::StrokeKind::Inside,
+            let radius = tokens.radius_s as f32 * zoom;
+            // A soft drop shadow and a folded corner read as a sticky note.
+            ui.painter().rect_filled(
+                card.translate(egui::vec2(1.5 * zoom, 2.5 * zoom)),
+                radius,
+                tokens.shadow.gamma_multiply(0.16),
             );
+            ui.painter().rect_filled(card, radius, fill);
+            ui.painter()
+                .rect_stroke(card, radius, stroke, egui::StrokeKind::Inside);
+            let fold = (radius + 3. * zoom).min(card.width().min(card.height()) / 3.);
+            let corner = card.right_bottom();
+            ui.painter().add(egui::Shape::convex_polygon(
+                vec![
+                    corner,
+                    egui::pos2(corner.x - fold, corner.y),
+                    egui::pos2(corner.x, corner.y - fold),
+                ],
+                tokens.shadow.gamma_multiply(0.12),
+                egui::Stroke::NONE,
+            ));
         } else {
             ui.painter().add(egui::Shape::convex_polygon(
                 vec![corners[0], corners[1], corners[3], corners[2]],
@@ -1302,22 +1366,69 @@ fn formatted_note(
     if !markup {
         return note_galley(ctx, text, size, width, color);
     }
+    let highlight = moth_ui::tokens(ctx).highlight;
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = width.unwrap_or(f32::INFINITY);
     for line in text.split_inclusive('\n') {
         let (indent, style, body) = NoteLine::parse(line);
         let font = size * style.scale();
-        let format = egui::TextFormat {
+        let base = egui::TextFormat {
             font_id: egui::FontId::proportional(font),
             color,
             line_height: Some(font * 1.3),
             ..Default::default()
         };
-        job.append(indent, 0., format.clone());
-        job.append(&style.marker(), 0., format.clone());
-        job.append(body, 0., format);
+        job.append(indent, 0., base.clone());
+        job.append(&style.marker(), 0., base.clone());
+        for run in moth_scene::inline_spans(body) {
+            job.append(run.text, 0., span_format(run.style, font, color, highlight));
+        }
     }
     ctx.fonts_mut(|fonts| fonts.layout_job(job))
+}
+
+/// The [`egui::TextFormat`] for one inline run, carrying bold/italic faces and the
+/// underline, strike and highlight decorations.
+fn span_format(
+    style: u8,
+    size: f32,
+    color: egui::Color32,
+    highlight: egui::Color32,
+) -> egui::TextFormat {
+    use moth_scene::span;
+    let family = match style & (span::BOLD | span::ITALIC) {
+        3 => "Noto Sans Bold Italic",
+        1 => "Noto Sans Bold",
+        2 => "Noto Sans Italic",
+        _ => "",
+    };
+    let font_id = if family.is_empty() {
+        egui::FontId::proportional(size)
+    } else {
+        egui::FontId::new(size, egui::FontFamily::Name(family.into()))
+    };
+    let line = egui::Stroke::new((size / 16.).max(1.), color);
+    egui::TextFormat {
+        font_id,
+        color,
+        line_height: Some(size * 1.3),
+        underline: if style & span::UNDERLINE != 0 {
+            line
+        } else {
+            egui::Stroke::NONE
+        },
+        strikethrough: if style & span::STRIKE != 0 {
+            line
+        } else {
+            egui::Stroke::NONE
+        },
+        background: if style & span::HIGHLIGHT != 0 {
+            highlight
+        } else {
+            egui::Color32::TRANSPARENT
+        },
+        ..Default::default()
+    }
 }
 
 pub(super) fn measure_note_frame(
@@ -1433,7 +1544,11 @@ fn note_checkbox_at(
             }
         }
         raw_offset += line.len();
-        display_offset += indent.len() + style.marker().chars().count() + body.chars().count();
+        let body_chars = moth_scene::inline_spans(body)
+            .iter()
+            .map(|run| run.text.chars().count())
+            .sum::<usize>();
+        display_offset += indent.len() + style.marker().chars().count() + body_chars;
     }
     None
 }
@@ -1763,6 +1878,48 @@ mod tests {
     }
 
     #[test]
+    fn image_marks_keep_their_screen_size_above_a_rotated_image() {
+        let mut item = Item::image(
+            moth_scene::BlobId::from_bytes([7; 32]),
+            Rect {
+                x: 120.,
+                y: 120.,
+                width: 40.,
+                height: 20.,
+            },
+            None,
+        );
+        item.transform.rotation = std::f32::consts::FRAC_PI_2;
+        for zoom in [0.5, 2.] {
+            let camera = Camera {
+                zoom,
+                ..Default::default()
+            };
+            for mark in ImageMark::ALL {
+                item.transform.image_mark = mark;
+                let context = egui::Context::default();
+                let mut output = context.run_ui(Default::default(), |ui| {
+                    draw_image_mark(ui, &camera, &item);
+                });
+                output.textures_delta.clear();
+                let backing = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Circle(circle) if !circle.stroke.is_empty() => Some(circle),
+                    _ => None,
+                });
+                if mark == ImageMark::None {
+                    assert!(backing.is_none());
+                } else {
+                    let disk = backing.unwrap();
+                    assert_eq!(disk.radius * 2., moth_ui::theme::IMAGE_MARK_SIZE);
+                    let [x, y] = camera.screen([140., 110.]);
+                    assert!((disk.center.x - x).abs() < 0.01);
+                    assert!(disk.center.y + disk.radius < y);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn view_mode_keeps_multiple_selection_visible() {
         let context = egui::Context::default();
         moth_ui::theme(&context, &moth_ui::Tokens::DARK);
@@ -1844,7 +2001,8 @@ mod tests {
             false,
         );
         assert_ne!(presented.transform.rotation, source.transform.rotation);
-        assert_ne!(presented.rect.width, source.rect.width);
+        assert_eq!(presented.rect.width, source.rect.width);
+        assert_eq!(presented.rect.height, source.rect.height);
         let corners = screen_corners(&camera, presented.rect, presented.transform.rotation);
         for selected in [true, false] {
             let ctx = egui::Context::default();

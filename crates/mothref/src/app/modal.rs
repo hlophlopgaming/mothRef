@@ -205,6 +205,44 @@ impl Modal {
                 });
         }
 
+        if let Some(path) = &board.notices.board_busy {
+            let tokens = moth_ui::tokens(ui.ctx());
+            let modal = egui::Modal::new(egui::Id::unique("board_busy"))
+                .frame(
+                    egui::Frame::popup(&ui.ctx().global_style())
+                        .corner_radius(tokens.radius_l)
+                        .inner_margin(egui::Margin::same(tokens.space_xl as i8)),
+                )
+                .show(ui.ctx(), |ui| {
+                    ui.set_max_width(tokens.space_xl as f32 * 18.);
+                    moth_ui::icons::dialog_title(
+                        ui,
+                        moth_ui::text(moth_ui::Text::BoardOpenElsewhere),
+                    );
+                    ui.add_space(tokens.space_xs as f32);
+                    ui.label(
+                        moth_ui::text(moth_ui::Text::BoardOpenElsewhereBody)
+                            .replace("{name}", path),
+                    );
+                    ui.add_space(tokens.space_l as f32);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if moth_ui::icons::dialog_button(
+                                ui,
+                                moth_ui::text(moth_ui::Text::Close),
+                            )
+                            .clicked()
+                            {
+                                intents.push(Intent::Action(Action::DismissBoardBusy));
+                            }
+                        });
+                    });
+                });
+            if modal.should_close() {
+                intents.push(Intent::Action(Action::DismissBoardBusy));
+            }
+        }
+
         if board.notices.conversion_prompt && self.dialog.is_none() && !workspace.confirm_close {
             let tokens = moth_ui::tokens(ui.ctx());
             let modal = egui::Modal::new(egui::Id::unique("conversion"))

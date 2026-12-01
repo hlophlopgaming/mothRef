@@ -299,6 +299,9 @@
   "DismissRecovery": {
     "gui_only": "Recovery/backup selection and confirmation remain in the GUI; no recovery journal is silently restored or deleted by a CLI command."
   },
+  "DismissBoardBusy": {
+    "gui_only": "Closing the dialog about a board open in another process is a window state answer; the CLI reports the same condition as an error."
+  },
   "RestoreRecovery": {
     "gui_only": "Recovery/backup selection and confirmation remain in the GUI; no recovery journal is silently restored or deleted by a CLI command."
   },
@@ -408,7 +411,7 @@
     "gui_only": "Shows the file manager or the browser on the user's desktop; headless sessions read an image's source from the `source` field of its item JSON."
   },
   "GifPlay": {
-    "gui_only": "Starts or pauses live viewport playback; use gif-info for timing."
+    "gui_only": "Starts or pauses playback of the selected GIF; once started it keeps playing after deselection. Use gif-info for timing."
   },
   "GifPrevious": {
     "gui_only": "Steps the live player; gif-frame captures a numbered frame."
@@ -565,6 +568,63 @@
     "operation": "edit"
   },
   "NoteChecklist": {
+    "operation": "edit"
+  },
+  "NoteBold": {
+    "operation": "edit"
+  },
+  "NoteItalic": {
+    "operation": "edit"
+  },
+  "NoteUnderline": {
+    "operation": "edit"
+  },
+  "NoteStrike": {
+    "operation": "edit"
+  },
+  "NoteHighlight": {
+    "operation": "edit"
+  },
+  "NoteColorDefault": {
+    "operation": "edit"
+  },
+  "NoteColorYellow": {
+    "operation": "edit"
+  },
+  "NoteColorPink": {
+    "operation": "edit"
+  },
+  "NoteColorBlue": {
+    "operation": "edit"
+  },
+  "NoteColorGreen": {
+    "operation": "edit"
+  },
+  "NoteColorPurple": {
+    "operation": "edit"
+  },
+  "NoteColorOrange": {
+    "operation": "edit"
+  },
+  "NoteColorGray": {
+    "operation": "edit"
+  },
+  "MarkStar": {
+    "operation": "edit"
+  },
+  "MarkDiamond": {
+    "operation": "edit"
+  },
+  "MarkYellow": {
+    "operation": "edit"
+  },
+  "MarkBlue": {
+    "operation": "edit"
+  },
+  "MarkGreen": {
+    "operation": "edit"
+  },
+  "MarkRemove": {
     "operation": "edit"
   },
   "DrawPen": {

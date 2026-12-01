@@ -290,21 +290,22 @@ fn decode_inner(bytes: &[u8], side: u32) -> Result<Decoded, DecodeError> {
     };
     Ok(pyramid(image.into_rgba8(), content_hash(bytes), original))
 }
-pub(crate) fn pyramid(
+pub(crate) fn pyramid(level: image::RgbaImage, hash: blake3::Hash, original: [u32; 2]) -> Decoded {
+    // Integer area averaging avoids a full-frame f32 intermediate for every mip.
+    pyramid_with(level, hash, original, image::imageops::thumbnail)
+}
+
+fn pyramid_with(
     mut level: image::RgbaImage,
     hash: blake3::Hash,
     original: [u32; 2],
+    downsample: impl Fn(&image::RgbaImage, u32, u32) -> image::RgbaImage,
 ) -> Decoded {
     let mut mips = Vec::new();
     loop {
         let (width, height) = level.dimensions();
         let next = if width > 1 || height > 1 {
-            // Integer area averaging avoids a full-frame f32 intermediate for every mip.
-            Some(image::imageops::thumbnail(
-                &level,
-                (width / 2).max(1),
-                (height / 2).max(1),
-            ))
+            Some(downsample(&level, (width / 2).max(1), (height / 2).max(1)))
         } else {
             None
         };

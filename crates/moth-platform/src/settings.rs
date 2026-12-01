@@ -9,7 +9,7 @@ use std::{
 /// Persistent accessibility preference; absent means motion is enabled.
 pub const REDUCED_MOTION: &str = "reduced_motion";
 /// All preferences and registered shortcuts fit one validated update; the file still has a 64 KiB limit.
-pub const MAX_ENTRIES: usize = 256;
+pub const MAX_ENTRIES: usize = 512;
 
 /// Stable opaque identity for a board's local presentation preference, independent of Rust's hasher.
 pub fn board_window_key(path: &str) -> Option<String> {

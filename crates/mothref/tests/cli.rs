@@ -568,6 +568,8 @@ fn foreign_boards_support_read_only_inspection_and_native_conversion() {
         "moth/v9.moth",
         "moth/v10.moth",
         "moth/v11.moth",
+        "moth/v12.moth",
+        "moth/v13.moth",
         "bee/tiny.bee",
         "pur/v2.1-redbar.pur",
     ] {
@@ -702,6 +704,54 @@ fn labels_and_lists_keep_their_kind_and_text_after_reopen() {
     assert_eq!(items[0]["content"]["text"], "# Label");
     assert_eq!(items[1]["transform"]["note_kind"], "list");
     assert_eq!(items[1]["content"]["text"], "- First\n- Second");
+}
+
+#[test]
+fn note_color_survives_create_edit_and_reopen() {
+    let cli = Native::new();
+    cli.op("create", &[]);
+    let note = cli.op("note", &["--note-color", "3", "study"]);
+    let id = note["results"][0]["item"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(note["results"][0]["item"]["transform"]["note_color"], 3);
+    cli.op("edit", &["--id", &id, "--note-color", "6"]);
+    let reopened = cli.info();
+    let item = reopened["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == id)
+        .unwrap();
+    assert_eq!(item["transform"]["note_color"], 6);
+}
+
+#[test]
+fn image_marks_survive_reopen_and_can_be_replaced_and_removed() {
+    let cli = Native::new();
+    cli.op("create", &[]);
+    let image = cli.op("add", &[cli.image().to_str().unwrap()]);
+    let id = image["results"][0]["id"].as_str().unwrap();
+    cli.op("edit", &["--id", id, "--image-mark", "star"]);
+    assert_eq!(cli.info()["items"][0]["transform"]["image_mark"], "star");
+
+    let edited = success(cli.agent(&[json!({"ops":[
+        {"op":"open","path":cli.board},
+        {"op":"edit","id":id,"transform":{"image_mark":"blue"}},
+        {"op":"undo"},
+        {"op":"info"},
+        {"op":"redo"},
+        {"op":"save"}
+    ]})]));
+    assert_eq!(
+        edited["results"][3]["items"][0]["transform"]["image_mark"],
+        "star"
+    );
+    assert_eq!(cli.info()["items"][0]["transform"]["image_mark"], "blue");
+
+    cli.op("edit", &["--id", id, "--image-mark", "none"]);
+    assert_eq!(cli.info()["items"][0]["transform"]["image_mark"], "none");
 }
 
 #[test]
@@ -883,6 +933,8 @@ fn native_gif_frame_exports_png_and_adds_an_independent_still() {
     let id = gif["results"][0]["id"].as_str().unwrap();
     let info = cli.op("gif-info", &["--id", id]);
     assert_eq!(info["results"][0]["delays_ms"], json!([20, 70, 110, 100]));
+    cli.op("edit", &["--id", id, "--sampling", "2"]);
+    assert_eq!(cli.info()["items"][0]["transform"]["sampling"], 2);
 
     let exported = cli.root.join("frame.png");
     cli.op(

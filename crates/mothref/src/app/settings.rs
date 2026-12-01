@@ -96,6 +96,8 @@ macro_rules! schema {
     (@hint app_icon) => { Some(Text::AppIconHint) };
     (@hint menu_bar) => { Some(Text::ShowMenuBarHint) };
     (@hint snap_items) => { Some(Text::SnapHint) };
+    (@hint gif_fast_preview) => { Some(Text::GifFastPreviewHint) };
+    (@hint gif_autoplay) => { Some(Text::GifAutoplayHint) };
     (@hint $field:ident) => { None };
 }
 schema! {
@@ -203,6 +205,14 @@ schema! {
             .get("bake_mode")
             .and_then(|v| moth_io::BakeMode::from_code(v.as_str()))
             .unwrap_or_default();
+    gif_fast_preview: bool = false, "gif_fast_preview", Performance, GifFastPreview, Kind::Toggle, |s| s.gif_fast_preview.to_string(), |values: &BTreeMap<String,String>| values
+            .get("gif_fast_preview")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(false);
+    gif_autoplay: bool = true, "gif_autoplay", Performance, GifAutoplay, Kind::Toggle, |s| s.gif_autoplay.to_string(), |values: &BTreeMap<String,String>| values
+            .get("gif_autoplay")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(true);
     dark: bool = false, "dark", Appearance, DarkTheme, Kind::Toggle, |s| s.dark.to_string(), |values: &BTreeMap<String,String>| values
             .get("dark")
             .and_then(|v| v.parse().ok())

@@ -25,7 +25,7 @@
   },
   "note": {
     "description": "Add a formatted text note sized to its content.",
-    "parameters": "text, kind?=note|label|list, at?=[x,y]; omitted at places right of board bounds with 24 board-unit gap"
+    "parameters": "text, kind?=note|label|list, at?=[x,y], note_color?=0..7; omitted at places right of board bounds with 24 board-unit gap"
   },
   "stroke": {
     "description": "Draw a vector pen stroke, marker stroke or arrow.",
@@ -33,7 +33,7 @@
   },
   "edit": {
     "description": "Edit a frame, note, label or content transform.",
-    "parameters": "id, rect?=[x,y,width,height], text?, name?, transform?={rotation,opacity,grayscale,sampling,note_font_size,note_wrap,note_markup,flip,content_offset,content_scale,content_rotation}; angles in radians, sampling 0..3"
+    "parameters": "id, rect?=[x,y,width,height], text?, name?, transform?={rotation,opacity,grayscale,sampling,note_font_size,note_wrap,note_markup,note_color,image_mark,flip,content_offset,content_scale,content_rotation}; angles in radians, sampling 0..3 for still images and GIF playback, note_color 0..7, image_mark none|star|diamond|yellow|blue|green (images only)"
   },
   "layout": {
     "description": "Arrange images and notes with the GUI layout algorithms.",

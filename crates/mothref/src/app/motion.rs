@@ -6,10 +6,10 @@ const MAX_ITEMS: usize = 300;
 // Scene admission is one million items; target geometry stays below 32 MiB.
 const MAX_PENDING_RECTS: usize = 1_000_000;
 pub(super) const DEFAULT_DRAG_OPACITY: f32 = 0.65;
-const SWAY_GAIN: f32 = 0.012 * std::f32::consts::PI / 180.;
 const SWAY_MAX: f32 = 6. * std::f32::consts::PI / 180.;
-const SWAY_STIFFNESS: f32 = 400.;
-const SWAY_DAMPING: f32 = 0.55;
+const SWAY_FULL_SPEED: f32 = 2000.; // Logical screen points per second.
+const SWAY_STIFFNESS: f32 = 625.;
+const SWAY_DAMPING: f32 = 0.9;
 
 pub(super) fn copyable(item: &Item) -> bool {
     item.name.len() <= 4096 && item.note().is_none_or(|text| text.len() <= 4096)
@@ -24,9 +24,7 @@ pub(super) struct DragMotion {
     last_sample: Option<Instant>,
     pub anchor: [f32; 2],
     limit: f32,
-    started: Instant,
     frame_now: Instant,
-    release_lift: f32,
     returning: Option<(Vec<Item>, [f32; 2], Tween)>,
     pending_rects: Vec<(Uuid, Rect)>,
     awaiting: bool,
@@ -47,9 +45,7 @@ impl Default for DragMotion {
             last_sample: None,
             anchor: [0.; 2],
             limit: SWAY_MAX,
-            started: Instant::now(),
             frame_now: Instant::now(),
-            release_lift: 0.,
             returning: None,
             pending_rects: Vec::new(),
             awaiting: false,
@@ -67,7 +63,6 @@ impl DragMotion {
         self.spring.target = 0.;
         self.anchor = anchor;
         self.limit = SWAY_MAX * (320. / diag.max(1.)).clamp(0.25, 1.);
-        self.started = Instant::now();
         self.samples.clear();
         self.last_sample = None;
         self.returning = None;
@@ -85,7 +80,8 @@ impl DragMotion {
         if let Some(&(start, first)) = self.samples.front() {
             let dt = now.duration_since(start).as_secs_f32();
             if dt > 0.001 {
-                self.spring.target = (-(x - first) / dt * SWAY_GAIN).clamp(-self.limit, self.limit);
+                let speed = (x - first) / dt;
+                self.spring.target = self.limit * (-speed / SWAY_FULL_SPEED).clamp(-1., 1.);
             }
         }
         self.last_sample = Some(now);
@@ -124,8 +120,7 @@ impl DragMotion {
                 || self
                     .returning
                     .as_ref()
-                    .is_some_and(|(_, _, tween)| !tween.done(now))
-                || (moving && now.duration_since(self.started).as_millis() < 120),
+                    .is_some_and(|(_, _, tween)| !tween.done(now)),
         );
     }
     pub fn preview(
@@ -158,31 +153,17 @@ impl DragMotion {
                 .returning
                 .as_ref()
                 .map_or(1., |(_, _, tween)| tween.value(self.frame_now));
+        if angle == 0. {
+            return;
+        }
         let (sin, cos) = angle.sin_cos();
         let center = [
             item.rect.x + item.rect.width / 2.,
             item.rect.y + item.rect.height / 2.,
         ];
         let d = [center[0] - anchor[0], center[1] - anchor[1]];
-        let progress = if moving {
-            1. - (1.
-                - (self
-                    .frame_now
-                    .saturating_duration_since(self.started)
-                    .as_secs_f32()
-                    / 0.12)
-                    .min(1.))
-            .powi(3)
-        } else {
-            self.returning.as_ref().map_or(0., |(_, _, tween)| {
-                tween.value(self.frame_now) * self.release_lift
-            })
-        };
-        let lift = 1. + 0.02 * progress;
-        item.rect.width *= lift;
-        item.rect.height *= lift;
-        item.rect.x = anchor[0] + (d[0] * cos - d[1] * sin) * lift - item.rect.width / 2.;
-        item.rect.y = anchor[1] + (d[0] * sin + d[1] * cos) * lift - item.rect.height / 2.;
+        item.rect.x = anchor[0] + (d[0] * cos - d[1] * sin) - item.rect.width / 2.;
+        item.rect.y = anchor[1] + (d[0] * sin + d[1] * cos) - item.rect.height / 2.;
         item.transform.rotation += angle;
     }
     pub fn cancel(&mut self, items: Vec<Item>, delta: [f32; 2], reduced: bool) {
@@ -190,15 +171,6 @@ impl DragMotion {
         self.pending_rects = Vec::new();
         self.awaiting = false;
         self.spring.target = 0.;
-        self.release_lift = 1.
-            - (1.
-                - (self
-                    .frame_now
-                    .saturating_duration_since(self.started)
-                    .as_secs_f32()
-                    / 0.12)
-                    .min(1.))
-            .powi(3);
         if !reduced && items.len() <= MAX_ITEMS {
             self.returning = Some((
                 items,
@@ -217,15 +189,6 @@ impl DragMotion {
         let reduced = reduced || !self.animated;
         self.pending_rects = Vec::new();
         self.spring.target = 0.;
-        self.release_lift = 1.
-            - (1.
-                - (self
-                    .frame_now
-                    .saturating_duration_since(self.started)
-                    .as_secs_f32()
-                    / 0.12)
-                    .min(1.))
-            .powi(3);
         if commands.len() > MAX_ITEMS {
             self.pending_rects = commands
                 .iter()
@@ -614,6 +577,8 @@ mod tests {
         let drag = Some(([100., 100.], [120., 130.], false));
         let preview = motion.preview(&source, drag, 2., false);
         assert!((preview.transform.rotation - 0.45).abs() < 0.00001);
+        assert_eq!(preview.rect.width, source.rect.width);
+        assert_eq!(preview.rect.height, source.rect.height);
         assert_eq!(scene.get(source.id), Some(&source));
         let reduced = motion.preview(&source, drag, 2., true);
         assert_eq!(reduced.rect.x, 20.);
@@ -633,7 +598,7 @@ mod tests {
     fn group_preview_uses_one_transform_and_cancellation_stops_repainting() {
         let mut motion = DragMotion::default();
         motion.start([0., 0.], 1000.);
-        let now = motion.started + Duration::from_millis(120);
+        let now = Instant::now() + Duration::from_millis(120);
         motion.step(now, false, true);
         let a = Item::text(
             "a",
@@ -647,12 +612,37 @@ mod tests {
         );
         let mut b = a.clone();
         b.rect.x += 1000.;
-        let pa = motion.preview(&a, None, 1., false);
-        let pb = motion.preview(&b, None, 1., false);
-        assert!((pb.rect.x - pa.rect.x - 1020.).abs() < 0.001);
+        let held = Some(([0.; 2], [0.; 2], false));
+        assert_eq!(motion.preview(&a, held, 1., false), a);
+        assert_eq!(motion.preview(&b, held, 1., false), b);
+        assert!(!motion.frames.active());
+        motion.spring.value = 0.02;
+        let pa = motion.preview(&a, held, 1., false);
+        let pb = motion.preview(&b, held, 1., false);
+        assert!((pb.rect.x - pa.rect.x - 1000. * 0.02_f32.cos()).abs() < 0.001);
+        assert!((pb.rect.y - pa.rect.y - 1000. * 0.02_f32.sin()).abs() < 0.001);
         motion.cancel(vec![a], [10., 20.], false);
         motion.step(now + Duration::from_secs(1), false, false);
         assert!(!motion.frames.active());
+    }
+    #[test]
+    fn sway_is_proportional_to_sampled_speed_before_the_limit() {
+        let now = Instant::now();
+        for size in [100., 1000.] {
+            let mut motion = DragMotion::default();
+            for (speed, fraction) in [
+                (0., 0.),
+                (500., -0.25),
+                (1000., -0.5),
+                (-1000., 0.5),
+                (4000., -1.),
+            ] {
+                motion.start([0.; 2], size);
+                motion.sample(0., now);
+                motion.sample(speed * 0.02, now + Duration::from_millis(20));
+                assert!((motion.spring.target - fraction * motion.limit).abs() < 0.00001);
+            }
+        }
     }
     #[test]
     fn sway_matches_across_refresh_rates() {

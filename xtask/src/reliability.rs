@@ -200,7 +200,7 @@ fn killtest_impl(count: usize, loading: bool) -> anyhow::Result<()> {
 }
 pub fn fixture() -> anyhow::Result<()> {
     std::fs::create_dir_all("corpus/moth")?;
-    // corpus/moth/v1.moth through v10.moth are frozen migration fixtures;
+    // corpus/moth/v1.moth through v12.moth are frozen migration fixtures;
     // regenerating them with the current writer would erase that coverage.
     let mut bytes = Vec::new();
     board::initialize(&mut bytes)?;
@@ -219,6 +219,7 @@ pub fn fixture() -> anyhow::Result<()> {
         sampling: moth_scene::Sampling::Nearest,
         ..Default::default()
     };
+    item.transform.image_mark = moth_scene::ImageMark::Star;
     item.name = "rows.png".into();
     // Schema 9: images keep where they came from, in all three kinds.
     item.source = Some(moth_scene::Source::File(
@@ -237,6 +238,7 @@ pub fn fixture() -> anyhow::Result<()> {
     note.transform.note_font_size = 24.;
     note.transform.note_wrap = true;
     note.transform.note_markup = true;
+    note.transform.note_color = 3;
     // Groups nest: "outer" holds "inner", which holds the image and the note.
     let rest = Rect {
         x: 0.,
@@ -367,7 +369,7 @@ pub fn fixture() -> anyhow::Result<()> {
         board::PREVIEW,
         &board::encode_preview(&preview)?,
     )?;
-    std::fs::write("corpus/moth/v11.moth", bytes)?;
+    std::fs::write("corpus/moth/v13.moth", bytes)?;
     Ok(())
 }
 pub fn roundtrip(path: &Path) -> anyhow::Result<()> {
