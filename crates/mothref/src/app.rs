@@ -60,6 +60,7 @@ mod floating;
 mod gesture;
 mod gif;
 mod groups;
+mod image_residency;
 mod input;
 mod intake;
 mod intent;

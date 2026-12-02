@@ -82,16 +82,6 @@ impl View {
         self.needs_fit = false;
     }
 }
-fn request_priority(
-    a: &(moth_io::Request, f32, f32),
-    b: &(moth_io::Request, f32, f32),
-) -> std::cmp::Ordering {
-    b.1.total_cmp(&a.1)
-        .then_with(|| a.2.total_cmp(&b.2))
-        .then(a.0.handle.0.cmp(&b.0.handle.0))
-        .then(a.0.tile.cmp(&b.0.tile))
-        .then(a.0.side.cmp(&b.0.side))
-}
 pub(super) struct Document {
     pub(super) view: View,
     pub(super) gif: super::gif::Player,
@@ -450,7 +440,7 @@ impl Document {
             return;
         }
         let stage = self.session.as_ref().filter(|s| s.covers_board());
-        let (viewport, camera) = image_request_view(
+        let (viewport, camera) = image_residency::request_view(
             self.view.viewport,
             self.view.camera,
             stage.map(|s| s.clip.unwrap_or(self.view.viewport)),
@@ -629,7 +619,7 @@ impl Document {
         }
         registry.retain_tiles(&wanted_tiles);
         let mut candidates: Vec<_> = candidates.into_values().collect();
-        candidates.sort_by(request_priority);
+        candidates.sort_by(image_residency::request_priority);
         self.decode
             .requests
             .schedule(candidates.into_iter().map(|entry| entry.0));
@@ -859,7 +849,7 @@ mod tests {
             (request(4), 20., 25.),
             (request(3), 20., 25.),
         ];
-        candidates.sort_by(request_priority);
+        candidates.sort_by(image_residency::request_priority);
         assert_eq!(candidates.map(|entry| entry.0.handle.0), [3, 4, 2, 1]);
     }
     #[test]
@@ -2101,40 +2091,6 @@ mod tests {
         assert!(save_path.is_file());
         workspace.board.boards.finish().unwrap();
         std::fs::remove_dir_all(root).unwrap();
-    }
-}
-
-// Session items are already in screen points, independent of the board camera.
-fn image_request_view(
-    viewport: egui::Rect,
-    camera: Camera,
-    stage: Option<egui::Rect>,
-    target: Camera,
-) -> (egui::Rect, Camera) {
-    stage.map_or((viewport, camera), |clip| (clip, target))
-}
-
-#[cfg(test)]
-mod image_request_tests {
-    use super::*;
-
-    #[test]
-    fn session_detail_uses_stage_coordinates_instead_of_zoomed_board() {
-        let board = egui::Rect::from_min_max(egui::pos2(200., 100.), egui::pos2(800., 600.));
-        let stage = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1920., 1080.));
-        let camera = Camera {
-            zoom: 0.05,
-            origin: [5000., 3000.],
-        };
-        let target = Camera::default();
-        let (clip, actual) = image_request_view(board, camera, Some(stage), target);
-        assert_eq!(clip, stage);
-        assert_eq!(actual.zoom, target.zoom);
-        assert_eq!(actual.origin, target.origin);
-        let (clip, actual) = image_request_view(board, camera, None, target);
-        assert_eq!(clip, board);
-        assert_eq!(actual.zoom, camera.zoom);
-        assert_eq!(actual.origin, camera.origin);
     }
 }
 
