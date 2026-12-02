@@ -119,10 +119,13 @@ impl Worker {
                 return None;
             }
             let ready = state.queued.iter().position(|request| {
-                request.tile.is_none()
-                    || !state.running.iter().any(|(r, _)| {
-                        r.tile.is_some() && r.blob == request.blob && r.handle == request.handle
-                    })
+                // A cancelled decode may still be allocating pixels or writing its cache.
+                // Keep one viewport decode per original until it actually finishes.
+                request.blob.is_none()
+                    || !state
+                        .running
+                        .iter()
+                        .any(|(r, _)| r.blob == request.blob && r.handle == request.handle)
             });
             if let Some(index) = ready {
                 let request = state
@@ -266,6 +269,31 @@ mod tests {
         requests.schedule([]);
         assert!(!requests.current(new));
     }
+    #[test]
+    fn a_reversed_zoom_waits_for_the_previous_decode_of_the_same_image() {
+        let requests = Requests::default();
+        let worker = requests.worker();
+        let near = request(2048, true);
+        let far = request(256, true);
+        let other = Request {
+            handle: moth_format::Handle(2),
+            blob: Some(blake3::hash(b"other image")),
+            ..far
+        };
+
+        requests.schedule([near]);
+        let (_, cancel) = worker.next_batch().unwrap();
+        requests.schedule([far, other]);
+        assert!(cancel.load(Ordering::Relaxed));
+        let (batch, other_cancel) = worker.next_batch().unwrap();
+        assert_eq!(batch, [other]);
+        assert!(worker.finish(other, &other_cancel));
+        assert!(!worker.finish(near, &cancel));
+        let (batch, far_cancel) = worker.next_batch().unwrap();
+        assert_eq!(batch, [far]);
+        assert!(worker.finish(far, &far_cancel));
+    }
+
     #[test]
     fn queue_is_bounded_and_preserves_priority() {
         let requests = Requests::default();

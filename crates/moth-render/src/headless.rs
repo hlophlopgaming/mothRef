@@ -1102,6 +1102,65 @@ mod tests {
         });
     }
     #[test]
+    fn zoom_cycle_releases_the_superseded_small_preview() {
+        let _gpu = gpu();
+        use super::*;
+        pollster::block_on(async {
+            let instance =
+                wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+            let (_, device, queue) = crate::request_device(&instance, None, false).await.unwrap();
+            let mut registry =
+                Registry::new(&device, wgpu::TextureFormat::Rgba8Unorm, ImageFormat::Rgba8);
+            let detail = fixture(43, 512);
+            let mut tiny = fixture(43, 16);
+            tiny.original = detail.original;
+            let item = Item::image(
+                detail.hash,
+                Rect {
+                    x: 0.,
+                    y: 0.,
+                    width: 512.,
+                    height: 512.,
+                },
+                None,
+            );
+            let texture = target(&device, 64, 64);
+            let view = texture.create_view(&Default::default());
+            let output = crate::Target {
+                view: &view,
+                screen: [64.; 2],
+                clip: None,
+                clear: wgpu::Color::BLACK,
+                grid: None,
+                opacity: 1.,
+            };
+            let small_camera = Camera {
+                zoom: 1. / 32.,
+                ..Camera::default()
+            };
+
+            registry.upload(&device, &queue, &tiny);
+            registry
+                .draw(&device, &queue, output, &[&item], small_camera)
+                .unwrap();
+            registry.upload(&device, &queue, &detail);
+            assert!(registry.resident(detail.hash, 512));
+            registry.retain_tiles(&Default::default());
+            registry
+                .draw(&device, &queue, output, &[&item], small_camera)
+                .unwrap();
+
+            assert_eq!(registry.preview_detail(detail.hash).unwrap().0, 32.);
+            let mut fallback = fixture(43, 32);
+            fallback.original = detail.original;
+            let mut reference =
+                Registry::new(&device, wgpu::TextureFormat::Rgba8Unorm, ImageFormat::Rgba8);
+            reference.upload(&device, &queue, &fallback);
+            assert_eq!(registry.image_bytes(), reference.image_bytes());
+        });
+    }
+
+    #[test]
     fn nearest_and_smooth_instances_share_a_texture_without_mixing_pixels() {
         sampling_matches_image_settings(false);
     }

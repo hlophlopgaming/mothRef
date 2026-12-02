@@ -823,19 +823,19 @@ fn decode_request(
             }
             result?
         };
-        if cancelled.load(Ordering::Relaxed) {
+        // A whole-image decode may finish after a zoom reversal. Keep its useful
+        // mips in the cache so the next zoom can reuse them. The scheduler still
+        // rejects stale completions before upload.
+        if cancelled.load(Ordering::Relaxed) && cache.mode() == CacheMode::NoCache {
             return Err(DecodeError::Cancelled);
         }
         let mut image = apply_format(request.format, image);
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(DecodeError::Cancelled);
-        }
         let hash = image.hash;
         if let Some(tile) = image.tile {
             image.hash = tile.key(hash);
             image.tile = None;
         }
-        if request.blob.is_some() {
+        if request.blob.is_some() && !cancelled.load(Ordering::Relaxed) {
             // First sight of a large image: bake its tiles before the user zooms in.
             baker.offer(cache, request.handle, hash, request.format, image.original);
         }

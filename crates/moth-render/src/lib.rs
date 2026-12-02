@@ -839,7 +839,9 @@ impl Registry {
         if let Some((p, l)) = self.locations.remove(&hash)
             && let Some(a) = self.arrays[p].as_mut()
         {
-            if a.size <= FALLBACK_SIDE && size > a.size {
+            // Only detail textures need a fallback. Replacing a small preview
+            // must free its layer instead of creating a second fallback.
+            if a.size <= FALLBACK_SIDE && size > FALLBACK_SIDE {
                 self.fallbacks.insert(hash, (p, l));
             } else {
                 a.slots[l] = None;
