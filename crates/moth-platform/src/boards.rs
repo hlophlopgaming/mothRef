@@ -145,12 +145,16 @@ fn destinations() -> &'static Mutex<HashSet<PathBuf>> {
 }
 struct Destination {
     path: PathBuf,
-    _guard: File,
+    lock: File,
 }
 impl Drop for Destination {
     fn drop(&mut self) {
         if let Ok(mut paths) = destinations().lock() {
             paths.remove(&self.path);
+        }
+        // A child between fork and exec can still hold a copy of the descriptor.
+        if let Err(error) = self.lock.unlock() {
+            tracing::warn!(%error, "could not unlock board destination");
         }
     }
 }
@@ -348,7 +352,7 @@ impl State {
         }
         self.destination = Some(Destination {
             path: canonical,
-            _guard: lock,
+            lock,
         });
         Ok(())
     }
@@ -1479,8 +1483,19 @@ mod tests {
             "live journals must remain untouched"
         );
         assert!(journal.is_file());
+        // A child between fork and exec can still hold the destination descriptor.
+        #[cfg(unix)]
+        let inherited = original
+            .destination
+            .as_ref()
+            .unwrap()
+            .lock
+            .try_clone()
+            .unwrap();
         drop(original);
         let completion = restored.request(Request::Restore(journal.clone())).unwrap();
+        #[cfg(unix)]
+        drop(inherited);
         let canonical = path.canonicalize().unwrap();
         assert!(
             matches!(completion, Some(Completion::Opened(_, _, true, Some(ref destination))) if destination == &canonical)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the original save path when recovering a board after a child process temporarily inherits its file lock.
+
 ## 0.3.0-alpha.3 — 2026-12-01
 
 - Selecting an image no longer enlarges it. During a drag, the image leans gently in proportion to horizontal pointer speed and settles when the pointer stops.
