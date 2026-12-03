@@ -283,33 +283,20 @@ impl App {
             })
     }
     pub(super) fn resize_to_items(&mut self, selected: bool) {
-        let bounds = self
-            .workspace
-            .board
-            .scene
-            .items()
-            .filter(|item| !selected || self.workspace.board.selection.contains(&item.id))
-            .map(|item| {
-                let e = item.rect.rotated_envelope(item.transform.rotation);
-                Rect {
-                    x: e.lower()[0],
-                    y: e.lower()[1],
-                    width: e.upper()[0] - e.lower()[0],
-                    height: e.upper()[1] - e.lower()[1],
-                }
-            })
-            .reduce(|a, b| Rect {
-                x: a.x.min(b.x),
-                y: a.y.min(b.y),
-                width: (a.x + a.width).max(b.x + b.width) - a.x.min(b.x),
-                height: (a.y + a.height).max(b.y + b.height) - a.y.min(b.y),
-            });
+        let board = &self.workspace.board;
+        let bounds = if selected {
+            super::arrange::visible_bounds(
+                board.selection.iter().filter_map(|id| board.scene.get(*id)),
+            )
+        } else {
+            board.scene.bounds()
+        };
         let (Some(bounds), Some(window)) = (bounds, self.shell.window.as_ref()) else {
             return;
         };
         let scale = self.shell.context().pixels_per_point();
         let size = window.inner_size();
-        let viewport = self.workspace.board.view.safe_area;
+        let viewport = board.view.frame_area();
         if !viewport.is_positive() {
             return;
         }
@@ -317,14 +304,19 @@ impl App {
             size.width as f32 / scale - viewport.width(),
             size.height as f32 / scale - viewport.height(),
         ];
-        let padding = moth_ui::tokens(self.shell.context()).space_xl as f32 * 2.;
-        let zoom = self.workspace.board.view.camera.zoom;
+        let zoom = board.view.camera.zoom;
+        // Tiny content must still leave room for a pointer to reach the window.
+        let minimum = self.shell.context().global_style().spacing.interact_size * scale;
         let maximum = window.current_monitor().map(|m| m.size()).unwrap_or(size);
         let target = winit::dpi::PhysicalSize::new(
-            ((bounds.width * zoom + chrome[0] + padding) * scale).clamp(1., maximum.width as f32)
-                as u32,
-            ((bounds.height * zoom + chrome[1] + padding) * scale).clamp(1., maximum.height as f32)
-                as u32,
+            ((bounds.width * zoom + chrome[0]) * scale)
+                .ceil()
+                .max(minimum.x)
+                .min(maximum.width as f32) as u32,
+            ((bounds.height * zoom + chrome[1]) * scale)
+                .ceil()
+                .max(minimum.y)
+                .min(maximum.height as f32) as u32,
         );
         self.camera_motion.stop();
         self.window.resize_bounds = Some(bounds);

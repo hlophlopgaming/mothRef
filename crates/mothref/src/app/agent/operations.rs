@@ -142,6 +142,16 @@ pub(super) enum Operation {
         #[arg(long = "id", value_delimiter = ',', num_args = 1..)]
         ids: Vec<String>,
     },
+    #[command(about = "Move items together to an edge of an explicit board-space frame.")]
+    MoveToFrameEdge {
+        #[arg(long, value_enum)]
+        edge: arrange::FrameEdge,
+        #[arg(long, value_parser = super::cli::rectangle, allow_hyphen_values = true)]
+        frame: [f32; 4],
+        #[serde(default)]
+        #[arg(long = "id", value_delimiter = ',', num_args = 1..)]
+        ids: Vec<String>,
+    },
     #[command(about = "Copy items and remap copied group memberships.")]
     Duplicate {
         #[arg(long = "by", alias = "delta", value_parser = super::cli::pair, allow_hyphen_values = true)]
@@ -359,6 +369,7 @@ impl Operation {
             | Normalize { .. }
             | Scale { .. }
             | Move { .. }
+            | MoveToFrameEdge { .. }
             | Duplicate { .. }
             | Delete { .. }
             | SnapGrid { .. }
@@ -897,6 +908,22 @@ impl Session {
                 self.apply(commands)
             }
             Move { delta, ids } => self.translate(&ids, Some(delta), false),
+            MoveToFrameEdge {
+                edge,
+                frame: [x, y, width, height],
+                ids,
+            } => {
+                let items = self.selected(&ids, true)?;
+                let frame = moth_scene::Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                };
+                let commands = arrange::move_to_frame_edge(&items, frame, edge)
+                    .context("invalid frame or translation exceeds scene limits")?;
+                self.apply(commands)
+            }
             Duplicate { delta, ids } => self.translate(&ids, delta, true),
             Delete { ids } => {
                 ensure!(!ids.is_empty(), "delete requires explicit ids");

@@ -81,10 +81,14 @@ actions! {
     NudgeRight, NudgeRight, "ArrowRight", None;
     NudgeUp, NudgeUp, "ArrowUp", None;
     NudgeDown, NudgeDown, "ArrowDown", None;
-    NudgeLeftFast, NudgeLeftFast, "Shift+ArrowLeft", None;
-    NudgeRightFast, NudgeRightFast, "Shift+ArrowRight", None;
-    NudgeUpFast, NudgeUpFast, "Shift+ArrowUp", None;
-    NudgeDownFast, NudgeDownFast, "Shift+ArrowDown", None;
+    NudgeLeftFast, NudgeLeftFast, "Cmd+Shift+ArrowLeft", None;
+    NudgeRightFast, NudgeRightFast, "Cmd+Shift+ArrowRight", None;
+    NudgeUpFast, NudgeUpFast, "Cmd+Shift+ArrowUp", None;
+    NudgeDownFast, NudgeDownFast, "Cmd+Shift+ArrowDown", None;
+    FrameLeft, FrameLeft, "Shift+ArrowLeft", Some(moth_ui::icons::Icon::FrameLeft);
+    FrameRight, FrameRight, "Shift+ArrowRight", Some(moth_ui::icons::Icon::FrameRight);
+    FrameTop, FrameTop, "Shift+ArrowUp", Some(moth_ui::icons::Icon::FrameTop);
+    FrameBottom, FrameBottom, "Shift+ArrowDown", Some(moth_ui::icons::Icon::FrameBottom);
     BringFront, BringFront, "", None;
     SendBack, SendBack, "", None;
     BringForward, BringForward, "", None;
@@ -545,6 +549,21 @@ impl Registry {
     }
     pub fn load(&mut self, values: &BTreeMap<String, String>) -> bool {
         let mut candidate = Self::default();
+        let new_edges = [
+            (Action::FrameLeft, Action::NudgeLeftFast),
+            (Action::FrameRight, Action::NudgeRightFast),
+            (Action::FrameTop, Action::NudgeUpFast),
+            (Action::FrameBottom, Action::NudgeDownFast),
+        ];
+        let new_edges = new_edges
+            .into_iter()
+            .filter(|(edge, _)| !values.contains_key(&format!("binding_{}", edge.id())));
+        for (edge, fast) in new_edges.clone() {
+            candidate.entries[edge as usize] = None;
+            if !values.contains_key(&format!("binding_{}", fast.id())) {
+                candidate.entries[fast as usize] = None;
+            }
+        }
         let old_menu_bindings = values
             .get("binding_Settings")
             .is_some_and(|v| v == "Cmd+Comma")
@@ -566,6 +585,20 @@ impl Registry {
                     Some(chord)
                 };
                 candidate.entries[*action as usize] = chord;
+            }
+        }
+        // Old profiles saved Shift+arrows as fast nudges. Migrate those defaults
+        // and give new actions only chords which other bindings have left free.
+        for (edge, fast) in new_edges {
+            let shortcut = Chord::parse(edge.default());
+            if candidate.get(fast) == shortcut
+                || !values.contains_key(&format!("binding_{}", fast.id()))
+            {
+                candidate.entries[fast as usize] = Chord::parse(fast.default())
+                    .filter(|chord| !candidate.entries.contains(&Some(*chord)));
+            }
+            if !candidate.entries.contains(&shortcut) {
+                candidate.entries[edge as usize] = shortcut;
             }
         }
         if !candidate.conflicts().is_empty() {
@@ -631,6 +664,38 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn edge_shortcuts_migrate_old_defaults_and_preserve_custom_bindings() {
+        let mut registry = Registry::default();
+        assert!(registry.load(&BTreeMap::from([
+            ("binding_NudgeLeftFast".into(), "Shift+ArrowLeft".into()),
+            (
+                "binding_NudgeRightFast".into(),
+                "Alt+Shift+ArrowRight".into()
+            ),
+            ("binding_Fit".into(), "Shift+ArrowUp".into()),
+            ("binding_Focus".into(), "Cmd+Shift+ArrowDown".into()),
+        ])));
+        assert_eq!(
+            registry.get(Action::FrameLeft),
+            Chord::parse("Shift+ArrowLeft")
+        );
+        assert_eq!(
+            registry.get(Action::NudgeLeftFast),
+            Chord::parse("Cmd+Shift+ArrowLeft")
+        );
+        assert_eq!(
+            registry.get(Action::NudgeRightFast),
+            Chord::parse("Alt+Shift+ArrowRight")
+        );
+        assert_eq!(registry.get(Action::FrameTop), None);
+        assert_eq!(registry.get(Action::Fit), Chord::parse("Shift+ArrowUp"));
+        assert_eq!(registry.get(Action::NudgeDownFast), None);
+        assert_eq!(
+            registry.get(Action::Focus),
+            Chord::parse("Cmd+Shift+ArrowDown")
+        );
+    }
     #[test]
     fn settings_uses_command_o_and_migrates_the_old_default_pair() {
         let mut registry = Registry::default();

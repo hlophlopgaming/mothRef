@@ -70,7 +70,8 @@ pub(super) fn area(action: Action) -> Area {
         Horizontal | Vertical | Grid | Optimal | ArrangeName | ArrangeTime | ArrangePath
         | PackFit | NormalizeWidth | NormalizeHeight | NormalizeSize | NormalizeArea
         | AlignLeft | AlignRight | AlignTop | AlignBottom | Stack | DistributeHorizontal
-        | DistributeVertical | ArrangeOptions | ScaleApply => Area::Arrange,
+        | DistributeVertical | ArrangeOptions | ScaleApply | FrameLeft | FrameRight | FrameTop
+        | FrameBottom => Area::Arrange,
         Export | SampleColor | PickScreen | CoordinatePicker | OpenOriginal | OpenSource
         | ColorGamut | GamutRefresh | GamutWindows | GamutCells | GamutShares | GamutSortShare
         | GamutSortWarm | GamutSortLight | GamutSortHue | GamutSortSaturation | CopyImage
@@ -133,13 +134,14 @@ pub(super) fn gate(action: Action) -> Gate {
         | Horizontal | Vertical | Grid | Optimal | ArrangeName | ArrangeTime | ArrangePath
         | PackFit | NormalizeWidth | NormalizeHeight | NormalizeSize | NormalizeArea
         | AlignLeft | AlignRight | AlignTop | AlignBottom | Stack | DistributeHorizontal
-        | DistributeVertical | ArrangeOptions | ScaleApply | MoveDrag | ExtendDrag | ToggleDrag
-        | DuplicateDrag | PanDrag | PanSpaceDrag | PanAltDrag | ZoomDrag | GamutRefresh
-        | GamutWindows | GamutCells | GamutShares | GamutSortShare | GamutSortWarm
-        | GamutSortLight | GamutSortHue | GamutSortSaturation | DrawPen | DrawMarker
-        | NoteColorDefault | NoteColorYellow | NoteColorPink | NoteColorBlue | NoteColorGreen
-        | NoteColorPurple | NoteColorOrange | NoteColorGray | DrawArrow | MarkStar
-        | MarkDiamond | MarkYellow | MarkBlue | MarkGreen | MarkRemove => Gate::Ready,
+        | DistributeVertical | ArrangeOptions | ScaleApply | FrameLeft | FrameRight | FrameTop
+        | FrameBottom | MoveDrag | ExtendDrag | ToggleDrag | DuplicateDrag | PanDrag
+        | PanSpaceDrag | PanAltDrag | ZoomDrag | GamutRefresh | GamutWindows | GamutCells
+        | GamutShares | GamutSortShare | GamutSortWarm | GamutSortLight | GamutSortHue
+        | GamutSortSaturation | DrawPen | DrawMarker | NoteColorDefault | NoteColorYellow
+        | NoteColorPink | NoteColorBlue | NoteColorGreen | NoteColorPurple | NoteColorOrange
+        | NoteColorGray | DrawArrow | MarkStar | MarkDiamond | MarkYellow | MarkBlue
+        | MarkGreen | MarkRemove => Gate::Ready,
     }
 }
 impl App {
@@ -213,6 +215,10 @@ impl App {
                 | NudgeRightFast
                 | NudgeUpFast
                 | NudgeDownFast
+                | FrameLeft
+                | FrameRight
+                | FrameTop
+                | FrameBottom
         ) {
             items.retain(|item| !item.is_group());
         }

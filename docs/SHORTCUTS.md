@@ -28,7 +28,8 @@ An action being present in a menu does not mean its PureRef binding is implement
 | Add to selection | Shift+click; Shift+drag empty canvas adds the rectangle’s items |
 | Toggle selection | Ctrl+click (Cmd on macOS); Ctrl+drag empty canvas toggles each item in the final rectangle once on release; Ctrl+Shift has the same effect unless assigned an exact custom binding |
 | Replace selection | Drag empty canvas without modifiers; clicking empty canvas clears it |
-| Nudge selection | Arrow keys: 1 scene unit; Shift+arrows: 10 |
+| Nudge selection | Arrow keys: 1 scene unit, Ctrl/⌘+Shift+arrows: 10 |
+| Move selection to a canvas edge | Shift+arrows |
 | Rotate / flip | `R` / `Shift+R`: ±90°; `Shift+H` / `Shift+V`: horizontal / vertical flip |
 | Reset all selected transforms | `Shift+0` |
 | Cancel drag | `Esc`; cancellation does not commit a move |

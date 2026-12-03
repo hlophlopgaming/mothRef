@@ -193,6 +193,7 @@ Validation notes: [editing and export](docs/M2-EDITING-VALIDATION.md), [import](
 - [x] Speed up bulk image import and opening `.moth`, `.bee` and `.pur` boards: measure time to first image and full load before/after on representative large boards; profile parsing, decoding and durable writes, remove repeated recovery-directory scans where confirmed, and keep memory budgets and crash recovery intact
 - [x] Scale, rotate, flip, crop; transform image content inside its crop frame (BeeRef #140)
 - [x] Mass scaling and arrangement: vertical, horizontal, optimal packing, by filename, configurable gap
+- [x] Move the selection as a block to the visible canvas edge (BeeRef parity) and fit and resize without extra padding inside the area clear of toolbars
 - [x] Text notes, opacity, grayscale, color sampler (hex to clipboard)
 - [x] Export: whole scene to PNG/SVG, a selected region (BeeRef #143), a single image to file or clipboard (BeeRef #132), all images to a folder
 - [x] Empty-board state: drop zone with hint text and Paste / Open buttons (touch path for both)

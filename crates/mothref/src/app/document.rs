@@ -33,35 +33,13 @@ impl View {
         self.fit_bounds(scene.bounds());
     }
     pub(super) fn fit_selection(&mut self, scene: &Scene, selection: &HashSet<Uuid>) {
-        let bounds = selection.iter().filter_map(|id| scene.get(*id)).fold(
-            egui::Rect::NOTHING,
-            |bounds, item| {
-                let e = item.rect.rotated_envelope(item.transform.rotation);
-                bounds.union(egui::Rect::from_min_max(
-                    egui::pos2(e.lower()[0], e.lower()[1]),
-                    egui::pos2(e.upper()[0], e.upper()[1]),
-                ))
-            },
-        );
+        let bounds = arrange::visible_bounds(selection.iter().filter_map(|id| scene.get(*id)));
         let visible = self.selection_bar_visible;
         self.selection_bar_visible = !selection.is_empty();
-        self.fit_bounds(if bounds.is_positive() {
-            Some(Rect {
-                x: bounds.min.x,
-                y: bounds.min.y,
-                width: bounds.width(),
-                height: bounds.height(),
-            })
-        } else {
-            scene.bounds()
-        });
+        self.fit_bounds(bounds.or_else(|| scene.bounds()));
         self.selection_bar_visible = visible;
     }
-    pub(super) fn fit_bounds(&mut self, bounds: Option<Rect>) {
-        self.needs_fit = true;
-        if !self.viewport.is_finite() || !self.viewport.is_positive() {
-            return;
-        }
+    pub(super) fn frame_area(&self) -> egui::Rect {
         let mut area = if self.safe_area.is_positive() {
             self.safe_area
         } else {
@@ -70,9 +48,17 @@ impl View {
         if self.selection_bar_visible {
             area.min.y += self.selection_bar_height;
         }
+        area
+    }
+    pub(super) fn fit_bounds(&mut self, bounds: Option<Rect>) {
+        self.needs_fit = true;
+        let area = self.frame_area();
+        if !area.is_finite() || !area.is_positive() {
+            return;
+        }
         if let Some(bounds) = bounds {
-            self.camera.zoom = ((area.width() - 48.) / bounds.width)
-                .min((area.height() - 48.) / bounds.height)
+            self.camera.zoom = (area.width() / bounds.width)
+                .min(area.height() / bounds.height)
                 .clamp(0.01, 64.);
             self.camera.origin = [
                 bounds.x + bounds.width / 2. - area.center().x / self.camera.zoom,
@@ -930,7 +916,7 @@ mod tests {
         }));
         let top = view.camera.screen([0., 0.]);
         let bottom = view.camera.screen([800., 600.]);
-        assert!(top[1] >= 108. && bottom[1] <= 520.);
+        assert!((top[1] - 108.).abs() < 0.001 && (bottom[1] - 520.).abs() < 0.001);
         assert!((view.camera.screen([400., 300.])[1] - 314.).abs() < 0.001);
     }
     #[test]
@@ -968,7 +954,7 @@ mod tests {
         view.fit_selection(&scene, &std::collections::HashSet::from([id]));
         let center = view.camera.screen([50., 25.]);
         assert!((center[0] - 400.).abs() < 0.001 && (center[1] - 300.).abs() < 0.001);
-        assert!((view.camera.zoom - 5.52).abs() < 0.001);
+        assert!((view.camera.zoom - 6.).abs() < 0.001);
         view.fit_selection(&scene, &std::collections::HashSet::new());
         let camera = view.camera;
         view.fit(&scene);

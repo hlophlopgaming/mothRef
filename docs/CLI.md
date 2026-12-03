@@ -60,6 +60,7 @@ explicit ids. Angles are radians; points/rectangles use comma-separated numbers.
 | `normalize BOARD` | `--mode width\|height\|size\|area`, `--id ...`; match first z-sorted item |
 | `scale BOARD` | `--factor N`, `--id ...`; scale sizes/positions about first selected frame |
 | `move BOARD` | `--by dx,dy` (alias `--delta`), `--id ...` |
+| `move-to-frame-edge BOARD` | `--edge left\|right\|top\|bottom --frame x,y,width,height`, optional `--id ...`. The frame is in board coordinates, and the selected items move together. Omit IDs to use all items. |
 | `duplicate BOARD` | Optional `--by dx,dy`, `--id ...`; default copies sit right of the board |
 | `delete BOARD` | Required `--id ...`; removes selected subtrees, children first |
 | `group BOARD` | Required `--id ...`, optional `--title TEXT --color N` (defaults empty/0) |

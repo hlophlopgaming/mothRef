@@ -3,8 +3,13 @@
 use super::*;
 impl App {
     /// Whether an action of this area is available once its [`Gate`] is passed.
-    pub(super) fn arrange_enabled(&self, _action: Action) -> bool {
-        !self.workspace.board.scene.is_empty()
+    pub(super) fn arrange_enabled(&self, action: Action) -> bool {
+        let board = &self.workspace.board;
+        if frame_edge(action).is_some() {
+            let area = board.view.frame_area();
+            return !board.selection.is_empty() && area.is_positive() && area.is_finite();
+        }
+        !board.scene.is_empty()
     }
     /// Runs an action of this area; `None` when it finished without an intent.
     pub(super) fn run_arrange(
@@ -13,6 +18,21 @@ impl App {
         event_loop: &ActiveEventLoop,
     ) -> Option<Intent> {
         use Action::*;
+        if let Some(edge) = frame_edge(action) {
+            self.camera_motion.stop();
+            let board = &self.workspace.board;
+            let area = board.view.frame_area();
+            let camera = board.view.camera;
+            let [x, y] = camera.world(area.min.into());
+            let frame = Rect {
+                x,
+                y,
+                width: area.width() / camera.zoom,
+                height: area.height() / camera.zoom,
+            };
+            let items = Self::selected_items(board, action);
+            return arrange::move_to_frame_edge(&items, frame, edge).map(Intent::Commands);
+        }
         // While the post-import prompt is open, layouts apply to the imported items.
         if matches!(action, Horizontal | Vertical | Grid | Optimal)
             && let Some(ids) = self.workspace.board.intake.burst.prompt().cloned()
@@ -100,6 +120,17 @@ impl App {
         };
         Some(intent)
     }
+}
+
+fn frame_edge(action: Action) -> Option<arrange::FrameEdge> {
+    use arrange::FrameEdge;
+    Some(match action {
+        Action::FrameLeft => FrameEdge::Left,
+        Action::FrameRight => FrameEdge::Right,
+        Action::FrameTop => FrameEdge::Top,
+        Action::FrameBottom => FrameEdge::Bottom,
+        _ => return None,
+    })
 }
 
 /// An empty selection means the board; an empty selected group means no members.

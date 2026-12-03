@@ -89,6 +89,14 @@ pub enum Icon {
     Redo,
     /// Zoom to content.
     Fit,
+    /// Move the selection to the left canvas edge.
+    FrameLeft,
+    /// Move the selection to the right canvas edge.
+    FrameRight,
+    /// Move the selection to the top canvas edge.
+    FrameTop,
+    /// Move the selection to the bottom canvas edge.
+    FrameBottom,
     /// Keep a window visible.
     Pin,
     /// Transparent reference view.
@@ -541,6 +549,17 @@ pub fn paint(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
             ] {
                 line(&[(x + 4. * sx, y), (x, y), (x, y + 4. * sy)]);
             }
+        }
+        Icon::FrameLeft | Icon::FrameRight | Icon::FrameTop | Icon::FrameBottom => {
+            let point = |(x, y)| match icon {
+                Icon::FrameRight => (18. - x, y),
+                Icon::FrameTop => (y, x),
+                Icon::FrameBottom => (y, 18. - x),
+                _ => (x, y),
+            };
+            line(&[(2., 3.), (2., 15.)].map(point));
+            line(&[(10., 5.), (6., 9.), (10., 13.)].map(point));
+            line(&[(6., 9.), (16., 9.)].map(point));
         }
         Icon::Pin => {
             line(&[

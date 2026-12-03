@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Move a selection flush to a canvas edge with Shift+arrows or Arrange › Move to frame edge. Fit and Resize to contents use the full area clear of toolbars. Fast nudging uses Ctrl/⌘+Shift+arrows.
 - Make the empty board prompt easier to scan, highlight the file picker, and list AVIF among the supported image formats.
 - Reuse decoded previews when zooming back and forth, and avoid decoding the same original in parallel.
 - Release superseded thumbnails when zooming into images that load detail on demand.

@@ -96,6 +96,9 @@ intact and equal folder basenames can represent different origins. See
 [the source grouping rules](../../docs/CLI.md#source-grouping).
 
 Use `snap-grid --id UUID --step 100` for a point-snapping board edit on both axes.
+Use `move-to-frame-edge BOARD --edge right --frame x,y,width,height --id UUID`
+to move items together against an explicit board-space frame. In JSON, pass
+`edge` and `frame: [x,y,width,height]`. Omit IDs to move the entire board.
 The first z-sorted selected item/group supplies the anchor; selected members keep
 their relative positions. The GUI context menu offers a persistent mode toggle and grid spacing together;
 the mode displays its own dot grid. See [point snapping](../../docs/CLI.md#point-snapping-on-the-canvas).

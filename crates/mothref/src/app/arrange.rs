@@ -542,6 +542,53 @@ pub fn align(items: &[&Item], mode: Align) -> Vec<Command> {
         })
         .collect()
 }
+/// A side of the visible canvas, or of an explicit frame supplied by the CLI.
+#[derive(Clone, Copy, Debug, clap::ValueEnum, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FrameEdge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+/// Bounds of the displayed frames, including rotated items and group backdrops.
+pub fn visible_bounds<'a>(items: impl Iterator<Item = &'a Item>) -> Option<Rect> {
+    let bounds = items
+        .map(|item| {
+            let envelope = item.rect.rotated_envelope(item.transform.rotation);
+            egui::Rect::from_min_max(envelope.lower().into(), envelope.upper().into())
+        })
+        .reduce(egui::Rect::union)?;
+    Some(Rect {
+        x: bounds.min.x,
+        y: bounds.min.y,
+        width: bounds.width(),
+        height: bounds.height(),
+    })
+}
+
+/// Translates the selection as a block, keeping the perpendicular axis fixed.
+pub fn move_to_frame_edge(items: &[&Item], frame: Rect, edge: FrameEdge) -> Option<Vec<Command>> {
+    if !frame.valid() {
+        return None;
+    }
+    let Some(bounds) = visible_bounds(items.iter().copied()) else {
+        return Some(Vec::new());
+    };
+    let delta = match edge {
+        FrameEdge::Left => [frame.x - bounds.x, 0.],
+        FrameEdge::Right => [(frame.x + frame.width) - (bounds.x + bounds.width), 0.],
+        FrameEdge::Top => [0., frame.y - bounds.y],
+        FrameEdge::Bottom => [0., (frame.y + frame.height) - (bounds.y + bounds.height)],
+    };
+    if delta == [0., 0.] {
+        return Some(Vec::new());
+    }
+    let commands = translate(items, delta, false, None);
+    (!commands.is_empty()).then_some(commands)
+}
+
 /// Both pointer drags and nudges share the journaled geometry path.
 pub fn translate(
     items: &[&Item],
@@ -754,6 +801,37 @@ mod tests {
     use super::*;
     use moth_scene::Scene;
 
+    #[test]
+    fn edge_move_keeps_rotated_frames_together_and_leaves_the_other_axis_fixed() {
+        let mut a = item(0, 40., 80.);
+        a.transform.rotation = std::f32::consts::FRAC_PI_2;
+        let mut b = item(1, 30., 30.);
+        b.rect.x = 90.;
+        b.rect.y = 45.;
+        let frame = Rect {
+            x: -100.,
+            y: -200.,
+            width: 500.,
+            height: 400.,
+        };
+        for (edge, delta) in [
+            (FrameEdge::Left, [-80., 0.]),
+            (FrameEdge::Right, [280., 0.]),
+            (FrameEdge::Top, [0., -220.]),
+            (FrameEdge::Bottom, [0., 125.]),
+        ] {
+            let commands = move_to_frame_edge(&[&a, &b], frame, edge).unwrap();
+            for (original, moved) in [&a, &b].into_iter().zip(rects(&commands)) {
+                assert!((moved.x - original.rect.x - delta[0]).abs() < 0.001);
+                assert!((moved.y - original.rect.y - delta[1]).abs() < 0.001);
+                assert_eq!(
+                    (moved.width, moved.height),
+                    (original.rect.width, original.rect.height)
+                );
+            }
+        }
+    }
+
     /// Duplicating and deleting the corpus board with every item kind keeps each
     /// insert after what it references, and undoing the delete restores it exactly.
     #[test]
@@ -915,6 +993,10 @@ mod tests {
                 for mode in [Align::Left,Align::Right,Align::Top,Align::Bottom,Align::Horizontal,Align::Vertical,Align::Stack] {commands.extend(align(&items,mode));}
                 let selected=items.iter().take(2).map(|i|i.id).collect();
                 commands.extend(reorder(&scene,&selected,true,false));
+                let frame = Rect { x: dx, y: dy, width: 600., height: 400. };
+                for edge in [FrameEdge::Left, FrameEdge::Right, FrameEdge::Top, FrameEdge::Bottom] {
+                    commands.extend(move_to_frame_edge(&items, frame, edge).unwrap());
+                }
                 let mut inverse=Vec::new();for c in commands {inverse.push(scene.apply(c).unwrap());}
                 let payload=moth_format::board::snapshot(&scene).unwrap();let mut bytes=Vec::new();moth_format::board::initialize(&mut bytes).unwrap();let offset=bytes.len() as u64;moth_format::board::append(&mut bytes,offset,3,&payload).unwrap();
                 let loaded=moth_format::board::read(&mut std::io::Cursor::new(bytes)).unwrap();

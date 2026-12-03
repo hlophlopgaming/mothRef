@@ -24,7 +24,9 @@ pub(super) const ARRANGE: &[Slot] = &[
     A(ArrangeTime),
     A(ArrangePath),
     A(ArrangeOptions),
+    G(Text::MoveToFrameEdge, FRAME_EDGES),
 ];
+const FRAME_EDGES: &[Slot] = &[A(FrameLeft), A(FrameRight), A(FrameTop), A(FrameBottom)];
 const NORMALIZE: &[Slot] = &[
     A(NormalizeWidth),
     A(NormalizeHeight),
@@ -658,6 +660,7 @@ pub(super) fn menu_bar(
         S,
         G(Text::Normalize, NORMALIZE),
         G(Text::AlignGroup, ALIGN),
+        G(Text::MoveToFrameEdge, FRAME_EDGES),
         G(Text::OrderGroup, ORDER),
     ];
     const MENU_WINDOW: &[Slot] = &[

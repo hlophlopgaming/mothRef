@@ -56,6 +56,10 @@
     "description": "Move frames, including members of selected groups.",
     "parameters": "delta=[dx,dy], ids?=[]"
   },
+  "move-to-frame-edge": {
+    "description": "Move items together to an edge of an explicit board-space frame.",
+    "parameters": "edge=left|right|top|bottom, frame=[x,y,width,height] (positive extents), ids?=[]"
+  },
   "duplicate": {
     "description": "Copy items and remap copied group memberships.",
     "parameters": "delta?=[dx,dy], ids?=[]; omitted delta copies beside board bounds, preserving relative positions and Y; explicit [0,0] duplicates in place"

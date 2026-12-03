@@ -613,6 +613,16 @@ pub enum Text {
     FileMenu,
     /// Localized UI control.
     AlignGroup,
+    /// Arrange submenu that uses the visible canvas boundary.
+    MoveToFrameEdge,
+    /// Move the selection to the left edge of the canvas.
+    FrameLeft,
+    /// Move the selection to the right edge of the canvas.
+    FrameRight,
+    /// Move the selection to the top edge of the canvas.
+    FrameTop,
+    /// Move the selection to the bottom edge of the canvas.
+    FrameBottom,
     /// Localized UI control.
     OrderGroup,
     /// Localized UI control.

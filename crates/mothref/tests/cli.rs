@@ -920,6 +920,48 @@ fn native_point_snapping_moves_both_axes_and_preserves_relative_positions() {
 }
 
 #[test]
+fn native_frame_edge_moves_selected_items_as_a_block() {
+    let cli = Native::new();
+    success(cli.invoke(&["create", cli.board.to_str().unwrap()]));
+    let first = cli.op("note", &["first", "--at", "137,-73"])["results"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let second = cli.op("note", &["second", "--at", "177,-33"])["results"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    cli.op(
+        "move-to-frame-edge",
+        &[
+            "--edge",
+            "left",
+            "--frame",
+            "-100,-100,500,400",
+            "--id",
+            &first,
+            &second,
+        ],
+    );
+    let info = cli.info();
+    let items = info["items"].as_array().unwrap();
+    for (id, x, y) in [(first, -100., -73.), (second, -60., -33.)] {
+        let rect = &items.iter().find(|i| i["id"] == id).unwrap()["rect"];
+        assert_eq!(rect[0], x);
+        assert_eq!(rect[1], y);
+    }
+    let rejected = cli
+        .command()
+        .arg("--json")
+        .arg("move-to-frame-edge")
+        .arg(&cli.board)
+        .args(["--edge", "left", "--frame", "0,0,0,400"])
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success());
+}
+
+#[test]
 fn native_gif_frame_exports_png_and_adds_an_independent_still() {
     let cli = Native::new();
     success(cli.invoke(&["create", cli.board.to_str().unwrap()]));

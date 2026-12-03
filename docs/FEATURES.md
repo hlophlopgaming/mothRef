@@ -134,6 +134,7 @@ As in PureRef: when nothing is selected, arrange/align/normalize actions apply t
 - [x] Reset camera; reset zoom to 100% (PR) — M0
 - [x] Focus next / previous image (PR; BeeRef #116)
 - [x] Optimize canvas — fit the canvas snugly around all items (PR)
+- [x] Move the selection to any edge of the visible canvas via Arrange or Shift+arrows (BR)
 - [x] Lock canvas — nothing on it can be changed (PR)
 - [x] Grayscale for the whole canvas (PR) and per image (PR, BR)
 - [x] Configurable scroll wheel: pan, zoom or nothing; Shift / Shift+Ctrl + wheel to pan (PR, BR)

@@ -185,6 +185,18 @@
   "NudgeDownFast": {
     "operation": "move"
   },
+  "FrameLeft": {
+    "operation": "move-to-frame-edge"
+  },
+  "FrameRight": {
+    "operation": "move-to-frame-edge"
+  },
+  "FrameTop": {
+    "operation": "move-to-frame-edge"
+  },
+  "FrameBottom": {
+    "operation": "move-to-frame-edge"
+  },
   "BringFront": {
     "operation": "order"
   },
