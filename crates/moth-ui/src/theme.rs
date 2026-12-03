@@ -121,6 +121,8 @@ pub struct Tokens {
 pub const IMAGE_MARK_SIZE: f32 = 22.;
 /// Icon rectangle inside the backing disk.
 pub const IMAGE_MARK_ICON_SIZE: f32 = 16.;
+/// Keeps the first-import prompt compact even on a large canvas.
+pub const EMPTY_BOARD_MAX_WIDTH: f32 = 360.;
 
 impl Tokens {
     /// Translucent note background preserves the original card opacity.

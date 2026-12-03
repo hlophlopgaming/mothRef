@@ -1444,69 +1444,66 @@ pub use chrome::{Actions, Status, Tab, toolbar};
 /// Centers the import entry point while keeping it usable on narrow windows.
 pub fn empty_board(ui: &mut egui::Ui) -> Actions {
     let bounds = ui.max_rect();
-    let size = egui::vec2(
-        500f32.min(bounds.width() - 24.).max(0.),
-        300f32.min(bounds.height()).max(0.),
-    );
-    let rect = egui::Rect::from_center_size(bounds.center(), size);
-    ui.painter().rect_stroke(
-        rect,
-        crate::tokens(ui.ctx()).radius_l as f32,
-        egui::Stroke::new(1., crate::tokens(ui.ctx()).empty_border),
-        egui::StrokeKind::Inside,
-    );
-    let mut actions = Actions::default();
+    let tokens = crate::tokens(ui.ctx());
+    let width =
+        (bounds.width() - 2. * f32::from(tokens.space_m)).clamp(0., theme::EMPTY_BOARD_MAX_WIDTH);
     // Keep the prompt above both egui's canvas hit target and native selection input.
     egui::Area::new(egui::Id::unique("empty_board"))
         .order(egui::Order::Middle)
-        .movable(false)
-        .fixed_pos(rect.shrink(16.).min)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(bounds.center())
+        .default_width(width)
         .show(ui.ctx(), |ui| {
-            ui.set_min_size(rect.shrink(16.).size());
-            ui.set_max_size(rect.shrink(16.).size());
-            ui.vertical_centered(|ui| {
-                ui.add_space((size.y * 0.17).max(0.));
-                let (icon, _) = ui.allocate_exact_size(egui::vec2(38., 32.), egui::Sense::hover());
-                let stroke = egui::Stroke::new(1.5, crate::tokens(ui.ctx()).empty_icon);
-                ui.painter().rect_stroke(
-                    icon,
-                    crate::tokens(ui.ctx()).radius_picture as f32,
-                    stroke,
-                    egui::StrokeKind::Inside,
-                );
-                ui.painter()
-                    .circle_stroke(icon.min + egui::vec2(11., 10.), 3., stroke);
-                ui.painter().line_segment(
-                    [
-                        icon.left_bottom() + egui::vec2(3., -3.),
-                        icon.center() + egui::vec2(5., 0.),
-                    ],
-                    stroke,
-                );
-                ui.painter().line_segment(
-                    [
-                        icon.center() + egui::vec2(5., 0.),
-                        icon.right_bottom() - egui::vec2(3., 5.),
-                    ],
-                    stroke,
-                );
-                ui.add_space(crate::tokens(ui.ctx()).space_content as f32);
-                ui.label(text(Text::Empty));
-                ui.add_space(crate::tokens(ui.ctx()).space_xs as f32);
-                ui.small(text(Text::Volatile));
-                ui.add_space(crate::tokens(ui.ctx()).space_content as f32);
-                ui.horizontal(|ui| {
-                    ui.add_space(((ui.available_width() - 230.) / 2.).max(0.));
-                    actions.open = ui
-                        .add_sized([125., 36.], egui::Button::new(text(Text::ChooseFiles)))
-                        .clicked();
-                    actions.paste = ui
-                        .add_sized([105., 36.], egui::Button::new(text(Text::Paste)))
-                        .clicked();
-                });
-            });
-        });
-    actions
+            ui.set_width(width);
+            egui::Frame::new()
+                .fill(tokens.surface)
+                .stroke(egui::Stroke::new(1., tokens.empty_border))
+                .corner_radius(tokens.radius_l)
+                .inner_margin(f32::from(tokens.space_content))
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        let badge_size = ui.spacing().interact_size.y;
+                        let (badge, _) = ui.allocate_exact_size(
+                            egui::Vec2::splat(badge_size),
+                            egui::Sense::hover(),
+                        );
+                        ui.painter().circle_filled(
+                            badge.center(),
+                            badge_size / 2.,
+                            tokens.selection,
+                        );
+                        icons::paint(ui, badge, icons::Icon::ImagePlus, tokens.empty_icon);
+                        ui.heading(text(Text::Empty));
+                        ui.label(
+                            egui::RichText::new(text(Text::Volatile)).color(tokens.text_muted),
+                        );
+                    });
+                    ui.add_space(f32::from(tokens.space_s));
+                    ui.columns_const(|[choose, paste]| {
+                        let size = [choose.available_width(), choose.spacing().interact_size.y];
+                        let open = choose
+                            .add_sized(
+                                size,
+                                egui::Button::new(
+                                    egui::RichText::new(text(Text::ChooseFiles))
+                                        .color(tokens.on_accent),
+                                )
+                                .fill(tokens.accent),
+                            )
+                            .clicked();
+                        let paste = paste
+                            .add_sized(size, egui::Button::new(text(Text::Paste)))
+                            .clicked();
+                        Actions {
+                            open,
+                            paste,
+                            ..Actions::default()
+                        }
+                    })
+                })
+                .inner
+        })
+        .inner
 }
 
 /// Publishes labels derived from the application's single action registry.

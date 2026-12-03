@@ -2,9 +2,9 @@
 
 ## Unreleased
 
+- Make the empty board prompt easier to scan, highlight the file picker, and list AVIF among the supported image formats.
 - Reuse decoded previews when zooming back and forth, and avoid decoding the same original in parallel.
 - Release superseded thumbnails when zooming into images that load detail on demand.
-
 - Keep the original save path when recovering a board after a child process temporarily inherits its file lock.
 
 ## 0.3.0-alpha.3 — 2026-12-01
