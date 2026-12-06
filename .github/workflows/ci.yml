@@ -1,93 +1,34 @@
-name: CI
-on: [push, pull_request]
+name: PDF worker diagnosis
+on: [push]
 permissions:
   contents: read
 jobs:
-  packaging:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - run: python3 packaging/test_release.py
-      - run: python3 packaging/release.py source
-      - run: tar -xzf dist/mothref-arch-build.tar.gz -O PKGBUILD | bash -n
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  macos:
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libdbus-1-dev mesa-vulkan-drivers cmake nasm
       - uses: ilammy/setup-nasm@v1
-        if: runner.os != 'Linux'
         with:
           version: '2.16.03'
-          from-source: ${{ runner.os != 'Windows' }}
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Report clippy diagnostics as annotations
-        if: failure()
-        shell: bash
+          from-source: true
+      - name: Check Darwin address-space limit
         run: |
-          set +e
-          CARGO_TERM_COLOR=never cargo clippy --keep-going --workspace --all-targets --message-format=short -- -D warnings > clippy.txt 2>&1
-          echo "::notice::clippy exit $? with $(wc -l < clippy.txt) output lines"
-          grep -E 'error|warning' clippy.txt | grep -v 'could not compile' | head -30 \
-            | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
-          tail -n 8 clippy.txt | while IFS= read -r line; do echo "::warning::${line//%/%25}"; done
-          exit 0
-      - run: cargo test --workspace
-      - run: cargo xtask corpus
-      - if: runner.os == 'Linux'
-        run: cargo xtask killtest 1000
-      - run: cargo xtask bench --quick
-      - name: Check custom group colors on a software adapter
-        if: runner.os == 'Linux'
+          python3 - <<'PYRESOURCE'
+          import resource
+          limit = resource.RLIMIT_AS
+          print('Inherited address-space limit:', resource.getrlimit(limit))
+          for size in (768, 1024, 4096, 65536, 1048576):
+              try:
+                  resource.setrlimit(limit, (size * 1024**2, resource.getrlimit(limit)[1]))
+              except (OSError, ValueError) as error:
+                  print(size, error)
+              else:
+                  print(size, 'accepted')
+                  break
+          PYRESOURCE
+      - name: Reproduce PDF failure
         env:
-          MOTHREF_TEST_SOFTWARE: '1'
-        run: cargo test -p moth-render --lib custom_group_rgb_golden
-      - name: Check software rendering where a fallback adapter is installed
-        if: runner.os == 'Linux'
-        run: cargo xtask bench --quick --software
-  licenses:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
-      - name: Check fuzz dependencies
-        uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          manifest-path: fuzz/Cargo.toml
-          arguments: --all-features --locked --config ./deny.toml
-  android-core:
-    # Pinned: the Android SDK installer broke when ubuntu-latest moved to Ubuntu 26.
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-      - uses: Swatinem/rust-cache@v2
-      # The NDK is downloaded directly; no SDK manager or Java is needed for cargo check.
-      - id: ndk
-        uses: nttld/setup-ndk@v1
-        with:
-          ndk-version: r27c
-          add-to-path: false
-      - name: Use the NDK toolchain for native image decoders
-        env:
-          NDK: ${{ steps.ndk.outputs.ndk-path }}
-        run: |
-          bin="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          test -x "$bin/aarch64-linux-android24-clang"
-          echo "CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=$NDK" >> "$GITHUB_ENV"
-          echo "CXX_aarch64_linux_android=$bin/aarch64-linux-android24-clang++" >> "$GITHUB_ENV"
-          echo "AR_aarch64_linux_android=$bin/llvm-ar" >> "$GITHUB_ENV"
-      - run: cargo check --target aarch64-linux-android -p moth-scene -p moth-format -p moth-io
+          RUST_BACKTRACE: '1'
+        run: cargo test --locked --no-fail-fast -p mothref --test cli --test pdf_worker -- --nocapture

@@ -96,7 +96,7 @@ impl Document {
             .arg(WORKER)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::inherit())
             .spawn()?;
         let mut process = Process {
             child,
