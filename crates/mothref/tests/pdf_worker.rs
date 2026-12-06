@@ -124,6 +124,8 @@ fn worker_rejects_an_oversized_frame_before_reading_any_document_bytes() {
     let output = worker(&u32::MAX.to_le_bytes());
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("PDF exceeds the input budget"), "{error}");
 }
 
 struct Bytes {
