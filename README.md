@@ -111,10 +111,10 @@ Use <kbd>Shift</kbd>+<kbd>Enter</kbd> for a line break within an item and
 ## Download
 
 Download the [public alpha from GitHub Releases](https://github.com/hlophlopgaming/mothRef/releases).
-Version `0.3.0-alpha.5` offers a Windows ZIP and setup wizard, macOS archives and DMGs
+Version `0.3.0-alpha.6` offers a Windows ZIP and setup wizard, macOS archives and DMGs
 (Apple Silicon and Intel), Linux x86_64 tarball, AppImage, DEB and RPM (Ubuntu 24.04
 or a compatible distribution), a Linux ARM64 tarball and AppImage, and an Arch package
-and build recipe, plus `SHA256SUMS`. See the [release notes for direct downloads](docs/releases/v0.3.0-alpha.5.md#downloads)
+and build recipe, plus `SHA256SUMS`. See the [release notes for direct downloads](docs/releases/v0.3.0-alpha.6.md#downloads)
 and [formats and installation](docs/RELEASING.md#downloads-and-installation).
 
 Windows binaries are unsigned. macOS builds are not notarized.
