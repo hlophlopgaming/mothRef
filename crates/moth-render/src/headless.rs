@@ -729,7 +729,7 @@ mod tests {
         pollster::block_on(async {
             let instance =
                 wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-            let (_, device, queue) = crate::request_device(&instance, None, true).await.unwrap();
+            let (_, device, queue) = crate::request_device(&instance, None, false).await.unwrap();
             let mut registry =
                 Registry::new(&device, wgpu::TextureFormat::Rgba8Unorm, ImageFormat::Rgba8);
             let document = fixture(5, 32).hash;
@@ -1686,7 +1686,7 @@ mod tests {
         pollster::block_on(async {
             let instance =
                 wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-            let (_, device, queue) = crate::request_device(&instance, None, true).await.unwrap();
+            let (_, device, queue) = crate::request_device(&instance, None, false).await.unwrap();
             let mut registry =
                 Registry::new(&device, wgpu::TextureFormat::Rgba8Unorm, ImageFormat::Rgba8);
             let mut image = fixture(1, 32);
@@ -1772,7 +1772,7 @@ mod tests {
         pollster::block_on(async {
             let instance =
                 wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-            let (_, device, queue) = crate::request_device(&instance, None, true).await.unwrap();
+            let (_, device, queue) = crate::request_device(&instance, None, false).await.unwrap();
             let mut registry =
                 Registry::new(&device, wgpu::TextureFormat::Rgba8Unorm, ImageFormat::Rgba8);
             registry.keep_all = true;

@@ -20,16 +20,19 @@ fn main() -> anyhow::Result<()> {
             .join()
             .map_err(|_| anyhow::anyhow!("agent worker panicked"))?;
     }
-    if app::agent::cli::recognizes(&args) {
+    if args.len() > 1 {
+        // Building the Clap command tree can exhaust the Windows main thread's stack.
         let status = std::thread::Builder::new()
             .name("cli".into())
-            .spawn(move || app::agent::cli::run(args))?
+            .spawn(move || app::agent::cli::recognizes(&args).then(|| app::agent::cli::run(args)))?
             .join()
             .map_err(|_| anyhow::anyhow!("CLI worker panicked"))?;
-        if status != 0 {
-            std::process::exit(status);
+        if let Some(status) = status {
+            if status != 0 {
+                std::process::exit(status);
+            }
+            return Ok(());
         }
-        return Ok(());
     }
     // Before logging starts, so the previous run's last lines are what it wrote.
     let (session, crashed) = moth_platform::crash::begin_session();

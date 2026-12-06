@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.3.0-alpha.4 — 2026-12-06
+## 0.3.0-alpha.5 — 2026-12-06
+
+- Fix a Windows command-line startup crash when running a subcommand directly, including `mothref add --help`.
 
 - Import selected or all PDF pages as separate canvas references using the page picker or `mothref import-pdf`. The board keeps a single copy of each original PDF. Boards save as schema 16.
 

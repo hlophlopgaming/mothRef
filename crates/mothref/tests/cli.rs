@@ -114,6 +114,21 @@ fn read_json(path: impl AsRef<Path>) -> Value {
 }
 
 #[test]
+fn subcommand_help_works_without_a_leading_flag() {
+    let output = Native::new()
+        .command()
+        .args(["add", "--help"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Usage: mothref add"));
+}
+
+#[test]
 fn native_help_and_catalog_cover_the_compiled_actions() {
     let cli = Native::new();
     let output = cli.command().arg("--help").output().unwrap();
