@@ -796,6 +796,10 @@ mod limit {
     pub(super) fn apply() -> io::Result<Limit> {
         let old = getrlimit(Resource::As);
         let bytes = WORKER_BYTES as u64;
+        #[cfg(target_os = "macos")]
+        let bytes = startup_address_space(old)?
+            .saturating_add(bytes)
+            .min(libc::RLIM_INFINITY - 1);
         let maximum = old.maximum.map_or(bytes, |limit| limit.min(bytes));
         let current = old.current.map_or(maximum, |limit| limit.min(maximum));
         setrlimit(
@@ -806,6 +810,31 @@ mod limit {
             },
         )?;
         Ok(Limit)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn startup_address_space(inherited: Rlimit) -> io::Result<u64> {
+        use rustix::io::Errno;
+
+        // Darwin counts mappings already reserved at launch. Find the smallest
+        // limit the kernel accepts before adding the PDF allocation budget.
+        let mut low = 0;
+        let mut high = inherited.current.unwrap_or(libc::RLIM_INFINITY);
+        while low < high {
+            let midpoint = u64::midpoint(low, high);
+            match setrlimit(
+                Resource::As,
+                Rlimit {
+                    current: Some(midpoint),
+                    maximum: inherited.maximum,
+                },
+            ) {
+                Ok(()) => high = midpoint,
+                Err(Errno::INVAL) => low = midpoint + 1,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(low)
     }
 }
 
