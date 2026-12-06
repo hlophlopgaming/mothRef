@@ -496,6 +496,7 @@ fn pick(longs: &[u32], original: u32, target: u32, quality: bool) -> Option<usiz
 }
 fn slice(image: &Decoded, first: usize) -> Decoded {
     Decoded {
+        pdf_page: image.pdf_page,
         tile: None,
         hash: image.hash,
         original: image.original,
@@ -652,6 +653,7 @@ fn read(
         });
     }
     Ok(Some(Decoded {
+        pdf_page: false,
         tile: None,
         hash,
         original,
@@ -681,6 +683,7 @@ mod tests {
             h = (h / 2).max(1);
         }
         Decoded {
+            pdf_page: false,
             tile: None,
             hash: blake3::hash(&side.to_le_bytes()),
             original,

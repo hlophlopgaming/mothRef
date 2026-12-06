@@ -1,4 +1,4 @@
-# MothRef format, schema 13
+# MothRef format, schema 16
 
 All integers and IEEE-754 f32 coordinates are little-endian. Core readers accept
 seekable byte streams and never open a path. From schema 9 an image may carry its
@@ -10,13 +10,13 @@ filenames; schema 5 adds image sampling and fixed-width note metrics; schema 6 a
 nested groups; schema 7 adds the board preview record; schema 8 adds custom RGB
 group colors; schema 9 adds image sources and color gamut cards. Schema 10 adds
 automatic group origins. Schema 11 adds vector annotations and formatted notes.
-Schema 12 adds note card colors. Schema 13 adds image marks. The reader keeps
+Schema 12 adds note card colors. Schema 13 adds image marks. Schema 14 adds composition guides. Schema 15 allows several guides on an image. Schema 16 adds PDF pages. The reader keeps
 the older record layouts, so older boards and journals still open. A schema 1
 insert carries no transform and migrates to the identity transform. Future
 schemas must retain those readers and provide explicit migrations.
 
-The 16-byte header is `MOTH`, u32 schema version `13`, then eight zero bytes.
-Readers accept versions 1 through 13 and reject every other version. Every record
+The 16-byte header is `MOTH`, u32 schema version `16`, then eight zero bytes.
+Readers accept versions 1 through 16 and reject every other version. Every record
 consists of a payload followed by a 96-byte footer:
 
 | Footer offset | Size | Meaning |
@@ -295,6 +295,9 @@ Bit 2 of the transform flag byte enables formatted notes without changing the
 record size. Notes recognize headings, bullets, numbered entries and checklists at
 the beginning of a line, with optional indentation for list entries. Either the
 Markdown prefix or its visible bullet or checkbox is stored with the text.
+A formatted note stores inline styles in its UTF-8 text. Distinct delimiters
+can be nested, and `***` applies bold and italic together. A backslash escapes
+literal inline delimiters and backslashes.
 A leading backslash escapes a formatting prefix. Bits 3–4 store the presentation
 (0 for a note card, 1 for a borderless label, 2 for a list card, 3 reserved).
 Schema 10 and earlier use plain text and the note card presentation. The next save of an older board uses atomic compaction and writes schema 11.
@@ -320,3 +323,59 @@ a nonzero mark. Schema 12 and earlier used 0 or 1 for the entire byte, so they
 read with no mark and keep their original wrapping and note colors. The next
 save uses atomic compaction to update the header. The schema-12 fixture stays
 frozen, and `corpus/moth/v13.moth` includes a marked image.
+
+
+### Schema 14 — composition guides
+
+Tag `25` wraps exactly one image insert (tag `14` or `21`) or SetTransform (tag
+`13`). The 14-byte prefix includes the tag and the fields below in order. The
+rest of the record is the complete inner command, including its tag.
+
+| Field | Encoding |
+| --- | --- |
+| Guide | u8 in cycle order, starting at zero. Thirds, grid, squares, cross, phi, spiral, golden triangles, main diagonals, baroque, sinister, dynamic symmetry, 3:4, 4:3, 1:1, 16:9, custom ratio |
+| Flags | u8. Bit 0 visible, bit 1 spiral mirror, bit 2 inscribed golden rectangle. Other bits are zero |
+| Grid | u8 columns, u8 rows, each 1–64. Squares use columns as the short-side count |
+| Spiral orientation | u8 clockwise quarter turns, 0–3 |
+| Aspect ratio | f32 little-endian width divided by height, 0.01–100 |
+| Color | 3 bytes of straight sRGB, red, green, blue |
+| Opacity | u8 percent, 0–100 |
+
+The guide parameters describe normalized geometry over the visible crop. The
+original blob, rectangle and transform retain their existing layouts.
+An unwrapped image insert or SetTransform uses hidden thirds with a 5 × 5 grid,
+orientation zero, stretching, no mirror, ratio 1.5, white and 85% opacity.
+Schema 13 and earlier therefore open with hidden guides. The next save uses the
+existing compaction path to migrate the header to 14. The frozen schema-13 fixture
+stays readable. `corpus/moth/v14.moth` exercises the new wrapper with image source
+metadata, and the same wrapper round-trips through journal replay.
+
+
+### Schema 15 — stacked composition guides
+
+Tag `26` wraps the same image inserts and SetTransform records as tag `25`.
+Its 16-byte prefix replaces the single guide code with a little-endian u16
+bitset. Each bit uses the guide's schema-14 code as its position. The other
+fields retain their order, followed by a u8 square count (1–64). Rectangular grid
+columns and square count are independent. An enabled bitset must be nonempty.
+
+Tag `25` migrates its preset to a one-bit set and copies the first grid
+dimension into the square count. The schema-14 fixture stays readable, and
+`corpus/moth/v15.moth` stores more than one guide on the same image.
+
+
+### Schema 16 — PDF page references
+
+Tag `27` wraps a zero-based little-endian `u32` page index followed by an
+image insert (tag `14` or `21`). The insert's blob hash identifies the entire
+original PDF. It is shared by all pages from that PDF and remains a regular
+original blob record. Tag `26` can wrap tag `27` to preserve composition guides.
+Rasterized pages are rebuildable data.
+
+Migrating from schema 15 preserves every existing record and item. The writer
+uses the schema-16 header when it next compacts a schema-15 board.
+
+Record kind `5` stores a group of new PDF page inserts using the checkpoint
+payload layout. Its footer commits the entire import. The preceding original
+blob must already exist, and replay adds the pages to the current scene without
+replacing existing items. A torn record commits no pages.

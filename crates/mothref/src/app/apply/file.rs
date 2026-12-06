@@ -25,14 +25,21 @@ impl App {
             Intent::RelinkBoard(path) => self.find_board(path),
             Intent::LibraryPreviews(paths) => self.library_screen.request_previews(paths),
             Intent::Home => {
+                if !self.finish_note_before_navigation() {
+                    return false;
+                }
                 self.workspace.library = true;
                 self.workspace.refresh_library = true;
                 self.workspace.board.view.viewport = egui::Rect::NOTHING;
             }
             Intent::New => self.new_board(),
-            Intent::Open => self.open_files(false),
-            Intent::Images => self.open_files(true),
+            Intent::Open => self.open_files(false, false),
+            Intent::Images => self.open_files(true, false),
+            Intent::PdfFiles => self.open_files(false, true),
             Intent::Save => {
+                if !self.finish_note_before_navigation() {
+                    return false;
+                }
                 self.workspace.board.notices.conversion_prompt = false;
                 if self.workspace.board.file.path.is_empty() {
                     self.choose_save_path();
@@ -42,6 +49,9 @@ impl App {
             }
             Intent::Tab(index) => self.activate(index),
             Intent::CloseTab(index) => {
+                if !self.finish_note_before_navigation() {
+                    return false;
+                }
                 self.activate(index);
                 self.request_close(false);
             }

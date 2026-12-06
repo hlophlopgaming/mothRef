@@ -50,14 +50,16 @@ pub struct Tokens {
     pub minimap_aspect_min: f32,
     /// Semantic danger color.
     pub danger: Color32,
-    /// Semantic note fill color.
+    /// Translucent backing for non-note canvas cards.
     pub note_fill: Color32,
     /// Semantic shadow color.
     pub shadow: Color32,
     /// Background of a highlighted inline text run.
     pub highlight: Color32,
-    /// Pastel note card swatches, one per palette code `1..NOTE_COLORS`.
-    pub note_colors: [Color32; 7],
+    /// Paper swatches shared by both themes, starting with the default.
+    pub note_colors: [Color32; 8],
+    /// Dark ink on pastel note paper.
+    pub note_ink: Color32,
     /// Semantic image tint color.
     pub image_tint: Color32,
     /// Near-black stage of drawing sessions and other full-screen image views.
@@ -117,6 +119,11 @@ pub struct Tokens {
     /// Shared space xl metric.
     pub space_xl: u8,
 }
+/// Default note width relative to its font size.
+pub const NOTE_WIDTH_EM: f32 = 10.;
+/// Minimum wrapped card height relative to its font size.
+pub const NOTE_HEIGHT_EM: f32 = 6.;
+
 /// Size of an image mark's backing disk in logical points.
 pub const IMAGE_MARK_SIZE: f32 = 22.;
 /// Icon rectangle inside the backing disk.
@@ -130,13 +137,26 @@ impl Tokens {
         let [r, g, b, _] = self.note_fill.to_array();
         Color32::from_rgba_unmultiplied(r, g, b, 235)
     }
-    /// A note card's pastel swatch; code `0` is the neutral default.
+    /// A note card's paper color, falling back to the default swatch.
     pub fn note_color(self, code: u8) -> Color32 {
-        if code == 0 {
-            return self.note_fill();
-        }
-        let [r, g, b, _] = self.note_colors[(code - 1) as usize].to_array();
-        Color32::from_rgba_unmultiplied(r, g, b, 235)
+        self.note_colors
+            .get(code as usize)
+            .copied()
+            .unwrap_or(self.note_colors[0])
+    }
+    /// The same paper surface for drafts and saved cards.
+    pub fn note_paper(self, code: u8, zoom: f32, opacity: f32) -> egui::Frame {
+        let radius = (f32::from(self.radius_badge) * zoom).round() as u8;
+        let shadow_opacity = if self.dark { 0.65 } else { 0.28 };
+        egui::Frame::new()
+            .fill(self.note_color(code).gamma_multiply(opacity))
+            .corner_radius(radius)
+            .shadow(egui::epaint::Shadow {
+                offset: [0, (4. * zoom).clamp(1., 12.).round() as i8],
+                blur: (10. * zoom).clamp(2., 28.).round() as u8,
+                spread: 0,
+                color: Color32::BLACK.gamma_multiply(shadow_opacity * opacity),
+            })
     }
     /// A group's swatch; unknown codes fall back to neutral.
     pub fn group(self, code: u32) -> Color32 {
@@ -200,15 +220,8 @@ impl Tokens {
         note_fill: Color32::from_rgb(42, 50, 44),
         shadow: Color32::from_rgb(26, 26, 26),
         highlight: Color32::from_rgb(90, 82, 34),
-        note_colors: [
-            Color32::from_rgb(107, 93, 42),
-            Color32::from_rgb(107, 74, 86),
-            Color32::from_rgb(58, 85, 104),
-            Color32::from_rgb(63, 90, 56),
-            Color32::from_rgb(83, 64, 107),
-            Color32::from_rgb(107, 78, 42),
-            Color32::from_rgb(74, 74, 70),
-        ],
+        note_colors: Self::LIGHT.note_colors,
+        note_ink: Self::LIGHT.note_ink,
         image_tint: Color32::from_rgb(255, 255, 255),
         theater: Color32::from_rgb(9, 11, 10),
         on_theater: Color32::from_rgb(232, 228, 214),
@@ -274,14 +287,16 @@ impl Tokens {
         shadow: Color32::from_rgb(0, 0, 0),
         highlight: Color32::from_rgb(253, 233, 133),
         note_colors: [
-            Color32::from_rgb(255, 224, 138),
-            Color32::from_rgb(249, 184, 200),
-            Color32::from_rgb(168, 200, 238),
-            Color32::from_rgb(178, 216, 160),
-            Color32::from_rgb(200, 176, 232),
-            Color32::from_rgb(248, 184, 120),
-            Color32::from_rgb(216, 216, 208),
+            Color32::from_rgb(255, 234, 176),
+            Color32::from_rgb(255, 215, 126),
+            Color32::from_rgb(247, 203, 215),
+            Color32::from_rgb(195, 218, 246),
+            Color32::from_rgb(205, 226, 184),
+            Color32::from_rgb(223, 207, 242),
+            Color32::from_rgb(250, 199, 151),
+            Color32::from_rgb(223, 223, 215),
         ],
+        note_ink: Color32::from_rgb(49, 43, 31),
         image_tint: Color32::from_rgb(255, 255, 255),
         theater: Color32::from_rgb(20, 22, 21),
         on_theater: Color32::from_rgb(232, 228, 214),
@@ -411,7 +426,7 @@ mod tests {
                 );
             }
             for swatch in palette.note_colors {
-                assert!(contrast(palette.text, swatch) >= 4.5, "{palette:?}");
+                assert!(contrast(palette.note_ink, swatch) >= 4.5, "{palette:?}");
             }
             assert!(contrast(palette.on_accent, palette.accent) >= 4.5);
             assert!(contrast(palette.accent_text, palette.canvas) >= 4.5);

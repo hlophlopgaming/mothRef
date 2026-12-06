@@ -63,6 +63,33 @@ pub enum Text {
     NoteHighlight,
     NoteColor,
     ImageMark,
+    Composition,
+    ConfigureComposition,
+    ToggleComposition,
+    CycleComposition,
+    CompositionShow,
+    CompositionThirds,
+    CompositionGrid,
+    CompositionSquares,
+    CompositionCross,
+    CompositionPhi,
+    CompositionSpiral,
+    CompositionTriangles,
+    CompositionDiagonals,
+    CompositionBaroque,
+    CompositionSinister,
+    CompositionArmature,
+    CompositionAspect,
+    CompositionColumns,
+    CompositionRows,
+    CompositionSquareCount,
+    CompositionStretch,
+    CompositionInscribed,
+    CompositionOrientation,
+    CompositionMirror,
+    CompositionRatio,
+    CompositionColor,
+    CompositionExport,
     ImageMarkStar,
     ImageMarkDiamond,
     ImageMarkRemove,
@@ -75,6 +102,8 @@ pub enum Text {
     NoteColorOrange,
     NoteColorGray,
     NoteFormattingHint,
+    NoteClearFormatting,
+    NoteDraftPlaceholder,
     NoteTooLong,
     NoteTooLarge,
     /// Context menu mode for point snapping.
@@ -574,19 +603,12 @@ pub enum Text {
     /// Label before the color formats of the color picker.
     ColorFormat,
     /// Export dialog text.
-    ExportBoardSection,
     /// Export dialog text.
-    ExportFilesSection,
     /// Export dialog text.
-    ExportSceneHint,
     /// Export dialog text.
-    ExportSelectionHint,
     /// Export dialog text.
-    ExportOriginalHint,
     /// Export dialog text.
-    ExportOriginalsHint,
     /// Export dialog text.
-    ExportZipHint,
     /// Export dialog text.
     PixelsShort,
     /// Export dialog text.
@@ -627,6 +649,11 @@ pub enum Text {
     OrderGroup,
     /// Localized UI control.
     InsertImages,
+    ImportPdf,
+    PdfAddPages,
+    PdfOpenFailed,
+    PdfRange,
+    PdfRangeInvalid,
     /// Localized UI control.
     OpenFile,
     /// Localized UI control.
@@ -1109,6 +1136,21 @@ pub enum Text {
     ExportScene,
     /// Localized ExportSelection control.
     ExportSelection,
+    ExportScope,
+    ExportWholeBoard,
+    ExportSelectedItems,
+    ExportOutput,
+    ExportOnePicture,
+    ExportSeparateImages,
+    ExportImageFormat,
+    ExportOriginalFiles,
+    ExportPictureSettings,
+    ExportContinue,
+    ExportEditedFolder,
+    ExportEditedFolderName,
+    ExportEditedImage,
+    ExportReplaceTitle,
+    ExportReplaceBody,
     /// Localized ExportOriginal control.
     ExportOriginal,
     /// Localized ExportOriginals control.
@@ -1141,8 +1183,6 @@ pub enum Text {
     SampleColor,
     /// Localized ExportSide control.
     ExportSide,
-    /// Localized ExportLimit control.
-    ExportLimit,
     /// Localized CropRegion control.
     CropRegion,
     /// Localized Width control.
@@ -1518,6 +1558,7 @@ pub fn empty_board(ui: &mut egui::Ui) -> Actions {
 
 /// Publishes labels derived from the application's single action registry.
 pub fn set_shortcuts(ctx: &Context, labels: Vec<(Text, String)>) {
+    let labels: std::sync::Arc<[(Text, String)]> = labels.into();
     ctx.data_mut(|data| data.insert_temp(egui::Id::unique("active_shortcuts"), labels));
 }
 /// Uses current bindings, including an explicitly unbound action.
@@ -1527,12 +1568,14 @@ pub fn tooltip(ctx: &Context, key: Text) -> String {
         _ => key,
     };
     let shortcut = ctx
-        .data(|data| data.get_temp::<Vec<(Text, String)>>(egui::Id::unique("active_shortcuts")))
+        .data(|data| {
+            data.get_temp::<std::sync::Arc<[(Text, String)]>>(egui::Id::unique("active_shortcuts"))
+        })
         .and_then(|labels| {
             labels
-                .into_iter()
+                .iter()
                 .find(|(label, _)| *label == lookup)
-                .map(|(_, value)| value)
+                .map(|(_, value)| value.clone())
         })
         .unwrap_or_default();
     if shortcut.is_empty() {
@@ -1729,7 +1772,9 @@ mod tests {
             Text::CopyImage,
             Text::SampleColor,
             Text::ExportSide,
-            Text::ExportLimit,
+            Text::ExportScope,
+            Text::ExportOnePicture,
+            Text::ExportSeparateImages,
             Text::CropRegion,
             Text::Width,
             Text::Height,

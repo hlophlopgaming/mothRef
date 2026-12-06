@@ -836,7 +836,7 @@ mod tests {
     /// insert after what it references, and undoing the delete restores it exactly.
     #[test]
     fn duplicate_and_delete_keep_every_item_kind() {
-        let bytes = include_bytes!("../../../../corpus/moth/v13.moth");
+        let bytes = include_bytes!("../../../../corpus/moth/v16.moth");
         let mut scene = moth_format::board::read(&mut std::io::Cursor::new(&bytes[..]))
             .unwrap()
             .scene;
@@ -853,6 +853,13 @@ mod tests {
             scene
                 .items()
                 .filter(|item| item.transform.image_mark == moth_scene::ImageMark::Star)
+                .count(),
+            2
+        );
+        assert_eq!(
+            scene
+                .items()
+                .filter(|item| item.transform.composition.enabled)
                 .count(),
             2
         );

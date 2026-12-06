@@ -26,6 +26,8 @@ pub(super) struct Frame {
     /// sRGB color the grayscale view is toned with; `None` keeps it gray.
     pub tint: Option<[f32; 3]>,
     pub sampling: moth_scene::Sampling,
+    /// Camera movement draws straight to the surface.
+    pub fixed_view: bool,
 }
 
 /// How a render attempt ended, so the caller can react without reaching into the GPU.
@@ -70,10 +72,6 @@ impl Shell {
     ) -> Self {
         let ctx = egui::Context::default();
         moth_ui::theme(&ctx, &moth_ui::Tokens::LIGHT);
-        let repaint = proxy.clone();
-        ctx.set_request_repaint_callback(move |info| {
-            let _ = repaint.send_event(Wake::Repaint(info.delay));
-        });
         Self {
             window: None,
             gpu: None,
@@ -90,16 +88,21 @@ impl Shell {
         &self.ctx
     }
     /// A fresh egui context with the app's repaint callback and the given theme.
-    pub(super) fn new_context(&self) -> egui::Context {
+    pub(super) fn new_context(&self, window: &Window) -> egui::Context {
         let ctx = egui::Context::default();
         moth_ui::theme(&ctx, &moth_ui::tokens(&self.ctx));
         ctx.set_zoom_factor(self.ctx.zoom_factor());
         moth_ui::brand::set(&ctx, moth_ui::brand::alternative(&self.ctx));
-        let proxy = self.proxy.clone();
-        ctx.set_request_repaint_callback(move |info| {
-            let _ = proxy.send_event(Wake::Repaint(info.delay));
-        });
+        bind_repaint(&ctx, window, &self.proxy);
         ctx
+    }
+
+    pub(super) fn repaint_proxy(&self) -> EventLoopProxy<Wake> {
+        self.proxy.clone()
+    }
+
+    pub(super) fn schedule_repaint(&mut self, when: Instant, pass: u64) {
+        schedule_repaint(&self.ctx, &mut self.deadline, when, pass);
     }
     /// Exchanges the window-specific parts with another main window's.
     pub(super) fn swap_parts(&mut self, parts: &mut Parts) {
@@ -124,6 +127,15 @@ impl Shell {
     }
     pub(super) fn wake(&self) -> Arc<dyn Fn() + Send + Sync> {
         self.wake.clone()
+    }
+    pub(super) fn native_wake(
+        &self,
+        window: winit::window::WindowId,
+    ) -> Arc<dyn Fn() + Send + Sync> {
+        let proxy = self.proxy.clone();
+        Arc::new(move || {
+            let _ = proxy.send_event(Wake::NativeInput(window));
+        })
     }
     pub(super) fn software(&self) -> bool {
         self.software
@@ -165,11 +177,8 @@ impl Shell {
         moth_ui::theme(&self.ctx, &tokens);
         self.ctx.set_zoom_factor(zoom);
         moth_ui::brand::set(&self.ctx, alternative);
-        let proxy = self.proxy.clone();
-        self.ctx.set_request_repaint_callback(move |info| {
-            let _ = proxy.send_event(Wake::Repaint(info.delay));
-        });
         if let Some(window) = &self.window {
+            bind_repaint(&self.ctx, window, &self.proxy);
             self.gpu = Some(pollster::block_on(Gpu::new(
                 window.clone(),
                 self.wake.clone(),
@@ -261,7 +270,7 @@ impl Shell {
                 .update_buffers(&gpu.device, &gpu.queue, &mut encoder, &jobs, &screen);
         let view = texture.texture.create_view(&Default::default());
         let scale = output.pixels_per_point;
-        let draw_result = gpu.registry.draw(
+        let draw_result = gpu.registry.draw_board(
             &gpu.device,
             &gpu.queue,
             moth_render::Target {
@@ -284,6 +293,7 @@ impl Shell {
             },
             items,
             camera,
+            frame.fixed_view,
         );
         if draw_result.is_ok() {
             gpu.registry.draw_overlay(
@@ -345,6 +355,36 @@ impl Shell {
         Ok(Present::Presented)
     }
 }
+/// A request made in the just-completed pass is for its successor.
+fn repaint_pending(current: u64, requested: u64) -> bool {
+    current == requested || current == requested.saturating_add(1)
+}
+
+pub(super) fn schedule_repaint(
+    ctx: &egui::Context,
+    deadline: &mut Option<Instant>,
+    when: Instant,
+    pass: u64,
+) {
+    if repaint_pending(ctx.cumulative_pass_nr(), pass) {
+        *deadline = Some(deadline.map_or(when, |previous| previous.min(when)));
+    }
+}
+
+pub(super) fn bind_repaint(ctx: &egui::Context, window: &Window, proxy: &EventLoopProxy<Wake>) {
+    let proxy = proxy.clone();
+    let window = window.id();
+    ctx.set_request_repaint_callback(move |info| {
+        if let Some(when) = Instant::now().checked_add(info.delay) {
+            let _ = proxy.send_event(Wake::Repaint {
+                window,
+                when,
+                pass: info.current_cumulative_pass_nr,
+            });
+        }
+    });
+}
+
 /// Theme group colors in the renderer's straight-alpha linear form.
 pub(super) fn backdrops(
     tokens: moth_ui::Tokens,
@@ -367,4 +407,16 @@ fn linear(color: egui::Color32) -> [f32; 4] {
         egui::ecolor::linear_f32_from_gamma_u8(b),
         a as f32 / 255.,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repaint_is_current_until_the_followup_pass() {
+        assert!(repaint_pending(12, 12));
+        assert!(repaint_pending(13, 12));
+        assert!(!repaint_pending(14, 12));
+    }
 }

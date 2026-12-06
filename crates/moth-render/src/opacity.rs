@@ -13,6 +13,8 @@ pub(super) struct Pass {
     format: wgpu::TextureFormat,
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
+    clear_pipeline: wgpu::RenderPipeline,
+    clear_bind: wgpu::BindGroup,
     parameters: wgpu::Buffer,
     frame: Option<Frame>,
 }
@@ -83,25 +85,92 @@ impl Pass {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let clear_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("canvas damage clear"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_clear"),
+                targets: &[Some(format.into())],
+                compilation_options: Default::default(),
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let clear_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("canvas damage clear"),
+            layout: &clear_pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 1,
+                resource: parameters.as_entire_binding(),
+            }],
+        });
         Self {
             format,
             layout,
             pipeline,
+            clear_pipeline,
+            clear_bind,
             parameters,
             frame: None,
         }
+    }
+    pub(super) fn clear_region(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: Target<'_>,
+        [x, y, width, height]: [u32; 4],
+        grid: Option<(&wgpu::RenderPipeline, &wgpu::BindGroup)>,
+    ) {
+        let wgpu::Color { r, g, b, a } = target.clear;
+        queue.write_buffer(
+            &self.parameters,
+            0,
+            bytemuck::cast_slice(&[r as f32, g as f32, b as f32, a as f32]),
+        );
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("canvas damage clear"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target.view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_scissor_rect(x, y, width, height);
+            pass.set_pipeline(&self.clear_pipeline);
+            pass.set_bind_group(0, &self.clear_bind, &[]);
+            pass.draw(0..3, 0..1);
+            if let Some((pipeline, bind)) = grid {
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, bind, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        queue.submit([encoder.finish()]);
     }
     pub(super) fn prepare(
         &mut self,
         device: &wgpu::Device,
         size: wgpu::Extent3d,
     ) -> Result<wgpu::TextureView, RenderError> {
-        let bytes = u64::from(size.width)
-            .checked_mul(u64::from(size.height))
-            .and_then(|pixels| {
-                pixels.checked_mul(u64::from(self.format.block_copy_size(None).unwrap_or(16)))
-            })
-            .unwrap_or(u64::MAX);
+        let bytes = self.frame_bytes(size);
         if bytes > BUDGET {
             return Err(RenderError::OpacityBudget);
         }
@@ -146,6 +215,17 @@ impl Pass {
             .expect("prepare creates a bounded frame above")
             .view
             .clone())
+    }
+    pub(super) fn fits(&self, size: wgpu::Extent3d, budget: u64) -> bool {
+        self.frame_bytes(size) <= budget.min(BUDGET)
+    }
+    fn frame_bytes(&self, size: wgpu::Extent3d) -> u64 {
+        u64::from(size.width)
+            .checked_mul(u64::from(size.height))
+            .and_then(|pixels| {
+                pixels.checked_mul(u64::from(self.format.block_copy_size(None).unwrap_or(16)))
+            })
+            .unwrap_or(u64::MAX)
     }
     pub(super) fn present(&self, device: &wgpu::Device, queue: &wgpu::Queue, target: Target<'_>) {
         let Some(frame) = &self.frame else {

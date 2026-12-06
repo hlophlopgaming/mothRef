@@ -23,7 +23,12 @@ pub enum Wake {
     Shutdown,
     Global(moth_platform::shortcuts::Shortcut),
     Ready,
-    Repaint(Duration),
+    NativeInput(WindowId),
+    Repaint {
+        window: WindowId,
+        when: Instant,
+        pass: u64,
+    },
 }
 enum Pending {
     Import,
@@ -34,15 +39,22 @@ enum Pending {
 struct Editing {
     id: Uuid,
     /// Text before editing began, so an unchanged note is not rewritten.
-    original: String,
+    original: note_edit::Draft,
     /// Live text as the user types.
-    draft: String,
+    draft: note_edit::Draft,
     /// World anchor where the editor floats, independent of scene timing.
     anchor: [f32; 2],
     font_size: f32,
+    original_font_size: f32,
+    color: u8,
+    original_color: u8,
     width: f32,
     wrap: bool,
     markup: bool,
+    /// Explicit styles for text typed at the caret.
+    inline_typing: Option<u8>,
+    history: note_edit::History,
+    error: Option<moth_ui::Text>,
     kind: moth_scene::NoteKind,
     focus: bool,
 }
@@ -54,6 +66,7 @@ mod bindings;
 mod camera_motion;
 mod canvas;
 mod chrome;
+mod composition;
 mod confirmed;
 mod document;
 mod floating;
@@ -71,6 +84,7 @@ mod motion;
 mod note_edit;
 mod overlay;
 mod panes;
+mod pdf;
 mod resize;
 mod selection;
 mod session;
@@ -313,7 +327,7 @@ impl App {
             self.window.bottom = false;
             match overlay::Overlay::new(
                 event_loop,
-                self.shell.wake(),
+                self.shell.repaint_proxy(),
                 self.shell.software(),
                 moth_platform::Desktop.window_capabilities(&window).on_top,
                 self.settings.app_icon == 1,
@@ -359,6 +373,14 @@ impl App {
     }
 
     fn reset_board_ui(&mut self) {
+        self.reset_board_interaction();
+        if let Some(gpu) = &mut self.shell.gpu {
+            gpu.registry.clear();
+        }
+        self.workspace.board.reset_preload();
+    }
+
+    fn reset_board_interaction(&mut self) {
         self.window.floating.clear();
         if !self.workspace.board.intake.loading {
             self.remember_appearance();
@@ -376,38 +398,49 @@ impl App {
         self.input.pan_time = None;
         self.input.pointer_action = None;
         self.input.gestures.cancel();
-        if let Some(gpu) = &mut self.shell.gpu {
-            gpu.registry.clear();
-        }
-        // Video memory was cleared: the board loads again.
-        self.workspace.board.reset_preload();
     }
     fn tab_change(&mut self, change: workspace::TabChange) {
-        if matches!(
-            change,
-            workspace::TabChange::Switched | workspace::TabChange::Closed
-        ) {
-            self.reset_board_ui();
+        match change {
+            workspace::TabChange::Switched | workspace::TabChange::Closed => {
+                self.reset_board_ui();
+            }
+            workspace::TabChange::Revealed => self.reset_board_interaction(),
+            _ => {}
         }
         self.redraw();
     }
     fn activate(&mut self, index: usize) {
+        if index != 0 && !self.finish_note_before_navigation() {
+            return;
+        }
         let change = self.workspace.activate(index);
         self.tab_change(change);
     }
     fn new_board(&mut self) {
+        if !self.finish_note_before_navigation() {
+            return;
+        }
         let change = self.workspace.new_board();
         self.tab_change(change);
     }
     fn open_in_tab(&mut self, path: std::path::PathBuf) {
+        if !self.finish_note_before_navigation() {
+            return;
+        }
         let change = self.workspace.open_in_tab(path);
         self.tab_change(change);
     }
     fn import(&mut self, path: std::path::PathBuf) {
+        if is_board_file(&path) && !self.finish_note_before_navigation() {
+            return;
+        }
         let change = self.workspace.import(path, self.image_format());
         self.tab_change(change);
     }
     fn request_close(&mut self, window: bool) {
+        if !self.finish_note_before_navigation() {
+            return;
+        }
         let change = self.workspace.request_close(window);
         self.tab_change(change);
     }
@@ -443,6 +476,9 @@ impl App {
         for image in &self.window.floating {
             image.window.request_redraw();
         }
+        self.redraw_main();
+    }
+    fn redraw_main(&self) {
         if let Some(w) = &self.shell.window {
             w.request_redraw();
         }
@@ -463,16 +499,20 @@ impl App {
         self.rebuild_window_surfaces();
         Ok(())
     }
-    fn open_files(&mut self, images: bool) {
+    fn open_files(&mut self, images: bool, pdf: bool) {
         if self.workspace.confirm_close || self.window.file_picker.is_some() {
             return;
         }
-        let dialog = rfd::FileDialog::new().set_title(moth_ui::text(if images {
+        let dialog = rfd::FileDialog::new().set_title(moth_ui::text(if pdf {
+            moth_ui::Text::ImportPdf
+        } else if images {
             moth_ui::Text::InsertImages
         } else {
             moth_ui::Text::Open
         }));
-        let dialog = if images {
+        let dialog = if pdf {
+            dialog.add_filter("PDF", &["pdf"])
+        } else if images {
             dialog.add_filter(
                 moth_ui::text(moth_ui::Text::Images),
                 &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"],
@@ -655,27 +695,31 @@ impl App {
         {
             return;
         }
-        let rect = canvas::new_note_rect(world, board.view.camera.zoom);
-        let font_size = canvas::note_font_size(rect, "");
+        let font_size = moth_scene::NOTE_FONT_SIZE / board.view.camera.zoom;
         let width = if kind == NoteKind::Label {
             font_size * 8.
         } else {
-            rect.width
+            font_size * moth_ui::theme::NOTE_WIDTH_EM
         };
         let id = Uuid::now_v7();
         self.editing = Some(Editing {
             id,
-            original: String::new(),
-            draft: if kind == NoteKind::List {
-                moth_scene::NoteLine::Bullet.prefix().into_owned()
-            } else {
-                String::new()
-            },
+            original: note_edit::Draft::default(),
+            draft: note_edit::Draft::from_source(
+                if kind == NoteKind::List { "• " } else { "" },
+                false,
+            ),
             anchor: world,
             font_size,
+            original_font_size: font_size,
+            color: 0,
+            original_color: 0,
             width,
-            wrap: false,
+            wrap: kind == NoteKind::Card,
             markup: kind != NoteKind::Label,
+            inline_typing: None,
+            history: note_edit::history(),
+            error: None,
             kind,
             focus: true,
         });
@@ -691,20 +735,22 @@ impl App {
         let Some(text) = item.note() else {
             return;
         };
-        let draft = if item.transform.note_markup {
-            note_edit::display_list_markers(text)
-        } else {
-            text.to_owned()
-        };
+        let draft = note_edit::Draft::from_source(text, item.transform.note_markup);
         self.editing = Some(Editing {
             id,
             original: draft.clone(),
             draft,
             anchor: [item.rect.x, item.rect.y],
             font_size: item.note_font_size(),
+            original_font_size: item.note_font_size(),
+            color: item.transform.note_color,
+            original_color: item.transform.note_color,
             width: item.rect.width,
             wrap: item.transform.note_wrap,
             markup: item.transform.note_markup,
+            inline_typing: None,
+            history: note_edit::history(),
+            error: None,
             kind: item.transform.note_kind,
             focus: true,
         });
@@ -717,12 +763,12 @@ impl App {
         note_edit::format(self.shell.context(), id, editing, style);
     }
 
-    fn format_note_inline(&mut self, marker: &'static str) {
+    fn format_note_inline(&mut self, style: u8) {
         let Some(editing) = &mut self.editing else {
             return;
         };
         let id = canvas::note_editor_id(editing.id);
-        note_edit::format_inline(self.shell.context(), id, editing, marker);
+        note_edit::format_inline(self.shell.context(), id, editing, style);
     }
 
     fn toggle_note_check(&mut self, id: Uuid, at: usize) {
@@ -756,6 +802,7 @@ impl App {
             size,
             item.transform.note_wrap.then_some(item.rect.width),
             true,
+            item.transform.note_kind,
         );
         let mut commands = vec![(Command::SetText { id, text }, None)];
         if item.transform.note_font_size == 0. {
@@ -781,38 +828,51 @@ impl App {
         self.workspace.persist_batch(commands);
     }
 
+    /// Keep a rejected draft attached to its current board.
+    fn finish_note_before_navigation(&mut self) -> bool {
+        self.finish_editing();
+        self.editing.is_none()
+    }
+
     /// Sends one undoable note edit and retains the draft if the queue is busy.
     fn finish_editing(&mut self) {
         let Some(mut editing) = self.editing.take() else {
             return;
         };
+        self.redraw_main();
         let board = &self.workspace.board;
         let old = board.scene.get(editing.id);
         if editing.markup {
             let last = editing
                 .draft
+                .text
                 .rsplit_once('\n')
-                .map_or((0, editing.draft.as_str()), |(head, line)| {
+                .map_or((0, editing.draft.text.as_str()), |(head, line)| {
                     (head.len() + 1, line)
                 });
             let (_, style, body) = moth_scene::NoteLine::parse(last.1);
             if style.is_list() && body.trim().is_empty() {
-                editing.draft.truncate(last.0.saturating_sub(1));
+                editing
+                    .draft
+                    .replace(last.0.saturating_sub(1)..editing.draft.text.len(), "");
             }
         }
         if editing.draft == editing.original
+            && editing.font_size == editing.original_font_size
+            && editing.color == editing.original_color
             && old.is_none_or(|item| item.transform.note_markup == editing.markup)
         {
             return;
         }
-        if editing.draft.len() > moth_scene::MAX_NOTE_BYTES {
-            self.workspace.board.notices.message = moth_ui::Text::NoteTooLong.into();
+        let source = editing.draft.source(editing.markup);
+        if source.len() > moth_scene::MAX_NOTE_BYTES {
+            editing.error = Some(moth_ui::Text::NoteTooLong);
             editing.focus = true;
             self.editing = Some(editing);
             return;
         }
 
-        let empty = editing.draft.lines().all(|line| {
+        let empty = editing.draft.text.lines().all(|line| {
             let body = if editing.markup {
                 moth_scene::NoteLine::parse(line).2
             } else {
@@ -824,14 +884,15 @@ impl App {
             if old.is_none() {
                 return;
             }
-            moth_platform::boards::Request::Apply(Command::Remove(editing.id), None)
+            moth_platform::boards::Request::apply(Command::Remove(editing.id), None)
         } else {
             let [width, height] = canvas::measure_note_frame(
                 self.shell.context(),
-                &editing.draft,
+                &source,
                 editing.font_size,
                 editing.wrap.then_some(editing.width),
                 editing.markup,
+                editing.kind,
             );
             let rect = Rect {
                 x: editing.anchor[0],
@@ -840,7 +901,7 @@ impl App {
                 height,
             };
             if !rect.valid() {
-                self.workspace.board.notices.message = moth_ui::Text::NoteTooLarge.into();
+                editing.error = Some(moth_ui::Text::NoteTooLarge);
                 editing.focus = true;
                 self.editing = Some(editing);
                 return;
@@ -848,14 +909,16 @@ impl App {
             let transform = Transform {
                 note_font_size: editing.font_size,
                 note_markup: editing.markup,
+                note_wrap: editing.wrap,
                 note_kind: editing.kind,
+                note_color: editing.color,
                 ..old.map_or_else(Transform::default, |item| item.transform)
             };
             if let Some(item) = old {
                 let mut changes = vec![(
                     Command::SetText {
                         id: editing.id,
-                        text: editing.draft.clone(),
+                        text: source,
                     },
                     None,
                 )];
@@ -879,14 +942,15 @@ impl App {
                 }
                 moth_platform::boards::Request::ApplyBatch(changes)
             } else {
-                let mut item = Item::text(editing.draft.clone(), rect, board.scene.top());
+                let mut item = Item::text(source, rect, board.scene.top());
                 item.id = editing.id;
                 item.transform = transform;
                 item.parent = board.entered;
-                moth_platform::boards::Request::Apply(Command::Insert(item), None)
+                moth_platform::boards::Request::apply(Command::Insert(item), None)
             }
         };
         if !self.workspace.try_persist(request) {
+            editing.error = Some(moth_ui::Text::StorageBusy);
             editing.focus = true;
             self.editing = Some(editing);
         }
@@ -1182,7 +1246,7 @@ impl App {
             if !self.settings.reduced_motion {
                 self.workspace.board.view.camera = before;
             }
-            self.redraw();
+            self.redraw_main();
         }
     }
     /// Applies one user intent as a single side effect. Close-with-save ordering
@@ -1256,6 +1320,7 @@ impl App {
             | Intent::New
             | Intent::Open
             | Intent::Images
+            | Intent::PdfFiles
             | Intent::Save
             | Intent::OpenPath(..)
             | Intent::SaveAs(..)
@@ -1335,7 +1400,7 @@ impl App {
                         );
                     }
                     self.pointer(Input::Pointer(p));
-                    self.redraw();
+                    self.redraw_main();
                 }
                 NativeEvent::DropStarted => self.workspace.receiving_drop = true,
                 NativeEvent::DropFinished => {
@@ -1833,12 +1898,12 @@ impl App {
     /// Pointer events of the pointer that owns a resize.
     fn resize_pointer(&mut self, p: moth_platform::input::Pointer) {
         let _ = self.input.gestures.update(p);
+        let wrap = self.input.modifiers.shift.then_some(self.shell.context());
+        let point = self.workspace.board.view.camera.world(p.position);
         match p.phase {
             Phase::Move => {
-                let point = self.workspace.board.view.camera.world(p.position);
                 if let gesture::Gesture::Resize { resize, .. } = &mut self.gesture {
-                    resize.update(point);
-                    resize.wrap_note(self.shell.context());
+                    resize.update(point, wrap);
                 }
             }
             Phase::Up => {
@@ -1846,8 +1911,7 @@ impl App {
                 else {
                     return;
                 };
-                resize.update(self.workspace.board.view.camera.world(p.position));
-                resize.wrap_note(self.shell.context());
+                resize.update(point, wrap);
                 let commands = resize.commands();
                 if !commands.is_empty() {
                     let pending = self.workspace.board.intake.in_flight;
@@ -2308,7 +2372,7 @@ impl App {
         self.input.pan_time = None;
         self.input.pointer_action = None;
         self.camera_motion.stop();
-        self.redraw();
+        self.redraw_main();
     }
     fn frame(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
         let _span =
@@ -2476,13 +2540,17 @@ impl App {
         let compact_mode = self.compact();
         let mut intents: Vec<Intent> = Vec::new();
         let ctx = self.shell.context().clone();
-        ctx.all_styles_mut(|style| {
-            style.animation_time = if self.settings.reduced_motion {
-                0.
-            } else {
-                0.1
-            }
-        });
+        let animation_time = if self.settings.reduced_motion {
+            0.
+        } else {
+            0.1
+        };
+        if [egui::Theme::Light, egui::Theme::Dark]
+            .into_iter()
+            .any(|theme| ctx.style_of(theme).animation_time != animation_time)
+        {
+            ctx.all_styles_mut(|style| style.animation_time = animation_time);
+        }
         self.shortcuts.registry.publish(&ctx);
         let enabled: Vec<_> = bindings::ACTIONS
             .iter()
@@ -2496,7 +2564,11 @@ impl App {
             )
         });
         let window_titles = self.window_titles();
-        let plans = self.session_plans();
+        let plans = if self.workspace.board.session.is_some() {
+            self.session_plans()
+        } else {
+            Vec::new()
+        };
         let dragging = self.dragging();
         let mut output = {
             let state = self.shell.egui.as_mut();
@@ -2625,40 +2697,24 @@ impl App {
                     );
                     intents.extend(events.into_iter().map(Intent::Session));
                 }
+                let board = &self.workspace.board;
                 if !self.workspace.library
-                    && let Some(item) = self
-                        .workspace
-                        .board
-                        .selection
-                        .iter()
-                        .next()
-                        .filter(|_| self.workspace.board.selection.len() == 1)
-                        .and_then(|id| self.workspace.board.scene.get(*id))
+                    && board.selection.len() == 1
+                    && ui.input(|input| input.pointer.any_released())
+                    && let Some(point) =
+                        ui.input(|input| input.pointer.interact_pos()).filter(|p| {
+                            board.view.viewport.contains(*p)
+                                && ui
+                                    .ctx()
+                                    .layer_id_at(*p)
+                                    .is_none_or(|layer| layer.order == egui::Order::Background)
+                        })
+                    && let Some(still) = egui::DragAndDrop::take_payload::<gif::Still>(ui.ctx())
                 {
-                    let board = &self.workspace.board;
-                    intents.extend(board.gif.show(
-                        ui,
-                        item,
-                        board.view.camera,
-                        board.view.viewport,
-                        &enabled,
+                    intents.push(Intent::GifDrop(
+                        *still,
+                        board.view.camera.world([point.x, point.y]),
                     ));
-                    if ui.input(|input| input.pointer.any_released())
-                        && let Some(point) =
-                            ui.input(|input| input.pointer.interact_pos()).filter(|p| {
-                                board.view.viewport.contains(*p)
-                                    && ui
-                                        .ctx()
-                                        .layer_id_at(*p)
-                                        .is_none_or(|layer| layer.order == egui::Order::Background)
-                            })
-                        && let Some(still) = egui::DragAndDrop::take_payload::<gif::Still>(ui.ctx())
-                    {
-                        intents.push(Intent::GifDrop(
-                            *still,
-                            board.view.camera.world([point.x, point.y]),
-                        ));
-                    }
                 }
                 intents.extend(chrome);
                 if self.modal.dialog.is_none()
@@ -2703,6 +2759,19 @@ impl App {
                     &enabled,
                     &self.shortcuts.registry,
                 ));
+                if let Some(answer) = self
+                    .workspace
+                    .pdf
+                    .as_mut()
+                    .and_then(|picker| picker.show(ui.ctx()))
+                {
+                    intents.push(Intent::Action(match answer {
+                        pdf::Answer::Add => bindings::Action::PdfAdd,
+                        pdf::Answer::Cancel => bindings::Action::PdfCancel,
+                        pdf::Answer::All => bindings::Action::PdfAll,
+                        pdf::Answer::None => bindings::Action::PdfNone,
+                    }));
+                }
                 modal::crash(ui.ctx(), &mut self.crash_report);
                 intents.extend(self.updates.show(ui, &enabled, window.id()));
             })
@@ -2772,6 +2841,12 @@ impl App {
                 .map(|rgb| rgb.map(|c| f32::from(c) / 255.)),
             sampling: moth_scene::Sampling::from_code(self.settings.sampling + 1)
                 .unwrap_or_default(),
+            fixed_view: !self.camera_active
+                && !covered
+                && !matches!(
+                    self.gesture,
+                    gesture::Gesture::Pan(_) | gesture::Gesture::ZoomDrag { .. }
+                ),
         };
         let (frame, camera) = match &stage {
             // A session draws its slides in screen points on its own dark stage.
@@ -2782,6 +2857,7 @@ impl App {
                     opacity: 1.,
                     clear: *color,
                     viewport: *clip,
+                    fixed_view: false,
                     ..frame
                 },
                 moth_scene::Camera::default(),
@@ -2934,7 +3010,7 @@ impl ApplicationHandler<Wake> for App {
             && let Err(error) = self.input.adapter.attach(
                 window.clone(),
                 event_loop.owned_display_handle(),
-                self.shell.wake(),
+                self.shell.native_wake(window.id()),
             )
         {
             tracing::warn!(%error, "native input startup failed");
@@ -3001,14 +3077,14 @@ impl ApplicationHandler<Wake> for App {
                 self.each_pane(|app| app.ready(event_loop));
                 self.update_results(event_loop);
             }
-            Wake::Repaint(delay) => self.each_pane(|app| {
-                if delay.is_zero() {
-                    app.redraw();
-                } else if let Some(deadline) = Instant::now().checked_add(delay) {
-                    app.shell.deadline =
-                        Some(app.shell.deadline.map_or(deadline, |d| d.min(deadline)));
+            Wake::NativeInput(window) => {
+                if !self.updates.switching_versions() && self.enter(window) {
+                    self.native_input();
                 }
-            }),
+            }
+            Wake::Repaint { window, when, pass } => {
+                self.schedule_window_repaint(window, when, pass)
+            }
         }
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
@@ -3036,15 +3112,24 @@ impl ApplicationHandler<Wake> for App {
             return;
         }
         let mut next: Option<Instant> = None;
+        let now = Instant::now();
+        let mut wake_due = |window: &Window, deadline: &mut Option<Instant>| {
+            if let Some(when) = *deadline {
+                if when <= now {
+                    *deadline = None;
+                    window.request_redraw();
+                } else {
+                    next = Some(next.map_or(when, |previous| previous.min(when)));
+                }
+            }
+        };
         self.each_pane(|app| {
             app.flush_appearance();
-            if let Some(deadline) = app.shell.deadline {
-                if deadline <= Instant::now() {
-                    app.shell.deadline = None;
-                    app.redraw();
-                } else {
-                    next = Some(next.map_or(deadline, |n| n.min(deadline)));
-                }
+            if let Some(window) = &app.shell.window {
+                wake_due(window, &mut app.shell.deadline);
+            }
+            if let Some(overlay) = &mut app.window.overlay {
+                wake_due(&overlay.window, &mut overlay.deadline);
             }
         });
         match next {
@@ -3069,9 +3154,6 @@ impl App {
             self.workspace.board.notices.message = error.into();
             self.settings.global_shortcuts = false;
             self.global_shortcuts = None;
-        }
-        if !self.updates.switching_versions() {
-            self.native_input();
         }
         self.results();
         self.picked_save_path(event_loop);
@@ -3108,6 +3190,7 @@ impl App {
             .as_ref()
             .is_some_and(|overlay| overlay.window.id() == id)
         {
+            let mut changed = false;
             if let Some(overlay) = &mut self.window.overlay {
                 if matches!(event, WindowEvent::RedrawRequested) {
                     if let Err(error) = overlay.frame() {
@@ -3130,6 +3213,7 @@ impl App {
                     overlay.event(&event);
                 }
                 if overlay.applied != (overlay.on_top, overlay.click_through) {
+                    changed = true;
                     self.window.applied_background = None;
                     if let Some(window) = &self.shell.window
                         && let Err(error) = moth_platform::Desktop.window_effects(
@@ -3152,6 +3236,7 @@ impl App {
             if let Some(overlay) = &self.window.overlay {
                 let appearance = overlay.appearance;
                 if appearance != self.workspace.board.appearance {
+                    changed = true;
                     self.workspace.board.appearance = appearance;
                     self.remember_appearance();
                 }
@@ -3163,8 +3248,11 @@ impl App {
                 .is_some_and(|overlay| overlay.exit)
             {
                 self.toggle_overlay(event_loop);
+                changed = true;
             }
-            self.redraw();
+            if changed {
+                self.redraw();
+            }
             return;
         }
         let Some(window) = self.shell.window.clone() else {
@@ -3191,6 +3279,7 @@ impl App {
             .egui
             .as_ref()
             .map_or(0, |state| state.egui_input().events.len());
+        let mut repaint = false;
         if let Some(state) = &mut self.shell.egui {
             let response = state.on_window_event(&window, &event);
             if matches!(event, WindowEvent::ModifiersChanged(_)) {
@@ -3205,9 +3294,7 @@ impl App {
                     })
                     .unwrap_or_default();
             }
-            if response.repaint && !matches!(event, WindowEvent::RedrawRequested) {
-                self.redraw();
-            }
+            repaint = response.repaint;
         }
         if matches!(event, WindowEvent::ModifiersChanged(_)) {
             self.refresh_move_snap();
@@ -3219,7 +3306,10 @@ impl App {
             .event(&event, window.scale_factor(), self.shell.context())
         {
             self.pointer(input);
-            self.redraw();
+            repaint = true;
+        }
+        if repaint && !matches!(event, WindowEvent::RedrawRequested) {
+            self.redraw_main();
         }
         match event {
             WindowEvent::RedrawRequested => {

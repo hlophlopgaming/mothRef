@@ -9,6 +9,7 @@ use document::MAX_TABS;
 const MAX_WAITING: usize = moth_platform::MAX_IMPORT_FILES;
 pub(super) enum TabChange {
     None,
+    Revealed,
     Switched,
     Closed,
     WindowClosed,
@@ -42,9 +43,75 @@ pub(super) struct Workspace {
     pub(super) closing_window: bool,
     /// Native Wayland drops span several drains of the bounded input queue.
     pub(super) receiving_drop: bool,
+    pub(super) pdf: Option<pdf::Picker>,
+    pdf_waiting: std::collections::VecDeque<std::path::PathBuf>,
     wake: Arc<dyn Fn() + Send + Sync>,
 }
 impl Workspace {
+    pub(super) fn next_pdf(&mut self) {
+        if self
+            .pdf
+            .as_ref()
+            .is_some_and(|picker| picker.board != self.board.ui_id())
+        {
+            self.pdf = None;
+            self.pdf_waiting.clear();
+        }
+        if self.pdf.is_none()
+            && let Some(path) = self.pdf_waiting.pop_front()
+        {
+            match pdf::Picker::open(path, self.board.ui_id(), self.wake.clone()) {
+                Ok(picker) => self.pdf = Some(picker),
+                Err(error) => {
+                    tracing::warn!(%error, "could not start PDF picker");
+                    self.board.notices.message = moth_ui::Text::PdfOpenFailed.into();
+                }
+            }
+        }
+    }
+
+    pub(super) fn pdf_answer(&mut self, answer: pdf::Answer) {
+        let Some(picker) = &mut self.pdf else { return };
+        match answer {
+            pdf::Answer::All => picker.select_all(true),
+            pdf::Answer::None => picker.select_all(false),
+            pdf::Answer::Cancel => self.pdf = None,
+            pdf::Answer::Add
+                if picker.can_add() && !self.board.locked && picker.board == self.board.ui_id() =>
+            {
+                let Some(original) = &picker.original else {
+                    return;
+                };
+                let view = &self.board.view;
+                let center = view.viewport.center();
+                let point = if center.is_finite() {
+                    view.camera.world([center.x, center.y])
+                } else {
+                    [0.0, 0.0]
+                };
+                let batch = original.batch(
+                    self.board.storage(),
+                    &self.board.scene,
+                    &picker.selected(),
+                    point,
+                );
+                match batch {
+                    Ok(batch) => {
+                        if self.try_persist(moth_platform::boards::Request::ApplyBatch(batch)) {
+                            self.pdf = None;
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "could not prepare PDF import");
+                        self.board.notices.message = moth_ui::Text::PdfOpenFailed.into();
+                    }
+                }
+            }
+            pdf::Answer::Add => {}
+        }
+        self.next_pdf();
+    }
+
     pub(super) fn recent_paths(&self) -> &[std::path::PathBuf] {
         &self.recent_paths
     }
@@ -117,6 +184,8 @@ impl Workspace {
             confirm_close: false,
             closing_window: false,
             receiving_drop: false,
+            pdf: None,
+            pdf_waiting: Default::default(),
             wake,
         }
     }
@@ -158,11 +227,12 @@ impl Workspace {
         if self.confirm_close || index > self.tabs.len() || (index == 0 && !self.library) {
             return TabChange::None;
         }
-        if index > 0 {
-            self.board.decode().requests.schedule([]);
-            std::mem::swap(&mut self.board, &mut self.tabs[index - 1]);
-        }
         self.library = false;
+        if index == 0 {
+            return TabChange::Revealed;
+        }
+        self.board.decode().requests.schedule([]);
+        std::mem::swap(&mut self.board, &mut self.tabs[index - 1]);
         TabChange::Switched
     }
     pub(super) fn request_close(&mut self, window: bool) -> TabChange {
@@ -318,6 +388,8 @@ impl Workspace {
             && self.board.intake.waiting.is_empty()
             && !self.board.file.discarding
         {
+            self.pdf = None;
+            self.pdf_waiting.clear();
             self.board.file.conversion = None;
             self.board.notices.conversion_prompt = false;
             self.board.file.path = path.to_string_lossy().into_owned();
@@ -389,6 +461,23 @@ impl Workspace {
         path: std::path::PathBuf,
         format: moth_io::ImageFormat,
     ) -> TabChange {
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+        {
+            if !self.board.locked
+                && !self.board.intake.loading
+                && self.pdf_waiting.len() < MAX_WAITING
+            {
+                self.pdf_waiting.push_back(path);
+                self.next_pdf();
+                if self.library {
+                    self.library = false;
+                    return TabChange::Revealed;
+                }
+            }
+            return TabChange::None;
+        }
         self.board.intake.burst.receiving_files();
         let image = !path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
             ["moth", "bee", "pur"]
@@ -493,6 +582,7 @@ impl Workspace {
     pub(super) fn queue_decodes(&mut self, format: moth_io::ImageFormat) {
         while let Some(&handle) = self.board.intake.waiting.last() {
             match self.board.decode().requests.try_send(moth_io::Request {
+                pdf_page: None,
                 tile: None,
                 handle,
                 side: 256,
@@ -567,7 +657,7 @@ impl Workspace {
                 item.source = self.board.storage().source_of(done.request.handle);
                 item.parent = super::groups::landing(&self.board.scene, point);
                 self.board.intake.burst.add(item.id);
-                self.persist(moth_platform::boards::Request::Apply(
+                self.persist(moth_platform::boards::Request::apply(
                     Command::Insert(item),
                     Some(done.request.handle),
                 ));
@@ -595,7 +685,7 @@ impl Workspace {
                     item.source = self.board.storage().source_of(done.request.handle);
                     item.parent = super::groups::landing(&self.board.scene, point);
                     self.board.intake.burst.add(item.id);
-                    self.persist(moth_platform::boards::Request::Apply(
+                    self.persist(moth_platform::boards::Request::apply(
                         Command::Insert(item),
                         Some(done.request.handle),
                     ));
@@ -908,6 +998,7 @@ impl Workspace {
                         self.complete(
                             moth_io::Completion {
                                 request: moth_io::Request {
+                                    pdf_page: None,
                                     tile: None,
                                     handle,
                                     side: 256,
@@ -937,6 +1028,7 @@ impl Workspace {
                     self.complete(
                         moth_io::Completion {
                             request: moth_io::Request {
+                                pdf_page: None,
                                 tile: None,
                                 handle,
                                 side: 256,
@@ -1012,6 +1104,7 @@ impl Workspace {
             .min()
     }
     pub(super) fn pump(&mut self, mut pump: Pump<'_>) -> Vec<Event> {
+        self.next_pdf();
         for index in 0..self.tabs.len() {
             std::mem::swap(&mut self.board, &mut self.tabs[index]);
             self.drain_results(false, &mut pump);

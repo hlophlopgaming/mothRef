@@ -2,6 +2,31 @@
 name: cli-anything-mothref
 description: Create, inspect, arrange, annotate and export MothRef reference boards using the native mothref binary, ordinary subcommands and a stateful JSON-lines transport.
 ---
+## Find and collect visual references
+
+When the user gives a topic, use the available image search or browser.
+If the agent-browser skill is installed, use it to browse public collections
+and object galleries. No search API key is required. If this environment has
+no search or browser access, say so and offer to import supplied URLs or files.
+
+For a broad topic with no requested count, aim for 50 distinct, relevant images.
+Start with at least three independent sources. Search in the user's language,
+English, and the language used by relevant collections. Expand the query by
+period, object type, and visual detail. Include works with unknown or restrictive
+licenses unless the user requests a license filter.
+
+If a source times out, move to the next source immediately. Allow one later
+retry. Respect Retry-After on HTTP 429. Skip CAPTCHA-protected pages.
+A single unavailable source is never a reason to end the whole search.
+
+Import each direct image URL separately with `mothref add BOARD --url URL`.
+Count successful imports. Skip the same photograph at different resolutions.
+Keep distinct views of one object when they show the artist something new.
+Keep the object-page URL alongside the image URL in the collection notes.
+
+Stop when the target is reached or two successive rounds with fresh queries
+and different sources produce no new imports. Report the actual image count,
+the sources represented, and any shortfall.
 
 # Operate MothRef boards
 
@@ -16,6 +41,7 @@ commands auto-save successful board edits; query commands leave board files alon
 ```sh
 mothref create references.moth
 mothref add references.moth image-a.jpg image-b.png
+mothref import-pdf references.moth artbook.pdf --pages 1-3,7
 mothref arrange references.moth --mode grid --gap 24
 mothref note references.moth "Lighting study" --at 0,-100
 mothref info references.moth --json
@@ -107,6 +133,7 @@ Use `note` with `# Heading`, `- Item`, `1. Item` and `- [ ] Task` for
 formatted cards. Use `--kind label` for a borderless literal label or `--kind list`
 for a list card. JSON takes the optional `kind` field. Text and font-size edits reflow the card. Use `edit --note-markup`
 to enable formatting on a legacy note and `--rect` to specify its frame explicitly.
+Regular note cards wrap at their initial width and grow to fit the text.
 A note card's color is set with `--note-color 0..7` on `note` or `edit` (0 is the
 neutral default). Inline emphasis is written as Markdown markers (`**bold**`,
 `*italic*`, `__underline__`, `~~strike~~`, `==highlight==`).
@@ -127,3 +154,23 @@ For animated references, use `mothref gif-info BOARD --id UUID` to read frame de
 Use `mothref edit BOARD --id UUID --sampling 0..3` to set image smoothing during playback.
 Use `mothref gif-frame BOARD frame.png --id UUID --frame 3` to export a composited PNG.
 Omit the PNG filename to add a still to the board. Frame numbers start at 1.
+
+
+## Composition guides
+
+Use `mothref edit BOARD --id UUID --overlay thirds,cross` to stack guides, or
+`--overlay spiral --overlay-turn 1 --overlay-inscribed --overlay-mirror` for an
+inscribed golden spiral. Use `off`, `toggle` or `cycle` to change visibility or
+preset. Other `--overlay-*` flags configure grid dimensions, custom aspect ratio,
+sRGB color and opacity. JSON uses underscore names under `transform`.
+Read saved settings in `transform.composition`. Use
+`mothref export BOARD scene.svg --with-overlays` or JSON `"with_overlays":true`
+to include visible guides in a scene export. Add `--id UUID` for one edited image.
+Use `--overwrite` or JSON `"overwrite":true` to replace an existing export file.
+
+
+Use `export BOARD combined.png --id GROUP_UUID --with-overlays` to render
+the group members together. Use `export BOARD edited --kind edited-images
+--id GROUP_UUID --with-overlays` for one PNG per edited image in a new folder.
+Add `--image-format jpg` for separate JPEGs, or use a `.jpg` destination to
+render one JPEG.

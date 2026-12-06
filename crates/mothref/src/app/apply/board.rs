@@ -44,7 +44,7 @@ impl App {
                     let group = moth_scene::Group { title, ..style };
                     board.group_edits.pending_styles.insert(id, group.clone());
                     self.workspace
-                        .persist(moth_platform::boards::Request::Apply(
+                        .persist(moth_platform::boards::Request::apply(
                             Command::SetGroup { id, group },
                             None,
                         ));

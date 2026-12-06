@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Instanced image quads and a bounded adaptive LRU array-texture registry.
+mod composition;
 mod opacity;
 mod tiles;
 use moth_io::{Decoded, ImageFormat};
@@ -183,6 +184,7 @@ struct Slot {
     used: u64,
     original: [u32; 2],
     tile: bool,
+    pdf_page: bool,
     animation: bool,
     /// Number of mips written for this image; the shader's lod clamps to this.
     mips: u32,
@@ -281,6 +283,7 @@ pub struct Registry {
     /// Full-resolution mode: everything uploaded stays resident. Tiles leaving the
     /// viewport and previews shown smaller are kept instead of released.
     pub keep_all: bool,
+    pdf_resident: bool,
     /// Group backdrop colors by palette code; the app sets them from theme tokens.
     pub backdrops: [Backdrop; moth_scene::GROUP_COLORS as usize],
     /// Opaque panels the app draws through the backdrop pipeline (the minimap), marked
@@ -298,6 +301,7 @@ pub struct Registry {
     grid_uniform: wgpu::Buffer,
     grid_bind: wgpu::BindGroup,
     opacity: opacity::Pass,
+    canvas: Option<(CanvasView, Vec<CanvasItem>)>,
     layout: wgpu::BindGroupLayout,
     instances: wgpu::Buffer,
     sampler: wgpu::Sampler,
@@ -314,6 +318,105 @@ pub struct Registry {
     /// Bytes written to textures since uploads were last handed to the GPU.
     unsubmitted: u64,
 }
+
+/// Only properties consumed by the image and backdrop pipelines participate.
+#[derive(PartialEq)]
+struct CanvasView {
+    size: wgpu::Extent3d,
+    screen: [f32; 2],
+    clip: Option<[u32; 4]>,
+    camera: ([f32; 2], f32),
+    clear: wgpu::Color,
+    grid: Option<Grid>,
+    grayscale: bool,
+    tint: Option<[f32; 3]>,
+    sampling: moth_scene::Sampling,
+    detail: (bool, u32, u32),
+    backdrops: [Backdrop; moth_scene::GROUP_COLORS as usize],
+    panel: Backdrop,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct CanvasItem {
+    blob: Option<BlobId>,
+    group: Option<u32>,
+    rect: moth_scene::Rect,
+    transform: moth_scene::Transform,
+}
+
+fn canvas_items<'a>(items: &'a [&Item]) -> impl Iterator<Item = CanvasItem> + 'a {
+    items.iter().filter_map(|item| {
+        let blob = item.render_key();
+        let group = item.group_style().map(|style| style.color);
+        (blob.is_some() || group.is_some()).then_some(CanvasItem {
+            blob,
+            group,
+            rect: item.rect,
+            transform: item.transform,
+        })
+    })
+}
+fn pixel_bounds(rect: moth_scene::Rect, rotation: f32, camera: Camera, scale: f32) -> [f32; 4] {
+    let envelope = rect.rotated_envelope(rotation);
+    let [left, top] = camera.screen(envelope.lower()).map(|v| v * scale);
+    let [right, bottom] = camera.screen(envelope.upper()).map(|v| v * scale);
+    // Include backdrop antialiasing and round outwards to physical pixels.
+    [
+        left.floor() - 2.,
+        top.floor() - 2.,
+        right.ceil() + 2.,
+        bottom.ceil() + 2.,
+    ]
+}
+
+fn canvas_damage(
+    view: &CanvasView,
+    previous: &[CanvasItem],
+    current: &[CanvasItem],
+    camera: Camera,
+) -> Option<[u32; 4]> {
+    if previous.len() != current.len() {
+        return None;
+    }
+    let scale = view.size.width as f32 / view.screen[0];
+    let mut bounds = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    for (before, after) in previous
+        .iter()
+        .zip(current)
+        .filter(|(before, after)| before != after)
+    {
+        for item in [before, after] {
+            let rotation = if item.group.is_some() {
+                0.
+            } else {
+                item.transform.rotation
+            };
+            let [left, top, right, bottom] = pixel_bounds(item.rect, rotation, camera, scale);
+            bounds = [
+                bounds[0].min(left),
+                bounds[1].min(top),
+                bounds[2].max(right),
+                bounds[3].max(bottom),
+            ];
+        }
+    }
+    let [x, y, width, height] = view
+        .clip
+        .unwrap_or([0, 0, view.size.width, view.size.height]);
+    let left = (bounds[0] as u32).clamp(x, x + width);
+    let top = (bounds[1] as u32).clamp(y, y + height);
+    let w = (bounds[2] as u32).clamp(x, x + width).saturating_sub(left);
+    let h = (bounds[3] as u32).clamp(y, y + height).saturating_sub(top);
+    // A broad edit is cheaper in the regular single clear-and-draw path.
+    (u64::from(w) * u64::from(h) <= u64::from(width) * u64::from(height) / 2)
+        .then_some([left, top, w, h])
+}
+
 impl Registry {
     /// RGBA8 is the universally supported fallback; BC7 halves residency on adapters that support it.
     pub fn new(
@@ -454,6 +557,7 @@ impl Registry {
             tile_detail: true,
             tile_threshold: moth_io::MAX_SIDE,
             keep_all: false,
+            pdf_resident: false,
             backdrops: [Backdrop::default(); moth_scene::GROUP_COLORS as usize],
             panel: Backdrop::default(),
             ui: egui_wgpu::Renderer::new(device, format, Default::default()),
@@ -466,6 +570,7 @@ impl Registry {
             grid_uniform,
             grid_bind,
             opacity: opacity::Pass::new(device, format),
+            canvas: None,
             layout,
             instances,
             sampler,
@@ -531,6 +636,9 @@ impl Registry {
         } else {
             0
         };
+        if self.opacity.bytes() > self.ceiling.saturating_sub(self.allocated) {
+            self.invalidate_canvas();
+        }
         let budget = budget_for(self.allocated, self.ceiling);
         if self.budget == budget {
             return;
@@ -583,7 +691,10 @@ impl Registry {
         if !self.tile_detail {
             return Vec::new();
         }
-        let Some(original) = item.blob().and_then(|hash| self.original_dimensions(hash)) else {
+        let Some(original) = item
+            .render_key()
+            .and_then(|hash| self.original_dimensions(hash))
+        else {
             return Vec::new();
         };
         tiles::visible(
@@ -621,7 +732,9 @@ impl Registry {
             .expect("the fixed tile side has a configured size class");
         let mut reserved_pages = std::collections::HashSet::new();
         for item in items {
-            let Some(hash) = item.blob() else { continue };
+            let Some(hash) = item.render_key() else {
+                continue;
+            };
             // Previews live in pages of their own, apart from the tiles planned here.
             if let Some(&(page, _)) = self.locations.get(&hash) {
                 reserved_pages.insert(page);
@@ -642,7 +755,9 @@ impl Registry {
             let mut wanted = std::collections::HashSet::new();
             for camera in cameras {
                 for item in items {
-                    let Some(hash) = item.blob() else { continue };
+                    let Some(hash) = item.render_key() else {
+                        continue;
+                    };
                     let Some(original) = self.original_dimensions(hash) else {
                         continue;
                     };
@@ -675,7 +790,7 @@ impl Registry {
         camera: Camera,
         screen: [f32; 2],
     ) -> Option<[f32; 4]> {
-        let original = self.original_dimensions(item.blob()?)?;
+        let original = self.original_dimensions(item.render_key()?)?;
         let shape = content(item, original, camera, screen);
         let piece = tiles::piece(&shape, tiles::range(tile, original), item.transform.flip);
         let mut bounds = [
@@ -698,16 +813,31 @@ impl Registry {
     }
     /// Unneeded tile layers are released on pan/zoom, including in No cache mode.
     pub fn retain_tiles(&mut self, wanted: &std::collections::HashSet<BlobId>) {
-        if self.keep_all {
+        if self.keep_all && !self.pdf_resident {
             return;
         }
-        for array in self.arrays.iter_mut().flatten() {
-            for slot in &mut array.slots {
-                if slot.is_some_and(|s| s.tile && !wanted.contains(&s.hash)) {
-                    self.locations
-                        .remove(&slot.take().expect("tile was just checked").hash);
+        self.pdf_resident = false;
+        let mut removed = Vec::new();
+        for (page, array) in self.arrays.iter_mut().enumerate() {
+            let Some(array) = array else { continue };
+            for (layer, slot) in array.slots.iter_mut().enumerate() {
+                if let Some(entry) = *slot {
+                    if (entry.pdf_page || entry.tile && !self.keep_all)
+                        && !wanted.contains(&entry.hash)
+                    {
+                        *slot = None;
+                        removed.push((entry.hash, (page, layer)));
+                    } else {
+                        self.pdf_resident |= entry.pdf_page;
+                    }
                 }
             }
+        }
+        if !removed.is_empty() {
+            self.invalidate_canvas();
+        }
+        for (key, location) in removed {
+            self.forget(key, location);
         }
         self.release_empty_pages();
     }
@@ -724,7 +854,13 @@ impl Registry {
     }
     /// Uploading replaces the least recently drawn layer within a size class.
     pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, image: &Decoded) {
-        self.upload_mip(device, queue, image, 0, true);
+        if self.keep_all && image.pdf_page {
+            if image.format == self.image_format && self.fits(image) {
+                self.upload_mip(device, queue, image, 0, false);
+            }
+        } else {
+            self.upload_mip(device, queue, image, 0, true);
+        }
     }
 
     /// Writes one temporary GIF frame without evicting an original or accumulating frames.
@@ -763,6 +899,9 @@ impl Registry {
     }
 
     fn remove_preview_slots(&mut self, key: BlobId) {
+        if self.locations.contains_key(&key) || self.fallbacks.contains_key(&key) {
+            self.invalidate_canvas();
+        }
         for (page, layer) in self
             .locations
             .remove(&key)
@@ -794,11 +933,15 @@ impl Registry {
         else {
             return false;
         };
-        slot.detail_lod = if level.is_finite() {
+        let detail = if level.is_finite() {
             level.clamp(0., slot.mips.saturating_sub(1) as f32)
         } else {
             0.
         };
+        if detail != slot.detail_lod {
+            slot.detail_lod = detail;
+            self.invalidate_canvas();
+        }
         true
     }
 
@@ -825,6 +968,9 @@ impl Registry {
         };
         if self.resident(hash, side) {
             return;
+        }
+        if self.canvas.is_some() {
+            self.invalidate_canvas();
         }
         if evict
             && first_mip == 0
@@ -884,12 +1030,14 @@ impl Registry {
             side: size,
             original: image.original,
             tile: image.tile.is_some(),
+            pdf_page: image.pdf_page,
             animation: false,
             dimensions: [first.width, first.height],
             used: self.clock,
             mips: ((image.mips.len() - first_mip) as u32).min(levels),
             detail_lod: 0.,
         });
+        self.pdf_resident |= image.pdf_page;
         for (level, mip) in image
             .mips
             .iter()
@@ -1190,6 +1338,7 @@ impl Registry {
         let Some(i) = oldest else {
             return false;
         };
+        self.invalidate_canvas();
         if let Some(a) = self.arrays[i].take() {
             for (layer, slot) in a.slots.iter().enumerate() {
                 if let Some(slot) = slot {
@@ -1215,6 +1364,92 @@ impl Registry {
         }
     }
 
+    fn invalidate_canvas(&mut self) {
+        if self.canvas.take().is_some() {
+            self.opacity.clear();
+        }
+    }
+
+    /// Retains the image layer while the view is fixed and repaints changed pixels.
+    pub fn draw_board(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: Target<'_>,
+        items: &[&Item],
+        camera: Camera,
+        fixed_view: bool,
+    ) -> Result<(), RenderError> {
+        // The on-demand path updates texture recency while drawing. Keep that
+        // path and camera changes direct, including when there is no spare VRAM.
+        let size = target.view.texture().size();
+        let remaining = self.ceiling.saturating_sub(self.allocated);
+        if !fixed_view
+            || !self.keep_all
+            || target.opacity != 1.
+            || items.len() > 4096
+            || !items
+                .iter()
+                .any(|item| item.render_key().is_some() || item.is_group())
+            || !self.opacity.fits(size, remaining)
+        {
+            return self.draw(device, queue, target, items, camera);
+        }
+        let view_key = CanvasView {
+            size,
+            screen: target.screen,
+            clip: target.clip,
+            camera: (camera.origin, camera.zoom),
+            clear: target.clear,
+            grid: target.grid,
+            grayscale: self.grayscale,
+            tint: self.tint,
+            sampling: self.sampling,
+            detail: (self.tile_detail, self.tile_threshold, self.tile_lod_bias),
+            backdrops: self.backdrops,
+            panel: self.panel,
+        };
+        let unchanged = self.canvas.as_ref().is_some_and(|(previous, cached)| {
+            previous == &view_key && canvas_items(items).eq(cached.iter().copied())
+        });
+        if !unchanged {
+            let current: Vec<_> = canvas_items(items).collect();
+            let damage = self.canvas.as_ref().and_then(|(previous, cached)| {
+                (previous == &view_key)
+                    .then(|| canvas_damage(&view_key, cached, &current, camera))
+                    .flatten()
+            });
+            let view = self.opacity.prepare(device, size)?;
+            let retained = Target {
+                view: &view,
+                ..target
+            };
+            if let Some(region @ [_, _, width, height]) = damage {
+                if width > 0 && height > 0 {
+                    let grid = target.grid.map(|grid| {
+                        queue.write_buffer(&self.grid_uniform, 0, &grid.bytes());
+                        (&self.grid, &self.grid_bind)
+                    });
+                    self.opacity
+                        .clear_region(device, queue, retained, region, grid);
+                    self.draw_images_over(device, queue, retained, items, camera, Some(region));
+                }
+            } else {
+                self.draw_images(device, queue, retained, items, camera);
+            }
+            self.canvas = Some((view_key, current));
+        }
+        self.opacity.present(
+            device,
+            queue,
+            Target {
+                clear: wgpu::Color::TRANSPARENT,
+                ..target
+            },
+        );
+        Ok(())
+    }
+
     /// Submits bounded batches in z-order before reusing the instance buffer.
     pub fn draw(
         &mut self,
@@ -1224,6 +1459,7 @@ impl Registry {
         items: &[&Item],
         camera: Camera,
     ) -> Result<(), RenderError> {
+        self.canvas = None;
         if !target.opacity.is_finite() || !(0. ..=1.).contains(&target.opacity) {
             return Err(RenderError::Opacity);
         }
@@ -1258,6 +1494,18 @@ impl Registry {
         items: &[&Item],
         camera: Camera,
     ) {
+        self.draw_images_over(device, queue, target, items, camera, None);
+    }
+
+    fn draw_images_over(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: Target<'_>,
+        items: &[&Item],
+        camera: Camera,
+        region: Option<[u32; 4]>,
+    ) {
         if items.is_empty() {
             return;
         }
@@ -1268,17 +1516,36 @@ impl Registry {
             grid: None,
             ..target
         };
+        let scissored = Target {
+            clip: region.or(target.clip),
+            ..target
+        };
         let mut first = false;
         for item in items {
+            if let Some([x, y, width, height]) = region {
+                let rotation = if item.is_group() {
+                    0.
+                } else {
+                    item.transform.rotation
+                };
+                let [left, top, right, bottom] = pixel_bounds(item.rect, rotation, camera, scale);
+                if right <= x as f32
+                    || bottom <= y as f32
+                    || left >= (x + width) as f32
+                    || top >= (y + height) as f32
+                {
+                    continue;
+                }
+            }
             self.item_instances(item, camera, target, scale, &mut instances, &mut classes);
             if instances.len() >= MAX_INSTANCES {
-                self.submit_instances(device, queue, target, &instances, &classes, &mut first);
+                self.submit_instances(device, queue, scissored, &instances, &classes, &mut first);
                 instances.clear();
                 classes.clear();
             }
         }
         if !instances.is_empty() {
-            self.submit_instances(device, queue, target, &instances, &classes, &mut first);
+            self.submit_instances(device, queue, scissored, &instances, &classes, &mut first);
         }
     }
     fn draw_images(
@@ -1295,18 +1562,18 @@ impl Registry {
         }
         self.clock += 1;
         let scale = target.view.texture().width() as f32 / target.screen[0];
-        let mut demand = std::collections::HashMap::<BlobId, u32>::new();
-        for item in items {
-            if let Some(hash) = item.blob() {
-                let side =
-                    preview_side(item.rect.width.max(item.rect.height) * camera.zoom * scale);
-                demand
-                    .entry(hash)
-                    .and_modify(|s| *s = (*s).max(side))
-                    .or_insert(side);
-            }
-        }
         if !self.keep_all {
+            let mut demand = std::collections::HashMap::<BlobId, u32>::new();
+            for item in items {
+                if let Some(hash) = item.render_key() {
+                    let side =
+                        preview_side(item.rect.width.max(item.rect.height) * camera.zoom * scale);
+                    demand
+                        .entry(hash)
+                        .and_modify(|s| *s = (*s).max(side))
+                        .or_insert(side);
+                }
+            }
             for (hash, side) in demand {
                 self.shrink(device, queue, hash, side);
             }
@@ -1373,7 +1640,9 @@ impl Registry {
             classes.push(BACKDROP);
             return;
         }
-        let Some(blob) = item.blob() else { return };
+        let Some(blob) = item.render_key() else {
+            return;
+        };
         let Some(&(class, layer)) = self.locations.get(&blob) else {
             return;
         };
@@ -1456,6 +1725,15 @@ impl Registry {
                 tint,
             });
             classes.push(class);
+            composition::append(
+                item,
+                slot.original,
+                camera,
+                target.screen,
+                scale,
+                instances,
+                classes,
+            );
             return;
         }
         let shape = content(item, slot.original, camera, target.screen);
@@ -1506,6 +1784,15 @@ impl Registry {
             });
             classes.push(class);
         }
+        composition::append(
+            item,
+            slot.original,
+            camera,
+            target.screen,
+            scale,
+            instances,
+            classes,
+        );
     }
     /// The closest resident coarser tile and the texel region covering `tile`.
     ///
@@ -1615,6 +1902,7 @@ impl Registry {
     }
     /// Board teardown explicitly releases arrays; accounting must return to zero.
     pub fn clear(&mut self) {
+        self.canvas = None;
         self.opacity.clear();
         for array in &mut self.arrays {
             if let Some(a) = array.take() {
@@ -1626,6 +1914,7 @@ impl Registry {
         self.locations.shrink_to_fit();
         self.fallbacks.shrink_to_fit();
         self.arrays.clear();
+        self.pdf_resident = false;
         self.arrays.shrink_to_fit();
         debug_assert_eq!(self.allocated, 0);
     }

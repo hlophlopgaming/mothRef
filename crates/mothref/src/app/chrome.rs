@@ -4,7 +4,7 @@ use crate::gpu::Gpu;
 use moth_platform::Platform;
 use winit::window::Window;
 
-use super::{Document, Intent};
+use super::{Document, Intent, bindings::Action, surfaces};
 
 /// Read-only inputs the chrome draws from; bundled to keep the call small.
 pub(super) struct Chrome<'a> {
@@ -93,7 +93,19 @@ pub(super) fn chrome(ui: &mut egui::Ui, ctx: Chrome<'_>) -> Vec<Intent> {
                 .on_top,
         },
         &tab_labels,
-        |ui| super::surfaces::window_menu(ui, ctx.enabled, ctx.registry, &mut intents),
+        |ui| {
+            surfaces::window_menu(ui, ctx.enabled, ctx.registry, &mut intents);
+            if surfaces::button(
+                ui,
+                Action::Library,
+                ctx.enabled,
+                ctx.registry,
+                true,
+                ctx.library,
+            ) {
+                intents.push(Intent::Action(Action::Library));
+            }
+        },
     );
     if ctx.menu_bar {
         let t = moth_ui::tokens(ui.ctx());

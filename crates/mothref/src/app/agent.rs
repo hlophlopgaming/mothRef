@@ -148,6 +148,7 @@ impl Session {
         size: f32,
         width: Option<f32>,
         markup: bool,
+        kind: moth_scene::NoteKind,
     ) -> [f32; 2] {
         let ctx = self.note_layout.get_or_insert_with(|| {
             let ctx = egui::Context::default();
@@ -156,7 +157,7 @@ impl Session {
         });
         let mut frame = [0.; 2];
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            frame = super::canvas::measure_note_frame(ui.ctx(), text, size, width, markup);
+            frame = super::canvas::measure_note_frame(ui.ctx(), text, size, width, markup, kind);
         });
         // The CLI measures glyphs without a renderer to upload the font atlas.
         output.textures_delta.clear();
@@ -204,6 +205,10 @@ fn item_json(item: &Item) -> Value {
     let t = item.transform;
     let (kind, content) = match &item.content {
         moth_scene::Content::Image(blob) => ("image", json!({"blob":blob.to_hex().as_str()})),
+        moth_scene::Content::PdfPage { document, index } => (
+            "pdf-page",
+            json!({"blob":document.to_hex().as_str(), "page":index + 1}),
+        ),
         moth_scene::Content::Text(text) => ("note", json!({"text":text})),
         moth_scene::Content::Group(group) => {
             ("group", json!({"title":group.title,"color":group.color}))
@@ -227,12 +232,22 @@ fn item_json(item: &Item) -> Value {
     });
     let image_origin = super::groups::image_origin(item);
     let origin = image_origin.as_deref().unwrap_or(&item.origin);
+    let c = t.composition;
+    let composition = item.blob().map(|_| {
+        json!({
+            "enabled": c.enabled, "guide": c.selected().next().map(moth_scene::Guide::name),
+            "guides": c.selected().map(moth_scene::Guide::name).collect::<Vec<_>>(),
+            "grid": c.grid, "square_count": c.square_count, "turn": c.turn,
+            "mirror": c.mirror, "inscribed": c.inscribed, "ratio": c.ratio, "color": c.color,
+            "opacity": c.opacity,
+        })
+    });
     json!({"id":item.id.to_string(),"name":item.name,"origin":origin,"kind":kind,"content":content,"source":source,
         "parent":item.parent.map(|id|id.to_string()),"rect":[r.x,r.y,r.width,r.height],
         "bounds":rect_json(moth_scene::footprint(item)),"center":[r.x+r.width/2.,r.y+r.height/2.],
         "transform":{"rotation":t.rotation,"opacity":t.opacity,"grayscale":t.grayscale,"sampling":t.sampling as u8,
         "note_font_size":t.note_font_size,"note_wrap":t.note_wrap,"note_markup":t.note_markup,"note_kind":t.note_kind.code(),"note_color":t.note_color,"image_mark":t.image_mark.name(),"flip":t.flip,"content_offset":t.content_offset,
-        "content_scale":t.content_scale,"content_rotation":t.content_rotation}})
+        "content_scale":t.content_scale,"content_rotation":t.content_rotation,"composition":composition}})
 }
 fn rect_json(rect: Rect) -> [f32; 4] {
     [rect.x, rect.y, rect.width, rect.height]

@@ -122,15 +122,18 @@ impl Resize {
     pub fn corner(&self) -> Option<usize> {
         (!self.released).then_some(self.corner_index)
     }
-    pub fn update(&mut self, point: [f32; 2]) {
+    /// With Shift, a single note changes its wrapping width at the current font size.
+    pub fn update(&mut self, point: [f32; 2], wrap: Option<&egui::Context>) {
         let diagonal = [
             self.corner[0] - self.anchor[0],
             self.corner[1] - self.anchor[1],
         ];
         let length = diagonal[0].powi(2) + diagonal[1].powi(2);
-        let factor = if let [item] = self.items.as_slice()
-            && item.note().is_some()
-        {
+        let note = match (wrap, self.items.as_slice()) {
+            (Some(ctx), [item]) => item.note().map(|text| (ctx, item, text)),
+            _ => None,
+        };
+        let factor = if let Some((_, item, _)) = note {
             let (sin, cos) = item.transform.rotation.sin_cos();
             let width = (point[0] - self.anchor[0]) * cos + (point[1] - self.anchor[1]) * sin;
             width / item.rect.width * if self.corner_index & 1 == 0 { -1. } else { 1. }
@@ -140,35 +143,29 @@ impl Resize {
         };
         if factor.is_finite() {
             let factor = factor.clamp(0.001, 1000.);
-            if self
-                .items
-                .iter()
-                .all(|item| self.rect(item, factor).valid())
-            {
-                self.factor = factor;
-            }
-        }
-    }
-    pub fn wrap_note(&mut self, ctx: &egui::Context) {
-        if let [item] = self.items.as_slice()
-            && let Some(text) = item.note()
-        {
-            let previous = self.note_height;
-            self.note_height = Some(
+            let previous_height = self.note_height;
+            self.note_height = note.filter(|_| factor != 1.).map(|(ctx, item, text)| {
                 super::canvas::measure_note_frame(
                     ctx,
                     text,
                     item.note_font_size(),
-                    Some(item.rect.width * self.factor),
+                    Some(item.rect.width * factor),
                     item.transform.note_markup,
-                )[1],
-            );
-            if !self.rect(item, self.factor).valid() {
-                self.note_height = previous;
+                    item.transform.note_kind,
+                )[1]
+            });
+            if self
+                .items
+                .iter()
+                .all(|item| self.rect(item, factor).valid() && self.transform(item, factor).valid())
+            {
+                self.factor = factor;
+            } else {
+                self.note_height = previous_height;
             }
         }
     }
-    fn transform(&self, item: &Item) -> moth_scene::Transform {
+    fn transform(&self, item: &Item, factor: f32) -> moth_scene::Transform {
         if self.note_height.is_some() {
             moth_scene::Transform {
                 note_font_size: item.note_font_size(),
@@ -176,7 +173,7 @@ impl Resize {
                 ..item.transform
             }
         } else {
-            item.scaled_note_transform(self.factor)
+            item.scaled_note_transform(factor)
         }
     }
     fn rect(&self, item: &Item, factor: f32) -> Rect {
@@ -219,7 +216,7 @@ impl Resize {
             .map(|item| {
                 let mut copy = item.clone();
                 copy.rect = self.rect(item, self.factor);
-                copy.transform = self.transform(item);
+                copy.transform = self.transform(item, self.factor);
                 copy
             })
             .collect()
@@ -238,7 +235,7 @@ impl Resize {
                 if item.note().is_some() {
                     commands.push(Command::SetTransform {
                         id: item.id,
-                        transform: self.transform(item),
+                        transform: self.transform(item, self.factor),
                     });
                 }
                 commands
@@ -268,7 +265,7 @@ mod tests {
     fn released_resize_keeps_preview_without_holding_the_cursor() {
         let item = item(10., 120., 0.);
         let mut resize = Resize::start(vec![item], Camera::default(), [130., 100.], 12.).unwrap();
-        resize.update([250., 180.]);
+        resize.update([250., 180.], None);
         let previews = resize.previews();
         assert_eq!(resize.corner(), Some(3));
         resize.released = true;
@@ -286,16 +283,52 @@ mod tests {
         let camera = Camera::default();
         let mut drag =
             Resize::start(vec![item.clone()], camera, camera.screen(corners[3]), 12.).unwrap();
-        drag.update([
-            corners[0][0] + (corners[3][0] - corners[0][0]) * 2.,
-            corners[0][1] + (corners[3][1] - corners[0][1]) * 2.,
-        ]);
+        drag.update(
+            [
+                corners[0][0] + (corners[3][0] - corners[0][0]) * 2.,
+                corners[0][1] + (corners[3][1] - corners[0][1]) * 2.,
+            ],
+            None,
+        );
         let preview = drag.previews().remove(0);
         let fixed = preview.rect.corners(preview.transform.rotation)[0];
         assert!((fixed[0] - corners[0][0]).abs() < 0.001);
         assert!((fixed[1] - corners[0][1]).abs() < 0.001);
         assert!((preview.rect.width - item.rect.width * 2.).abs() < 0.001);
     }
+    #[test]
+    fn a_single_card_shrinks_its_frame_and_font_with_the_corner() {
+        let mut note = Item::text(
+            "- [ ] a long checklist entry that wraps across several lines",
+            Rect {
+                x: 10.,
+                y: 20.,
+                width: 240.,
+                height: 128.,
+            },
+            None,
+        );
+        note.transform.note_font_size = 24.;
+        note.transform.note_wrap = true;
+        note.transform.note_markup = true;
+        note.transform.rotation = 0.5;
+        let [anchor, _, _, corner] = note.rect.corners(note.transform.rotation);
+        let mut drag = Resize::start(vec![note.clone()], Camera::default(), corner, 12.).unwrap();
+        drag.update(
+            [(anchor[0] + corner[0]) / 2., (anchor[1] + corner[1]) / 2.],
+            None,
+        );
+        let preview = drag.previews().remove(0);
+        assert!((preview.rect.width - 120.).abs() < 0.001);
+        assert!((preview.rect.height - 64.).abs() < 0.001);
+        assert!((preview.note_font_size() - 12.).abs() < 0.001);
+        assert!(preview.transform.note_wrap);
+        assert_eq!(preview.note(), note.note());
+        let fixed = preview.rect.corners(preview.transform.rotation)[0];
+        assert!((fixed[0] - anchor[0]).abs() < 0.001);
+        assert!((fixed[1] - anchor[1]).abs() < 0.001);
+    }
+
     #[test]
     fn a_single_note_wraps_on_resize_without_changing_its_font_or_anchor() {
         let ctx = egui::Context::default();
@@ -314,8 +347,7 @@ mod tests {
             note.transform.note_font_size = 24.;
             let mut drag =
                 Resize::start(vec![note.clone()], Camera::default(), [310., 52.], 12.).unwrap();
-            drag.update([110., 31.]);
-            drag.wrap_note(ui.ctx());
+            drag.update([110., 31.], Some(ui.ctx()));
             let preview = drag.previews().remove(0);
             assert!(preview.rect.width < note.rect.width);
             assert!(preview.rect.height > note.rect.height);
@@ -340,18 +372,18 @@ mod tests {
     }
     proptest::proptest! {
         #[test]
-        fn multi_resize_undo_and_checkpoint_preserve_scene(factor in 0.05f32..10.) {
+        fn resize_undo_and_checkpoint_preserve_scene(factor in 0.05f32..10., single in proptest::bool::ANY) {
             let mut note = Item::text("wrapped note text", Rect{x:10., y:20., width:120., height:80.}, None);
             note.transform.note_font_size = 24.;
             note.transform.note_wrap = true;
             let mut image = item(150., 60., 0.);
             let original = include_bytes!("../../../../corpus/images/rows.png");
             image.content = moth_scene::Content::Image(moth_io::decode(original, 1).unwrap().hash);
-            let items = vec![note, image];
+            let (items, width) = if single { (vec![note], 120.) } else { (vec![note, image], 200.) };
             let mut scene = Scene::default();
             for item in &items { scene.apply(Command::Insert(item.clone())).unwrap(); }
-            let mut drag = Resize::start(items.clone(), Camera::default(), [210., 100.], 12.).unwrap();
-            drag.update([10. + 200. * factor, 20. + 80. * factor]);
+            let mut drag = Resize::start(items.clone(), Camera::default(), [10. + width, 100.], 12.).unwrap();
+            drag.update([10. + width * factor, 20. + 80. * factor], None);
             let mut inverse = Vec::new();
             for command in drag.commands() { inverse.push(scene.apply(command).unwrap()); }
             let payload = moth_format::board::snapshot(&scene).unwrap();

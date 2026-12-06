@@ -1,7 +1,31 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-alpha.4 — 2026-12-06
 
+- Import selected or all PDF pages as separate canvas references using the page picker or `mothref import-pdf`. The board keeps a single copy of each original PDF. Boards save as schema 16.
+
+- Keep the parsed PDF document resident while its pages are on the canvas, so zooming and panning rasterize without reopening the file for every tile. The page picker keeps scrolled-away thumbnails, and the worker reuses one page's render cache across its tiles.
+
+- Reduce zoom lag on boards with many notes by reusing text layouts and drawing only the note shapes when the text is too small to read.
+
+- Export a board, selection or individual edited images as JPEG. Transparent areas are filled with white.
+
+- Choose an export scope and output in one form. Save the board or a selection as one picture, or render each edited image to its own PNG. Selecting a group exports its contents.
+
+- Add per-image composition guides with rebindable shortcuts. Click any thumbnail to show or hide that guide and combine multiple guides on one image. Adjust line color and opacity, and use Export edited image to save the result as PNG, SVG or PDF.
+- Replace an existing export file after confirming the destination. The CLI accepts `export --overwrite`.
+
+- Keep the frame player attached to the GIF while dragging it across the board.
+- Enter continues bullet lists, numbered lists and checklists even when typing or IME input arrives in the same frame.
+- Press Enter to edit a selected note. Change its color and text size, undo, redo or clear inline styles directly in the editor. The toolbar shows the current formatting. Switching boards or closing a window submits the draft first and keeps it open if submission fails.
+- Edit and combine bold, italic, underline, strikethrough and highlight directly in notes. Text selection, line breaks, deletion and undo work on visible characters and preserve formatting.
+- Zooming in on notes reuses large glyphs across frames, reducing font texture uploads during fast zooms.
+- Drag a note's corner to scale the card and text together. Hold Shift to change an individual note's wrapping width at the current font size.
+- Reuse the image layer when a checklist or other controls change on a stationary board. Repaint the affected area for local image moves and keep pointer repaints local to the active window.
+- Keep bottom toolbar icons steady during brief writes after editing the board.
+- Return to the board library with the Home button beside the MothRef menu. Open boards stay in their tabs.
+- Returning from the library to the current board reuses its resident image textures. Reopening a board with a missing preview reuses any intact zoom tiles already on disk.
+- Edit notes directly on pastel cards with soft shadows. New cards have more room around the text and grow down as you type. Formatting and draft actions sit in a compact bar below the card.
 - Move a selection flush to a canvas edge with Shift+arrows or Arrange › Move to frame edge. Fit and Resize to contents use the full area clear of toolbars. Fast nudging uses Ctrl/⌘+Shift+arrows.
 - Make the empty board prompt easier to scan, highlight the file picker, and list AVIF among the supported image formats.
 - Reuse decoded previews when zooming back and forth, and avoid decoding the same original in parallel.

@@ -3,7 +3,7 @@
 use super::document::View;
 use super::{Document, Editing, Intent};
 use crate::gpu::Gpu;
-use moth_scene::{Camera, ImageMark, Item, NoteKind, NoteLine, Rect, Uuid, note_padding};
+use moth_scene::{Camera, ImageMark, Item, NoteKind, NoteLine, Rect, Uuid};
 use moth_ui::Actions;
 
 /// Read-only inputs the canvas draws from; bundled to keep the call small.
@@ -55,7 +55,7 @@ pub(super) fn canvas(ui: &mut egui::Ui, mut c: Canvas<'_>) -> Vec<Intent> {
                 guides(ui, &view.camera, &c.tools.guides);
             }
             if !c.overlay {
-                if !matches!(*c.tool, super::gesture::Tool::Draw(_)) {
+                if c.editing.is_none() && !matches!(*c.tool, super::gesture::Tool::Draw(_)) {
                     selection(ui, &mut c, &view, &returning, hot, &mut intents);
                 }
                 input(ui, &mut c, &view, &mut intents);
@@ -179,10 +179,15 @@ fn layout(
             registry,
             view.camera.zoom,
             *c.tool,
+            board.intake.in_flight != 0
+                && !board.intake.loading
+                && !board.locked
+                && c.editing.is_none()
+                && board.session.is_none(),
         ));
     }
     view.safe_area = view.viewport;
-    view.selection_bar_visible = !compact && !board.selection.is_empty();
+    view.selection_bar_visible = !compact && c.editing.is_none() && !board.selection.is_empty();
     view.selection_bar_height = 0.;
     if !compact {
         let bar_bottom = ui
@@ -320,10 +325,18 @@ fn items(
             presented = std::borrow::Cow::Owned(returning);
         }
         let item = &presented;
+        let selected = board.selection.len() == 1 && board.selection.contains(&item.id);
+        if selected {
+            intents.extend(
+                board
+                    .gif
+                    .show(ui, item, view.camera, view.viewport, c.enabled),
+            );
+        }
         if item.is_group() {
             groups.push(item.as_ref().clone());
         }
-        match item.blob() {
+        match item.render_key() {
             // Non-resident images show a placeholder until decoded.
             Some(blob) if !gpu.registry.resident(blob, 1) => {
                 let p = view.camera.screen([item.rect.x, item.rect.y]);
@@ -359,8 +372,10 @@ fn items(
             Some(_) => {}
         }
         draw_image_mark(ui, &view.camera, item);
-        if !overlay && !matches!(*c.tool, super::gesture::Tool::Draw(_)) {
-            let selected = board.selection.len() == 1 && board.selection.contains(&item.id);
+        if !overlay
+            && editing.as_ref().is_none_or(|e| e.id != item.id)
+            && !matches!(*c.tool, super::gesture::Tool::Draw(_))
+        {
             let hot = hot
                 .filter(|hot| hot.item.map_or(selected, |id| id == item.id))
                 .map(|hot| hot.corner);
@@ -595,6 +610,7 @@ fn input(ui: &mut egui::Ui, c: &mut Canvas<'_>, view: &View, intents: &mut Vec<I
             && *c.tool == super::gesture::Tool::Select
             && activate
             && board.idle()
+            && editing.is_none()
             && let Some(pos) = response.interact_pointer_pos()
         {
             let world = view.camera.world([pos.x, pos.y]);
@@ -633,121 +649,212 @@ fn input(ui: &mut egui::Ui, c: &mut Canvas<'_>, view: &View, intents: &mut Vec<I
         {
             intents.push(Intent::ToggleNoteCheck(item.id, at));
         }
-        // The inline note editor floats above the canvas.
         if let Some(editing) = editing {
             let anchor = view.camera.screen(editing.anchor);
             let zoom = view.camera.zoom;
-            egui::Area::new(egui::Id::unique("note_editor"))
+            let viewport = view.safe_area;
+            let editor = egui::Area::new(egui::Id::unique("note_editor"))
+                .constrain_to(viewport)
                 .fixed_pos(egui::pos2(anchor[0], anchor[1]))
                 .show(ui.ctx(), |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        use super::bindings::Action::*;
-                        let mut editor_action = None;
-                        let id = note_editor_id(editing.id);
-                        if ui.memory(|m| m.has_focus(id)) {
-                            editor_action = ui.input_mut(|i| {
-                                let (index, action) =
-                                    i.events.iter().enumerate().find_map(|(index, event)| {
-                                        let egui::Event::Key {
-                                            key,
-                                            pressed: true,
-                                            modifiers,
-                                            ..
-                                        } = event
-                                        else {
-                                            return None;
-                                        };
-                                        let action =
-                                            if *key == egui::Key::Escape && !modifiers.any() {
-                                                CancelNoteDraft
-                                            } else {
-                                                let action = registry.key(
-                                                    *key,
-                                                    super::bindings::Mods::from_egui(*modifiers),
-                                                )?;
-                                                if !matches!(
-                                                    action,
-                                                    NoteHeading
-                                                        | NoteBullet
-                                                        | NoteNumbered
-                                                        | NoteChecklist
-                                                        | NoteBold
-                                                        | NoteItalic
-                                                        | NoteUnderline
-                                                        | NoteStrike
-                                                        | NoteHighlight
-                                                        | SaveNoteDraft
-                                                        | CancelNoteDraft
-                                                ) || !enabled
-                                                    .get(action as usize)
-                                                    .copied()
-                                                    .unwrap_or(false)
-                                                {
-                                                    return None;
-                                                }
-                                                action
-                                            };
-                                        Some((index, action))
-                                    })?;
-                                i.events.remove(index);
-                                Some(action)
-                            });
-                        }
-                        let toolbar = ui.horizontal_wrapped(|ui| {
-                            if editing.kind != NoteKind::Label {
-                                for action in [NoteHeading, NoteBullet, NoteNumbered, NoteChecklist]
+                    ui.set_max_width(viewport.width().max(1.));
+                    use super::bindings::Action::*;
+                    let id = note_editor_id(editing.id);
+                    let text_focused = ui.memory(|memory| memory.has_focus(id));
+                    let mut editor_action = ui.input_mut(|input| {
+                        let (index, action) =
+                            input.events.iter().enumerate().find_map(|(index, event)| {
+                                let egui::Event::Key {
+                                    key,
+                                    pressed: true,
+                                    modifiers,
+                                    ..
+                                } = event
+                                else {
+                                    return None;
+                                };
+                                let mods = super::bindings::Mods::from_egui(*modifiers);
+                                let action = if *key == egui::Key::Escape && !modifiers.any() {
+                                    CancelNoteDraft
+                                } else if let Some(action) = registry.key(*key, mods) {
+                                    action
+                                } else if *key == egui::Key::Z
+                                    && modifiers.matches_logically(
+                                        egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+                                    )
                                 {
-                                    if action == NoteHeading && editing.kind == NoteKind::List {
-                                        continue;
+                                    Redo
+                                } else {
+                                    return None;
+                                };
+                                let available =
+                                    enabled.get(action as usize).copied().unwrap_or(false);
+                                match action {
+                                    CancelNoteDraft | SaveNoteDraft | Undo | Redo => {
+                                        Some((index, action))
                                     }
-                                    if super::surfaces::button(
-                                        ui, action, enabled, registry, true, false,
-                                    ) {
-                                        editor_action = Some(action);
+                                    Save | Library | CloseTab | NextTab if available => {
+                                        Some((index, action))
                                     }
+                                    NoteHeading | NoteBullet | NoteNumbered | NoteChecklist
+                                    | NoteBold | NoteItalic | NoteUnderline | NoteStrike
+                                    | NoteHighlight | NoteClearFormatting
+                                        if text_focused && available =>
+                                    {
+                                        Some((index, action))
+                                    }
+                                    _ => None,
                                 }
-                                ui.separator();
-                                for action in [
+                            })?;
+                        input.events.remove(index);
+                        Some(action)
+                    });
+                    let response = egui::ScrollArea::vertical()
+                        .max_height((viewport.height() * 0.65).max(1.))
+                        .show(ui, |ui| note_editor(ui, editing, zoom))
+                        .inner;
+                    let active = super::note_edit::active_inline(
+                        editing,
+                        response.cursor_range.unwrap_or_default(),
+                    );
+                    let active_line = super::note_edit::active_lines(
+                        editing,
+                        response.cursor_range.unwrap_or_default(),
+                    );
+                    let mut controls = enabled.to_vec();
+                    controls[Undo as usize] =
+                        super::note_edit::history_available(ui.ctx(), id, editing, false);
+                    controls[Redo as usize] =
+                        super::note_edit::history_available(ui.ctx(), id, editing, true);
+                    controls[NoteClearFormatting as usize] =
+                        super::note_edit::can_clear_inline(ui.ctx(), id, editing);
+                    let tokens = moth_ui::tokens(ui.ctx());
+                    ui.add_space(f32::from(tokens.space_xs));
+                    egui::Frame::popup(ui.style())
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = f32::from(tokens.space_xs);
+                            let row = |ui: &mut egui::Ui, actions: &[super::bindings::Action]| {
+                                let mut clicked = None;
+                                let row = ui.horizontal_wrapped(|ui| {
+                                    for &action in actions {
+                                        if super::surfaces::button(
+                                            ui,
+                                            action,
+                                            &controls,
+                                            registry,
+                                            true,
+                                            action == SaveNoteDraft
+                                                || active & action.note_style() != 0
+                                                || matches!(
+                                                    (action, active_line),
+                                                    (NoteHeading, Some(NoteLine::Heading))
+                                                        | (NoteBullet, Some(NoteLine::Bullet))
+                                                        | (
+                                                            NoteNumbered,
+                                                            Some(NoteLine::Numbered(_))
+                                                        )
+                                                        | (NoteChecklist, Some(NoteLine::Check(_)))
+                                                ),
+                                        ) {
+                                            clicked = Some(action);
+                                        }
+                                    }
+                                });
+                                if actions.contains(&NoteBullet) {
+                                    row.response.on_hover_text(moth_ui::text(
+                                        moth_ui::Text::NoteFormattingHint,
+                                    ));
+                                }
+                                clicked
+                            };
+                            if editing.kind != NoteKind::Label {
+                                let formatting = [
+                                    NoteHeading,
                                     NoteBold,
                                     NoteItalic,
                                     NoteUnderline,
                                     NoteStrike,
                                     NoteHighlight,
-                                ] {
-                                    if super::surfaces::button(
-                                        ui, action, enabled, registry, true, false,
-                                    ) {
-                                        editor_action = Some(action);
-                                    }
-                                }
-                                ui.separator();
+                                ];
+                                let start = usize::from(editing.kind == NoteKind::List);
+                                editor_action = row(ui, &formatting[start..]).or(editor_action);
+                                editor_action = row(
+                                    ui,
+                                    &[NoteBullet, NoteNumbered, NoteChecklist, NoteClearFormatting],
+                                )
+                                .or(editor_action);
                             }
-                            for action in [SaveNoteDraft, CancelNoteDraft] {
-                                if super::surfaces::button(
-                                    ui, action, enabled, registry, true, false,
-                                ) {
-                                    editor_action = Some(action);
-                                }
-                            }
-                        });
-                        if editing.kind != NoteKind::Label {
-                            toolbar
-                                .response
-                                .on_hover_text(moth_ui::text(moth_ui::Text::NoteFormattingHint));
-                        }
 
-                        let response = note_editor(ui, editing, zoom);
-                        if editing.focus {
-                            response.response.request_focus();
-                            intents.push(Intent::NoteFocused);
-                        }
-                        if let Some(action) = editor_action {
-                            intents.push(Intent::Action(action));
-                        } else if response.response.lost_focus() {
-                            intents.push(Intent::CommitNote);
-                        }
-                    });
+                            let mut size = editing.font_size;
+                            let size_changed = ui
+                                .horizontal_wrapped(|ui| {
+                                    if editing.kind != NoteKind::Label {
+                                        ui.menu_button(
+                                            moth_ui::text(moth_ui::Text::NoteColor),
+                                            |ui| {
+                                                for (code, &action) in
+                                                    super::bindings::NOTE_COLORS.iter().enumerate()
+                                                {
+                                                    if super::surfaces::button(
+                                                        ui,
+                                                        action,
+                                                        &controls,
+                                                        registry,
+                                                        false,
+                                                        usize::from(editing.color) == code,
+                                                    ) {
+                                                        editor_action = Some(action);
+                                                        ui.close();
+                                                    }
+                                                }
+                                            },
+                                        );
+                                    }
+                                    let label =
+                                        ui.label(moth_ui::text(moth_ui::Text::NoteFontSize));
+                                    let field = ui
+                                        .add(
+                                            egui::DragValue::new(&mut size)
+                                                .range(0.001..=1e9)
+                                                .speed((editing.font_size / 30.).max(0.01)),
+                                        )
+                                        .labelled_by(label.id);
+                                    editor_action =
+                                        row(ui, &[Undo, Redo, CancelNoteDraft, SaveNoteDraft])
+                                            .or(editor_action);
+                                    field.changed()
+                                })
+                                .inner;
+                            if size_changed && size.is_finite() {
+                                super::note_edit::set_font_size(ui.ctx(), id, editing, size);
+                            }
+                            if let Some(error) = editing.error {
+                                ui.colored_label(ui.visuals().error_fg_color, moth_ui::text(error));
+                            }
+
+                            if editing.focus {
+                                response.response.request_focus();
+                                intents.push(Intent::NoteFocused);
+                            }
+                            if let Some(action) = editor_action {
+                                intents.push(Intent::Action(action));
+                            }
+                            editor_action.is_none()
+                        })
+                        .inner
                 });
+            if editor.inner
+                && !egui::Popup::is_any_open(ui.ctx())
+                && ui.input(|input| {
+                    input.pointer.any_pressed()
+                        && input
+                            .pointer
+                            .interact_pos()
+                            .is_some_and(|point| !editor.response.rect.contains(point))
+                })
+            {
+                intents.push(Intent::CommitNote);
+            }
         }
     }
 }
@@ -1199,6 +1306,13 @@ fn draw_stroke(ui: &egui::Ui, camera: &Camera, item: &Item) {
         .add(egui::Shape::line(points, egui::Stroke::new(width, color)));
 }
 
+// Below this physical size glyph contours collapse; draw only the note's silhouette.
+const MIN_NOTE_TEXT_PX: f32 = 6.;
+
+fn note_text_visible(item: &Item, zoom: f32, pixels_per_point: f32) -> bool {
+    item.note_font_size() * zoom * pixels_per_point >= MIN_NOTE_TEXT_PX
+}
+
 /// Draws a note's card and text in screen space. shortcut: notes render in the
 /// UI layer, above images, ignoring z-interleave with images; upgrade with a
 /// text pipeline in the renderer when stacking between the two matters.
@@ -1207,70 +1321,71 @@ fn draw_note(ui: &egui::Ui, camera: &Camera, item: &Item) {
         return;
     };
     let zoom = camera.zoom;
-    let font_size = item.note_font_size() * zoom;
+    if item.transform.opacity <= 0. {
+        return;
+    }
     let tokens = moth_ui::tokens(ui.ctx());
-    let color = tokens.text.gamma_multiply(item.transform.opacity);
-    let fill = tokens
-        .note_color(item.transform.note_color)
-        .gamma_multiply(item.transform.opacity);
-    let stroke = egui::Stroke::new(1., tokens.border.gamma_multiply(item.transform.opacity));
+    let readable = note_text_visible(item, zoom, ui.ctx().pixels_per_point());
     let rotation = item.transform.rotation;
     let corners = item.rect.corners(rotation).map(|corner| {
         let s = camera.screen(corner);
         egui::pos2(s[0], s[1])
     });
-    if item.transform.note_kind != NoteKind::Label {
-        if rotation.abs() < 1e-4 {
-            let card = egui::Rect::from_min_max(corners[0], corners[3]);
-            let radius = tokens.radius_s as f32 * zoom;
-            // A soft drop shadow and a folded corner read as a sticky note.
-            ui.painter().rect_filled(
-                card.translate(egui::vec2(1.5 * zoom, 2.5 * zoom)),
-                radius,
-                tokens.shadow.gamma_multiply(0.16),
+    if item.transform.note_kind != NoteKind::Label || !readable {
+        let center = corners[0].lerp(corners[3], 0.5);
+        let card = egui::Rect::from_center_size(
+            center,
+            egui::vec2(item.rect.width * zoom, item.rect.height * zoom),
+        );
+        let paper = tokens.note_paper(item.transform.note_color, zoom, item.transform.opacity);
+        if readable {
+            ui.painter().add(
+                paper
+                    .shadow
+                    .as_shape(card, paper.corner_radius)
+                    .with_angle(rotation),
             );
-            ui.painter().rect_filled(card, radius, fill);
-            ui.painter()
-                .rect_stroke(card, radius, stroke, egui::StrokeKind::Inside);
-            let fold = (radius + 3. * zoom).min(card.width().min(card.height()) / 3.);
-            let corner = card.right_bottom();
-            ui.painter().add(egui::Shape::convex_polygon(
-                vec![
-                    corner,
-                    egui::pos2(corner.x - fold, corner.y),
-                    egui::pos2(corner.x, corner.y - fold),
-                ],
-                tokens.shadow.gamma_multiply(0.12),
-                egui::Stroke::NONE,
-            ));
-        } else {
-            ui.painter().add(egui::Shape::convex_polygon(
-                vec![corners[0], corners[1], corners[3], corners[2]],
-                fill,
-                stroke,
-            ));
         }
+        let fill = if item.transform.note_kind == NoteKind::Label {
+            tokens.text_muted.gamma_multiply(item.transform.opacity)
+        } else {
+            paper.fill
+        };
+        ui.painter().add(
+            egui::epaint::RectShape::filled(card, paper.corner_radius, fill).with_angle(rotation),
+        );
     }
-    let (galley, inset) = fitted_note(ui.ctx(), item, text, font_size, zoom, color);
+    if !readable {
+        return;
+    }
+    let color = note_ink(tokens, item.transform.note_kind).gamma_multiply(item.transform.opacity);
+    let (galley, inset, scale) = fitted_note(ui.ctx(), item, text, zoom, color);
     let (sin, cos) = rotation.sin_cos();
+    let inset = inset * scale;
     let start = corners[0] + egui::vec2(inset * (cos - sin), inset * (sin + cos));
     let clip = egui::Rect::from_points(&corners);
-    ui.painter().with_clip_rect(clip).add(egui::Shape::Text(
-        egui::epaint::TextShape::new(start, galley, color).with_angle(rotation),
-    ));
-}
-
-pub(super) fn new_note_rect(anchor: [f32; 2], zoom: f32) -> Rect {
-    Rect {
-        x: anchor[0],
-        y: anchor[1],
-        width: moth_scene::NOTE_FONT_SIZE * 15. / zoom,
-        height: moth_scene::NOTE_FONT_SIZE * 1.3 / zoom,
+    let painter = ui.painter().with_clip_rect(clip);
+    let origin = if scale == 1. { start } else { egui::Pos2::ZERO };
+    let index =
+        painter.add(egui::epaint::TextShape::new(origin, galley, color).with_angle(rotation));
+    if scale != 1. {
+        ui.ctx().graphics_mut(|layers| {
+            layers
+                .entry(painter.layer_id())
+                .mutate_shape(index, |shape| {
+                    shape.transform_after_tessellation =
+                        egui::emath::TSTransform::new(start.to_vec2(), scale);
+                });
+        });
     }
 }
 
-pub(super) fn note_font_size(rect: Rect, text: &str) -> f32 {
-    rect.height / (text.lines().count().max(1) as f32 * 1.3)
+fn note_ink(tokens: moth_ui::Tokens, kind: NoteKind) -> egui::Color32 {
+    if kind == NoteKind::Label {
+        tokens.text
+    } else {
+        tokens.note_ink
+    }
 }
 
 pub(super) fn note_editor_id(id: Uuid) -> egui::Id {
@@ -1283,56 +1398,137 @@ fn note_editor(
     zoom: f32,
 ) -> egui::text_edit::TextEditOutput {
     let id = note_editor_id(editing.id);
-    super::note_edit::list_keys(ui, id, editing);
+    super::note_edit::list_indent_key(ui, id, editing);
+    let cursor = super::note_edit::cursor(ui.ctx(), id);
+    super::note_edit::record_input(ui.ctx(), editing, cursor);
+    let tokens = moth_ui::tokens(ui.ctx());
     let font_size = editing.font_size * zoom;
-    let remembered_width = editing.width * zoom;
-    let available = ui.ctx().content_rect().width() * 0.8;
-    let base_width = if editing.kind == NoteKind::Label {
-        8.
+    let width = (editing.width * zoom).min(ui.available_width()).max(1.);
+    let padding = editing
+        .kind
+        .padding(font_size, editing.wrap)
+        .min(width / 4.);
+    let ink = note_ink(tokens, editing.kind);
+    let markup = editing.markup || editing.inline_typing.is_some_and(|style| style != 0);
+    let list = super::note_edit::active_lines(editing, cursor).is_some_and(NoteLine::is_list);
+    let frame = if editing.kind == NoteKind::Label {
+        egui::Frame::new()
     } else {
-        15.
+        let visuals = ui.visuals_mut();
+        visuals.text_cursor.stroke.color = ink;
+        visuals.weak_text_color = Some(ink.gamma_multiply(0.8));
+        tokens.note_paper(editing.color, zoom, 1.)
     };
-    let width = remembered_width
-        .max(font_size * base_width)
-        .min(available)
-        .max(1.);
-    let wrap_width = if editing.wrap {
-        Some((remembered_width.min(available) - 2. * note_padding(font_size)).max(1.))
-    } else if editing.draft.contains('\n') || editing.draft.len() > 70 {
-        Some(width)
+    let min_height = if editing.kind == NoteKind::Card && editing.wrap {
+        font_size * moth_ui::theme::NOTE_HEIGHT_EM
     } else {
-        None
+        0.
     };
-    let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _: f32| {
-        note_galley(
-            ui.ctx(),
-            text.as_str(),
-            font_size,
-            wrap_width,
-            moth_ui::tokens(ui.ctx()).text,
-        )
+    let hint = if editing.kind == NoteKind::Card {
+        moth_ui::text(moth_ui::Text::NoteDraftPlaceholder)
+    } else {
+        ""
     };
-    let output = egui::TextEdit::multiline(&mut editing.draft)
-        .font(egui::FontId::proportional(font_size))
-        .layouter(&mut layouter)
-        .id(id)
-        .event_filter(egui::EventFilter {
-            horizontal_arrows: true,
-            vertical_arrows: true,
-            tab: editing.markup,
-            escape: true,
-        })
-        .char_limit(moth_scene::MAX_NOTE_BYTES)
-        .desired_width(width)
-        .desired_rows(if editing.kind == NoteKind::Label {
-            1
+    let output = {
+        let list_breaks = if markup {
+            ui.input(|input| {
+                input
+                    .events
+                    .iter()
+                    .filter_map(super::note_edit::ListBreak::from_event)
+                    .collect()
+            })
         } else {
-            3
-        })
-        .margin(egui::Margin::same(moth_ui::tokens(ui.ctx()).space_s as i8))
-        .show(ui);
+            Default::default()
+        };
+        let styles = std::cell::RefCell::new(&mut editing.draft.styles);
+        let mut buffer = super::note_edit::Buffer {
+            text: &mut editing.draft.text,
+            styles: &styles,
+            typing: editing.inline_typing,
+            replaced_style: None,
+            list_breaks,
+        };
+        let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, available: f32| {
+            let text = text.as_str();
+            let width = available.max(1.);
+            let styles = styles.borrow();
+            if markup && styles.len() == text.len() {
+                let job = editable_note_job(text, &styles, font_size, width, ink);
+                ui.ctx().fonts_mut(|fonts| fonts.layout_job(job))
+            } else {
+                note_galley(ui.ctx(), text, font_size, Some(width), ink)
+            }
+        };
+        egui::TextEdit::multiline(&mut buffer)
+            .hint_text(hint)
+            .font(egui::FontId::proportional(font_size))
+            .layouter(&mut layouter)
+            .id(id)
+            .event_filter(egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                tab: list,
+                escape: true,
+            })
+            .char_limit(moth_scene::MAX_NOTE_BYTES)
+            .desired_width(width)
+            .desired_rows(1)
+            .min_size(egui::vec2(0., min_height))
+            .frame(frame.inner_margin(padding))
+            .show(ui)
+    };
+    if output.response.changed() {
+        editing.markup = markup;
+        editing.error = None;
+        super::note_edit::record_input(ui.ctx(), editing, output.cursor_range.unwrap_or_default());
+    } else if output.cursor_range.is_some_and(|next| next != cursor) {
+        editing.inline_typing = None;
+    }
     super::note_edit::show_typed_marker(ui.ctx(), editing, &output);
     output
+}
+
+fn editable_note_job(
+    text: &str,
+    styles: &[u8],
+    font_size: f32,
+    width: f32,
+    ink: egui::Color32,
+) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = width;
+    let highlight = moth_ui::Tokens::LIGHT.highlight;
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let (_, style, body) = NoteLine::parse(line);
+        let size = font_size * style.scale();
+        let prefix = line.len() - body.len();
+        if prefix > 0 {
+            let format = if matches!(style, NoteLine::Heading | NoteLine::Plain) {
+                egui::TextFormat {
+                    font_id: egui::FontId::proportional(0.01),
+                    color: egui::Color32::TRANSPARENT,
+                    ..span_format(0, size, ink, highlight)
+                }
+            } else {
+                span_format(0, size, ink, highlight)
+            };
+            job.append(&line[..prefix], 0., format);
+        }
+        let mut start = 0;
+        for group in styles[offset + prefix..offset + line.len()].chunk_by(|a, b| a == b) {
+            let end = start + group.len();
+            job.append(
+                &body[start..end],
+                0.,
+                span_format(group[0], size, ink, highlight),
+            );
+            start = end;
+        }
+        offset += line.len();
+    }
+    job
 }
 
 fn note_galley(
@@ -1362,16 +1558,97 @@ fn formatted_note(
     width: Option<f32>,
     color: egui::Color32,
     markup: bool,
+    kind: NoteKind,
 ) -> std::sync::Arc<egui::Galley> {
     if !markup {
         return note_galley(ctx, text, size, width, color);
     }
-    let highlight = moth_ui::tokens(ctx).highlight;
+    let highlight = if kind == NoteKind::Label {
+        moth_ui::tokens(ctx).highlight
+    } else {
+        moth_ui::Tokens::LIGHT.highlight
+    };
+    let style = NoteLayout {
+        size: size.to_bits(),
+        width: width.unwrap_or(f32::INFINITY).to_bits(),
+        color,
+        highlight,
+    };
+    // Keep parsed jobs across frames. Egui still owns the galleys and can replace
+    // them when the font atlas or screen scale changes.
+    let job = if text.len() <= 1024 {
+        ctx.memory_mut(|memory| memory.caches.cache::<NoteLayouts>().job(text, style))
+    } else {
+        note_layout_job(text, style)
+    };
+    ctx.fonts_mut(|fonts| fonts.layout_job(job))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct NoteLayout {
+    size: u32,
+    width: u32,
+    color: egui::Color32,
+    highlight: egui::Color32,
+}
+
+#[derive(Default)]
+struct NoteLayouts(std::collections::HashMap<u64, CachedNoteLayout>);
+
+struct CachedNoteLayout {
+    text: String,
+    style: NoteLayout,
+    job: egui::text::LayoutJob,
+    used: bool,
+}
+
+impl NoteLayouts {
+    fn job(&mut self, text: &str, style: NoteLayout) -> egui::text::LayoutJob {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        (text, style).hash(&mut hasher);
+        let key = hasher.finish();
+        if let Some(entry) = self.0.get_mut(&key)
+            && entry.text == text
+            && entry.style == style
+        {
+            entry.used = true;
+            return entry.job.clone();
+        }
+        let job = note_layout_job(text, style);
+        if self.0.len() < 128 {
+            self.0.insert(
+                key,
+                CachedNoteLayout {
+                    text: text.to_owned(),
+                    style,
+                    job: job.clone(),
+                    used: true,
+                },
+            );
+        }
+        job
+    }
+}
+
+impl egui::cache::CacheTrait for NoteLayouts {
+    fn update(&mut self) {
+        self.0.retain(|_, entry| std::mem::take(&mut entry.used));
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+fn note_layout_job(text: &str, style: NoteLayout) -> egui::text::LayoutJob {
+    let size = f32::from_bits(style.size);
+    let color = style.color;
     let mut job = egui::text::LayoutJob::default();
-    job.wrap.max_width = width.unwrap_or(f32::INFINITY);
+    job.wrap.max_width = f32::from_bits(style.width);
     for line in text.split_inclusive('\n') {
-        let (indent, style, body) = NoteLine::parse(line);
-        let font = size * style.scale();
+        let (indent, line_style, body) = NoteLine::parse(line);
+        let font = size * line_style.scale();
         let base = egui::TextFormat {
             font_id: egui::FontId::proportional(font),
             color,
@@ -1379,12 +1656,16 @@ fn formatted_note(
             ..Default::default()
         };
         job.append(indent, 0., base.clone());
-        job.append(&style.marker(), 0., base.clone());
+        job.append(&line_style.marker(), 0., base.clone());
         for run in moth_scene::inline_spans(body) {
-            job.append(run.text, 0., span_format(run.style, font, color, highlight));
+            job.append(
+                run.text,
+                0.,
+                span_format(run.style, font, color, style.highlight),
+            );
         }
     }
-    ctx.fonts_mut(|fonts| fonts.layout_job(job))
+    job
 }
 
 /// The [`egui::TextFormat`] for one inline run, carrying bold/italic faces and the
@@ -1437,16 +1718,24 @@ pub(super) fn measure_note_frame(
     font_size: f32,
     width: Option<f32>,
     markup: bool,
+    kind: NoteKind,
 ) -> [f32; 2] {
-    let padding = note_padding(font_size);
+    let padding = kind.padding(font_size, width.is_some());
+    let padding = width.map_or(padding, |w| padding.min(w / 4.));
     let galley = formatted_note(
         ctx,
         text,
         font_size,
         width.map(|w| (w - 2. * padding).max(1.)),
-        moth_ui::tokens(ctx).text,
+        note_ink(moth_ui::tokens(ctx), kind),
         markup,
+        kind,
     );
+    let min_height = if kind == NoteKind::Card && width.is_some() {
+        font_size * moth_ui::theme::NOTE_HEIGHT_EM
+    } else {
+        0.
+    };
     [
         width.unwrap_or(
             galley
@@ -1456,33 +1745,55 @@ pub(super) fn measure_note_frame(
                 .max(font_size * 0.6)
                 + 2. * padding,
         ),
-        galley
+        (galley
             .rect
             .union(galley.mesh_bounds)
             .height()
             .max(font_size * 1.3)
-            + 2. * padding,
+            + 2. * padding)
+            .max(min_height),
     ]
 }
 
-/// Old boards and explicit CLI frames may be smaller than their text.
+/// Lay out the visible note in raster coordinates and return its scale to screen points.
 fn fitted_note(
     ctx: &egui::Context,
     item: &Item,
     text: &str,
-    size: f32,
     zoom: f32,
     color: egui::Color32,
-) -> (std::sync::Arc<egui::Galley>, f32) {
-    let w = item.rect.width * zoom;
-    let h = item.rect.height * zoom;
-    let inset = note_padding(size).min(w.min(h) / 4.);
+) -> (std::sync::Arc<egui::Galley>, f32, f32) {
+    let font_size = item.note_font_size();
+    let pixels_per_point = ctx.pixels_per_point();
+    let screen_px = font_size * zoom * pixels_per_point;
+    // Keep layouts and atlas glyphs stable over a continuous zoom gesture.
+    let raster_px = if screen_px >= 64. {
+        64.
+    } else if screen_px >= 48. {
+        48.
+    } else {
+        [8., 10., 12., 16., 20., 24., 28., 32.]
+            .into_iter()
+            .find(|&size| screen_px <= size + 0.001)
+            .unwrap_or(32.)
+    };
+    let size = raster_px / pixels_per_point;
+    let layout_zoom = size / font_size;
+    let scale = zoom / layout_zoom;
+    let w = item.rect.width * layout_zoom;
+    let h = item.rect.height * layout_zoom;
+    let inset = item
+        .transform
+        .note_kind
+        .padding(size, item.transform.note_wrap)
+        .min(w.min(h) / 4.);
     let wrap = item.transform.note_wrap.then_some((w - 2. * inset).max(1.));
     let markup = item.transform.note_markup;
-    let mut galley = formatted_note(ctx, text, size, wrap, color, markup);
+    let kind = item.transform.note_kind;
+    let mut galley = formatted_note(ctx, text, size, wrap, color, markup, kind);
     let bounds = galley.rect.union(galley.mesh_bounds);
     if bounds.max.x <= w - inset && bounds.max.y <= h - inset {
-        return (galley, inset);
+        return (galley, inset, scale);
     }
     let factor = ((w - 2. * inset) / bounds.width().max(f32::EPSILON))
         .min((h - 2. * inset) / bounds.height().max(f32::EPSILON))
@@ -1495,9 +1806,10 @@ fn fitted_note(
             wrap.map(|w| w * factor),
             color,
             markup,
+            kind,
         );
     }
-    (galley, inset)
+    (galley, inset, scale)
 }
 
 fn note_checkbox_at(
@@ -1507,22 +1819,27 @@ fn note_checkbox_at(
     pos: egui::Pos2,
 ) -> Option<usize> {
     let text = item.note()?;
-    if !item.transform.note_markup || !text.contains(['[', '□', '▣']) {
+    if !item.transform.note_markup
+        || !note_text_visible(item, camera.zoom, ctx.pixels_per_point())
+        || !text.contains(['[', '□', '▣'])
+    {
         return None;
     }
     let [x, y] = camera.screen(item.rect.corners(item.transform.rotation)[0]);
     let (sin, cos) = item.transform.rotation.sin_cos();
-    let (galley, inset) = fitted_note(
+    let (galley, inset, scale) = fitted_note(
         ctx,
         item,
         text,
-        item.note_font_size() * camera.zoom,
         camera.zoom,
-        moth_ui::tokens(ctx).text,
+        note_ink(moth_ui::tokens(ctx), item.transform.note_kind),
     );
     let dx = pos.x - x;
     let dy = pos.y - y;
-    let local = egui::pos2(dx * cos + dy * sin - inset, -dx * sin + dy * cos - inset);
+    let local = egui::pos2(
+        (dx * cos + dy * sin) / scale - inset,
+        (-dx * sin + dy * cos) / scale - inset,
+    );
     let mut raw_offset = 0;
     let mut display_offset = 0;
     for line in text.split_inclusive('\n') {
@@ -1646,13 +1963,244 @@ mod tests {
 
     use super::*;
     #[test]
+    fn draft_and_saved_sticky_note_use_the_same_paper_and_soft_shadow() {
+        let ctx = egui::Context::default();
+        let tokens = moth_ui::Tokens::DARK;
+        moth_ui::theme(&ctx, &tokens);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let text = "Study";
+            let [width, height] = measure_note_frame(
+                ui.ctx(),
+                text,
+                24.,
+                Some(24. * moth_ui::theme::NOTE_WIDTH_EM),
+                false,
+                NoteKind::Card,
+            );
+            let mut item = Item::text(
+                text,
+                Rect {
+                    x: 320.,
+                    y: 50.,
+                    width,
+                    height,
+                },
+                None,
+            );
+            item.transform.note_font_size = 24.;
+            item.transform.note_color = 2;
+            item.transform.note_wrap = true;
+            let mut editing = Editing {
+                id: item.id,
+                original: super::super::note_edit::Draft::from_source(text, false),
+                draft: super::super::note_edit::Draft::from_source(text, false),
+                anchor: [0.; 2],
+                font_size: 24.,
+                original_font_size: 24.,
+                color: 2,
+                original_color: 2,
+                width,
+                wrap: true,
+                markup: false,
+                inline_typing: None,
+                history: super::super::note_edit::history(),
+                error: None,
+                kind: NoteKind::Card,
+                focus: false,
+            };
+            let editor = note_editor(ui, &mut editing, 1.);
+            assert!((editor.response.rect.width() - width).abs() <= 1.);
+            assert!((editor.response.rect.height() - height).abs() <= 1.);
+            draw_note(ui, &Camera::default(), &item);
+        });
+        let paper = tokens.note_paper(2, 1., 1.);
+        let count = |fill: egui::Color32, blur: f32| {
+            output
+                .shapes
+                .iter()
+                .flat_map(|clipped| match &clipped.shape {
+                    egui::Shape::Vec(shapes) => shapes.as_slice(),
+                    shape => std::slice::from_ref(shape),
+                })
+                .filter(|shape| {
+                    matches!(shape, egui::Shape::Rect(rect)
+                if rect.fill == fill && (rect.blur_width - blur).abs() <= 0.5)
+                })
+                .count()
+        };
+        assert_eq!(count(paper.fill, 0.), 2);
+        assert_eq!(count(paper.shadow.color, f32::from(paper.shadow.blur)), 2);
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn enter_continues_a_checklist_after_text_in_the_same_input_frame() {
+        let ctx = egui::Context::default();
+        moth_ui::theme(&ctx, &moth_ui::Tokens::LIGHT);
+        let mut editing = Editing {
+            id: Uuid::now_v7(),
+            original: super::super::note_edit::Draft::default(),
+            draft: super::super::note_edit::Draft::from_source("□ ", true),
+            anchor: [0.; 2],
+            font_size: 24.,
+            original_font_size: 24.,
+            color: 0,
+            original_color: 0,
+            width: 240.,
+            wrap: true,
+            markup: true,
+            inline_typing: None,
+            history: super::super::note_edit::history(),
+            error: None,
+            kind: NoteKind::List,
+            focus: true,
+        };
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            note_editor(ui, &mut editing, 1.).response.request_focus();
+        });
+        output.textures_delta.clear();
+        let enter = |modifiers| egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        for (events, expected) in [
+            (
+                vec![
+                    egui::Event::Text("Первый".into()),
+                    enter(egui::Modifiers::NONE),
+                ],
+                "□ Первый\n□ ",
+            ),
+            (
+                vec![
+                    egui::Event::Ime(egui::ImeEvent::Commit("Второй".into())),
+                    enter(egui::Modifiers::NONE),
+                ],
+                "□ Первый\n□ Второй\n□ ",
+            ),
+            (vec![enter(egui::Modifiers::NONE)], "□ Первый\n□ Второй\n"),
+            (
+                vec![
+                    egui::Event::Text("□ Третий".into()),
+                    enter(egui::Modifiers::SHIFT),
+                    egui::Event::Text("продолжение".into()),
+                ],
+                "□ Первый\n□ Второй\n□ Третий\n  продолжение",
+            ),
+            (
+                vec![
+                    egui::Event::Paste("\n".into()),
+                    egui::Event::Text("без маркера".into()),
+                ],
+                "□ Первый\n□ Второй\n□ Третий\n  продолжение\nбез маркера",
+            ),
+        ] {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    note_editor(ui, &mut editing, 1.);
+                },
+            );
+            output.textures_delta.clear();
+            assert_eq!(editing.draft.text, expected);
+        }
+    }
+
+    #[test]
+    fn note_editor_shows_bold_as_you_type_without_showing_markers() {
+        let ctx = egui::Context::default();
+        moth_ui::theme(&ctx, &moth_ui::Tokens::LIGHT);
+        let mut editing = Editing {
+            id: Uuid::now_v7(),
+            original: super::super::note_edit::Draft::default(),
+            draft: super::super::note_edit::Draft::default(),
+            anchor: [0.; 2],
+            font_size: 24.,
+            original_font_size: 24.,
+            color: 0,
+            original_color: 0,
+            width: 200.,
+            wrap: true,
+            markup: false,
+            inline_typing: None,
+            history: super::super::note_edit::history(),
+            error: None,
+            kind: NoteKind::Card,
+            focus: true,
+        };
+        let id = note_editor_id(editing.id);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            note_editor(ui, &mut editing, 1.).response.request_focus();
+        });
+        output.textures_delta.clear();
+        super::super::note_edit::format_inline(&ctx, id, &mut editing, moth_scene::span::BOLD);
+        assert!(editing.draft.text.is_empty());
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Text("ёж".to_owned())],
+                ..Default::default()
+            },
+            |ui| {
+                note_editor(ui, &mut editing, 1.);
+            },
+        );
+        output.textures_delta.clear();
+        assert_eq!(editing.draft.text, "ёж");
+        // With hint text egui paints the first keystroke one frame later.
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let editor = note_editor(ui, &mut editing, 1.);
+            let job = &editor.galley.job;
+            assert_eq!(job.text, "ёж");
+            let sections = &job.sections;
+            assert_eq!(sections.len(), 1);
+            assert_eq!(
+                sections[0].format.font_id.family,
+                egui::FontFamily::Name("Noto Sans Bold".into())
+            );
+            let selection = editor.cursor_range.unwrap().as_sorted_char_range();
+            assert_eq!(selection.start.0..selection.end.0, 2..2);
+        });
+        output.textures_delta.clear();
+
+        let editor = &mut editing;
+        super::super::note_edit::set_font_size(&ctx, id, editor, 32.);
+        super::super::note_edit::set_color(&ctx, id, editor, 4);
+        super::super::note_edit::restore_history(&ctx, id, editor, false);
+        assert_eq!((editor.font_size, editor.color), (32., 0));
+        super::super::note_edit::restore_history(&ctx, id, editor, false);
+        assert_eq!((editor.font_size, editor.color), (24., 0));
+        super::super::note_edit::restore_history(&ctx, id, editor, true);
+        assert_eq!((editor.font_size, editor.color), (32., 0));
+        let mut state = egui::TextEdit::load_state(&ctx, id).unwrap();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(2),
+            )));
+        egui::TextEdit::store_state(&ctx, id, state);
+        assert!(super::super::note_edit::can_clear_inline(&ctx, id, editor));
+        super::super::note_edit::format_inline(&ctx, id, editor, 0);
+        assert_eq!(editor.draft.source(true), "ёж");
+        super::super::note_edit::restore_history(&ctx, id, editor, false);
+        assert_eq!(editor.draft.source(true), "**ёж**");
+    }
+
+    #[test]
     fn wrapped_note_uses_one_layout_for_editor_measurement_and_painting() {
         let ctx = egui::Context::default();
         moth_ui::theme(&ctx, &moth_ui::Tokens::LIGHT);
         let text = "Reference image with several words\nРусская заметка";
         let mut output = ctx.run_ui(Default::default(), |ui| {
-            let auto = measure_note_frame(ui.ctx(), text, 24., None, false);
-            let wrapped = measure_note_frame(ui.ctx(), text, 24., Some(100.), false);
+            let auto = measure_note_frame(ui.ctx(), text, 24., None, false, NoteKind::Card);
+            let wrapped =
+                measure_note_frame(ui.ctx(), text, 24., Some(100.), false, NoteKind::Card);
             assert_eq!(wrapped[0], 100.);
             assert!(wrapped[1] > auto[1]);
             let mut item = Item::text(
@@ -1669,25 +2217,31 @@ mod tests {
             item.transform.note_wrap = true;
             let mut editing = Editing {
                 id: item.id,
-                original: text.into(),
-                draft: text.into(),
+                original: super::super::note_edit::Draft::from_source(text, false),
+                draft: super::super::note_edit::Draft::from_source(text, false),
                 anchor: [0.; 2],
                 font_size: 24.,
+                original_font_size: 24.,
+                color: 0,
+                original_color: 0,
                 width: 100.,
                 wrap: true,
                 markup: false,
+                inline_typing: None,
+                history: super::super::note_edit::history(),
+                error: None,
                 kind: NoteKind::Card,
                 focus: false,
             };
             let editor = note_editor(ui, &mut editing, 1.);
-            assert!((editor.galley.size().y + 2. * note_padding(24.) - wrapped[1]).abs() < 0.01);
+            assert!((editor.response.rect.height() - wrapped[1]).abs() <= 1.);
             assert_eq!(
                 editor.galley.rows.len(),
                 note_galley(
                     ui.ctx(),
                     text,
                     24.,
-                    Some(100. - 2. * note_padding(24.)),
+                    Some(100. - 2. * NoteKind::Card.padding(24., true)),
                     moth_ui::tokens(ui.ctx()).text
                 )
                 .rows
@@ -1695,7 +2249,7 @@ mod tests {
             );
             draw_note(ui, &Camera::default(), &item);
             assert_eq!(item.note_font_size(), 24.);
-            let larger = measure_note_frame(ui.ctx(), text, 48., Some(200.), false);
+            let larger = measure_note_frame(ui.ctx(), text, 48., Some(200.), false, NoteKind::Card);
             assert!((larger[1] - wrapped[1] * 2.).abs() < 1.);
         });
         output.textures_delta.clear();
@@ -1705,18 +2259,30 @@ mod tests {
         let ctx = egui::Context::default();
         moth_ui::theme(&ctx, &moth_ui::Tokens::DARK);
         let zoom = 0.35;
-        let rect = new_note_rect([20., 30.], zoom);
+        let font_size = moth_scene::NOTE_FONT_SIZE / zoom;
+        let rect = Rect {
+            x: 20.,
+            y: 30.,
+            width: font_size * moth_ui::theme::NOTE_WIDTH_EM,
+            height: font_size * 1.3,
+        };
         let mut item = Item::text("", rect, None);
-        item.transform.note_font_size = note_font_size(rect, "");
+        item.transform.note_font_size = font_size;
         let mut editing = Editing {
             id: item.id,
-            original: String::new(),
-            draft: "Reference\nSecond line".to_owned(),
+            original: super::super::note_edit::Draft::default(),
+            draft: super::super::note_edit::Draft::from_source("Reference\nSecond line", false),
             anchor: [rect.x, rect.y],
             font_size: item.note_font_size(),
+            original_font_size: item.note_font_size(),
+            color: 0,
+            original_color: 0,
             width: rect.width,
             wrap: false,
             markup: false,
+            inline_typing: None,
+            history: super::super::note_edit::history(),
+            error: None,
             kind: NoteKind::Card,
             focus: false,
         };
@@ -1725,16 +2291,22 @@ mod tests {
             let editor = note_editor(ui, &mut editing, zoom);
             assert_eq!(
                 editor.galley.text(),
-                editing.draft,
+                editing.draft.text,
                 "the editor must lay out its actual draft"
             );
             editor_height = editor.galley.rows[0].glyphs[0].font_height;
             assert!((editing.font_size * zoom - moth_scene::NOTE_FONT_SIZE).abs() < 0.001);
-            let [width, height] =
-                measure_note_frame(ui.ctx(), &editing.draft, editing.font_size, None, false);
+            let [width, height] = measure_note_frame(
+                ui.ctx(),
+                &editing.draft.text,
+                editing.font_size,
+                None,
+                false,
+                NoteKind::Card,
+            );
             item.rect.width = width;
             item.rect.height = height;
-            item.content = moth_scene::Content::Text(editing.draft.clone());
+            item.content = moth_scene::Content::Text(editing.draft.text.clone());
             draw_note(
                 ui,
                 &Camera {
@@ -1768,6 +2340,125 @@ mod tests {
     }
 
     #[test]
+    fn note_zoom_reuses_glyphs_and_keeps_checkboxes_clickable() {
+        let ctx = egui::Context::default();
+        moth_ui::theme(&ctx, &moth_ui::Tokens::LIGHT);
+        let mut note = Item::text(
+            "- [ ] a wrapped checklist entry",
+            Rect {
+                x: 20.,
+                y: 30.,
+                width: 400.,
+                height: 150.,
+            },
+            None,
+        );
+        note.transform.note_markup = true;
+        note.transform.note_wrap = true;
+        note.transform.note_font_size = 24.;
+        note.transform.rotation = 0.1;
+        let mut previous = None;
+        for (index, zoom) in [0.85, 0.90, 0.95, 4., 5., 8., 12.].into_iter().enumerate() {
+            let camera = Camera {
+                zoom,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(Default::default(), |ui| draw_note(ui, &camera, &note));
+            let (shape, transform) = output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some((text, clipped.transform_after_tessellation)),
+                    _ => None,
+                })
+                .unwrap();
+            if let Some(previous) = &previous
+                && index != 3
+            {
+                assert!(std::sync::Arc::ptr_eq(previous, &shape.galley));
+            }
+            previous = Some(shape.galley.clone());
+            let marker = shape.galley.pos_from_cursor(egui::text::CCursor::new(0));
+            let after = shape.galley.pos_from_cursor(egui::text::CCursor::new(1));
+            let marker_center = egui::vec2((marker.left() + after.left()) / 2., marker.center().y);
+            let hit = transform
+                * (shape.pos + egui::emath::Rot2::from_angle(shape.angle) * marker_center);
+            assert_eq!(note_checkbox_at(&ctx, &note, &camera, hit), Some(0));
+            output.textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn distant_notes_keep_their_cards_without_laying_out_text() {
+        let ctx = egui::Context::default();
+        moth_ui::theme(&ctx, &moth_ui::Tokens::LIGHT);
+        let camera = Camera {
+            zoom: 0.15,
+            ..Default::default()
+        };
+        let mut note = Item::text(
+            "- [ ] a wrapped checklist entry",
+            Rect {
+                x: 10.,
+                y: 10.,
+                width: 120.,
+                height: 60.,
+            },
+            None,
+        );
+        note.transform.note_markup = true;
+        note.transform.note_font_size = 24.;
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            for y in 0..400 {
+                note.rect.y = y as f32 * 60.;
+                draw_note(ui, &camera, &note);
+            }
+            assert_eq!(
+                note_checkbox_at(ui.ctx(), &note, &camera, egui::pos2(10., 10.)),
+                None
+            );
+        });
+        assert!(
+            !output
+                .shapes
+                .iter()
+                .any(|entry| matches!(entry.shape, egui::Shape::Text(_)))
+        );
+        assert_eq!(
+            output
+                .shapes
+                .iter()
+                .filter(|entry| matches!(entry.shape, egui::Shape::Rect(_)))
+                .count(),
+            400
+        );
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn cached_note_layout_tracks_checklist_text_changes() {
+        let ctx = egui::Context::default();
+        moth_ui::theme(&ctx, &moth_ui::Tokens::LIGHT);
+        for checked in [false, true, true, false] {
+            let raw = if checked { "- [x] task" } else { "- [ ] task" };
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let layout = formatted_note(
+                    ui.ctx(),
+                    raw,
+                    24.,
+                    Some(100.),
+                    egui::Color32::BLACK,
+                    true,
+                    NoteKind::Card,
+                );
+                let marker = NoteLine::Check(checked).marker();
+                assert!(layout.job.text.starts_with(marker.as_ref()));
+            });
+            output.textures_delta.clear();
+        }
+    }
+
+    #[test]
     fn legacy_note_stays_inside_its_frame_and_formatted_checkboxes_are_clickable() {
         let ctx = egui::Context::default();
         moth_ui::theme(&ctx, &moth_ui::Tokens::LIGHT);
@@ -1787,7 +2478,8 @@ mod tests {
         let mut output = ctx.run_ui(Default::default(), |ui| {
             draw_note(ui, &camera, &old);
             let body = "# Costume study\n- [ ] Add warm light";
-            let [width, height] = measure_note_frame(ui.ctx(), body, 24., None, true);
+            let [width, height] =
+                measure_note_frame(ui.ctx(), body, 24., None, true, NoteKind::Card);
             let mut note = Item::text(
                 body,
                 Rect {
@@ -1800,8 +2492,8 @@ mod tests {
             note.transform.note_markup = true;
             note.transform.note_font_size = 24.;
             let pos = egui::pos2(
-                frame.x + note_padding(24.) + 3.,
-                frame.y + note_padding(24.) + 24. * 1.35 * 1.3 + 12.,
+                frame.x + NoteKind::Card.padding(24., false) + 3.,
+                frame.y + NoteKind::Card.padding(24., false) + 24. * 1.35 * 1.3 + 12.,
             );
             assert_eq!(
                 note_checkbox_at(ui.ctx(), &note, &camera, pos),
@@ -1810,15 +2502,16 @@ mod tests {
             note.transform.note_markup = false;
             assert_eq!(note_checkbox_at(ui.ctx(), &note, &camera, pos), None);
         });
-        let text = output
+        let bounds = output
             .shapes
             .iter()
             .find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.text() == old.note().unwrap() => Some(text),
+                egui::Shape::Text(text) if text.galley.text() == old.note().unwrap() => {
+                    Some(shape.transform_after_tessellation * text.visual_bounding_rect())
+                }
                 _ => None,
             })
             .unwrap();
-        let bounds = text.visual_bounding_rect();
         assert!(
             card.expand(0.75).contains_rect(bounds),
             "{bounds:?} outside {card:?}"

@@ -77,8 +77,8 @@ pub(super) struct WindowState {
     pub(super) save_picker: Option<crossbeam_channel::Receiver<Option<std::path::PathBuf>>>,
     /// The export "Save as" dialog is open, with the export waiting for its answer.
     pub(super) export_picker: Option<(
-        crossbeam_channel::Receiver<Option<std::path::PathBuf>>,
-        super::tools::PendingExport,
+        crossbeam_channel::Receiver<Option<moth_platform::export::Target>>,
+        moth_scene::Uuid,
     )>,
     pub(super) overlay: Option<overlay::Overlay>,
     pub(super) floating: Vec<floating::ImageWindow>,
@@ -150,6 +150,43 @@ pub(super) fn attributes(alternative: bool) -> winit::window::WindowAttributes {
 }
 
 impl App {
+    /// Scheduling a background repaint must not change which pane owns input.
+    pub(super) fn schedule_window_repaint(&mut self, id: WindowId, when: Instant, pass: u64) {
+        if self
+            .shell
+            .window
+            .as_ref()
+            .is_some_and(|window| window.id() == id)
+        {
+            self.shell.schedule_repaint(when, pass);
+            return;
+        }
+        for pane in &mut self.panes {
+            if pane
+                .shell
+                .window
+                .as_ref()
+                .is_some_and(|window| window.id() == id)
+            {
+                shell::schedule_repaint(&pane.shell.ctx, &mut pane.shell.deadline, when, pass);
+                return;
+            }
+        }
+        if let Some(overlay) = self
+            .window
+            .overlay
+            .iter_mut()
+            .chain(
+                self.panes
+                    .iter_mut()
+                    .filter_map(|pane| pane.window.overlay.as_mut()),
+            )
+            .find(|overlay| overlay.window.id() == id)
+        {
+            overlay.schedule_repaint(when, pass);
+        }
+    }
+
     fn owns(&self, id: WindowId) -> bool {
         self.shell.window.as_ref().is_some_and(|w| w.id() == id)
             || self
@@ -174,7 +211,7 @@ impl App {
         true
     }
     /// Runs `f` with every main window current in turn, for work that belongs to
-    /// all of them (worker wake-ups, repaint requests, deadlines).
+    /// all of them (worker wake-ups and deadlines).
     pub(super) fn each_pane(&mut self, mut f: impl FnMut(&mut App)) {
         f(self);
         let mut panes = std::mem::take(&mut self.panes);
@@ -235,7 +272,7 @@ impl App {
         }
         let window = Arc::new(event_loop.create_window(attributes)?);
         let parts = gpu.window_parts(window.clone())?;
-        let ctx = self.shell.new_context();
+        let ctx = self.shell.new_context(&window);
         let egui = egui_winit::State::new(
             ctx.clone(),
             egui::ViewportId::ROOT,
@@ -255,7 +292,7 @@ impl App {
         if let Err(error) = input.adapter.attach(
             window.clone(),
             event_loop.owned_display_handle(),
-            wake.clone(),
+            self.shell.native_wake(window.id()),
         ) {
             tracing::warn!(%error, "native input startup failed");
         }
@@ -308,6 +345,9 @@ impl App {
         slot: usize,
         at: Option<winit::dpi::PhysicalPosition<f64>>,
     ) {
+        if !self.finish_note_before_navigation() {
+            return;
+        }
         // A window's only tab is already a window of its own.
         let Some(board) = self.workspace.take(slot) else {
             return;
@@ -324,6 +364,17 @@ impl App {
     /// Moving a window's last tab closes that window.
     pub(super) fn move_tab(&mut self, slot: usize, window: usize) {
         if window >= self.panes.len() || self.workspace.confirm_close {
+            return;
+        }
+        if !self.finish_note_before_navigation() {
+            return;
+        }
+        let mut panes = std::mem::take(&mut self.panes);
+        panes[window].swap_with(self);
+        let target_ready = self.finish_note_before_navigation();
+        panes[window].swap_with(self);
+        self.panes = panes;
+        if !target_ready {
             return;
         }
         let board = self.workspace.take(slot);
@@ -348,6 +399,11 @@ impl App {
     /// Moves every board of every other window into the current one and closes
     /// those windows.
     pub(super) fn gather(&mut self) {
+        let mut ready = true;
+        self.each_pane(|app| ready &= app.finish_note_before_navigation());
+        if !ready {
+            return;
+        }
         for pane in std::mem::take(&mut self.panes) {
             for board in pane.into_documents() {
                 self.workspace.adopt(board);

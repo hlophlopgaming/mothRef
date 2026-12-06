@@ -17,6 +17,18 @@ impl App {
                 self.workspace.library && self.library_screen.catalog.backup_target.is_some()
             }
             Save => self.workspace.board.idle(),
+            PdfFiles => !self.workspace.board.locked,
+            PdfAdd => self
+                .workspace
+                .pdf
+                .as_ref()
+                .is_some_and(pdf::Picker::can_add),
+            PdfAll | PdfNone => self
+                .workspace
+                .pdf
+                .as_ref()
+                .is_some_and(|picker| picker.original.is_some()),
+            PdfCancel => self.workspace.pdf.is_some(),
             UpdateDownload | UpdateInstall | UpdateLater | UpdateSkip | UpdateWhatsNew
             | UpdateShowOffer => self.updates.enabled(action),
             _ => true,
@@ -72,6 +84,17 @@ impl App {
             )),
             Open => Intent::Open,
             Images => Intent::Images,
+            PdfFiles => Intent::PdfFiles,
+            PdfAdd | PdfAll | PdfNone | PdfCancel => {
+                let answer = match action {
+                    PdfAdd => pdf::Answer::Add,
+                    PdfAll => pdf::Answer::All,
+                    PdfNone => pdf::Answer::None,
+                    _ => pdf::Answer::Cancel,
+                };
+                self.workspace.pdf_answer(answer);
+                return None;
+            }
             Save => Intent::Save,
             Library => Intent::Home,
             CloseTab => Intent::CloseTab(0),

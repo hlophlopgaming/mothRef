@@ -7,7 +7,8 @@ pub(super) struct Overlay {
     gpu: Gpu,
     ctx: egui::Context,
     state: egui_winit::State,
-    wake: Arc<dyn Fn() + Send + Sync>,
+    proxy: EventLoopProxy<Wake>,
+    pub(super) deadline: Option<Instant>,
     software: bool,
     pub(super) appearance: super::window_mode::Appearance,
     pub(super) click_through: bool,
@@ -24,7 +25,7 @@ pub(super) struct Overlay {
 impl Overlay {
     pub(super) fn new(
         event_loop: &ActiveEventLoop,
-        wake: Arc<dyn Fn() + Send + Sync>,
+        proxy: EventLoopProxy<Wake>,
         software: bool,
         on_top: bool,
         alternative: bool,
@@ -42,9 +43,8 @@ impl Overlay {
         );
         let ctx = egui::Context::default();
         moth_ui::theme(&ctx, &moth_ui::Tokens::DARK);
-        let repaint = wake.clone();
-        ctx.set_request_repaint_callback(move |_| repaint());
-        let gpu = pollster::block_on(Gpu::new(window.clone(), wake.clone(), software))?;
+        shell::bind_repaint(&ctx, &window, &proxy);
+        let gpu = pollster::block_on(Gpu::new(window.clone(), overlay_wake(&window), software))?;
         let state = egui_winit::State::new(
             ctx.clone(),
             egui::ViewportId::ROOT,
@@ -61,7 +61,8 @@ impl Overlay {
             gpu,
             ctx,
             state,
-            wake,
+            proxy,
+            deadline: None,
             software,
             appearance: super::window_mode::Appearance::default(),
             click_through: false,
@@ -73,13 +74,16 @@ impl Overlay {
             shown: false,
         })
     }
+    pub(super) fn schedule_repaint(&mut self, when: Instant, pass: u64) {
+        shell::schedule_repaint(&self.ctx, &mut self.deadline, when, pass);
+    }
     /// Keeps the controller above the board: some compositors raise the
     /// window that was pinned last, which would put the board over its controls.
     pub(super) fn restack(&self) -> Result<(), String> {
         moth_platform::Desktop.window_effects(&self.window, false, true, false)
     }
     pub(super) fn event(&mut self, event: &WindowEvent) {
-        let _ = self.state.on_window_event(&self.window, event);
+        let response = self.state.on_window_event(&self.window, event);
         match event {
             WindowEvent::CloseRequested => self.exit = true,
             WindowEvent::KeyboardInput { event, .. }
@@ -94,7 +98,16 @@ impl Overlay {
             }
             _ => {}
         }
-        self.window.request_redraw();
+        if response.repaint
+            || matches!(
+                event,
+                WindowEvent::Resized(_)
+                    | WindowEvent::Occluded(false)
+                    | WindowEvent::ScaleFactorChanged { .. }
+            )
+        {
+            self.window.request_redraw();
+        }
     }
     pub(super) fn frame(&mut self) -> anyhow::Result<()> {
         use moth_ui::{
@@ -102,6 +115,7 @@ impl Overlay {
             icons::{self, Icon},
             text,
         };
+        self.deadline = None;
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
             return Ok(());
@@ -109,14 +123,13 @@ impl Overlay {
         if self.gpu.lost.load(Ordering::Acquire) {
             self.gpu = pollster::block_on(Gpu::new(
                 self.window.clone(),
-                self.wake.clone(),
+                overlay_wake(&self.window),
                 self.software,
             ))?;
             let tokens = moth_ui::tokens(&self.ctx);
             self.ctx = egui::Context::default();
             moth_ui::theme(&self.ctx, &tokens);
-            let repaint = self.wake.clone();
-            self.ctx.set_request_repaint_callback(move |_| repaint());
+            shell::bind_repaint(&self.ctx, &self.window, &self.proxy);
             self.state = egui_winit::State::new(
                 self.ctx.clone(),
                 egui::ViewportId::ROOT,
@@ -262,4 +275,12 @@ impl Overlay {
         }
         Ok(())
     }
+}
+fn overlay_wake(window: &Arc<Window>) -> Arc<dyn Fn() + Send + Sync> {
+    let window = Arc::downgrade(window);
+    Arc::new(move || {
+        if let Some(window) = window.upgrade() {
+            window.request_redraw();
+        }
+    })
 }

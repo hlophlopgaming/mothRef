@@ -1338,6 +1338,63 @@ mod tests {
         }
     }
 
+    #[test]
+    fn player_follows_the_uncommitted_drag_preview() {
+        let hash = moth_io::content_hash(b"gif");
+        let source = Item::image(
+            hash,
+            moth_scene::Rect {
+                x: 40.,
+                y: 40.,
+                width: 220.,
+                height: 130.,
+            },
+            None,
+        );
+        let mut player = Player::default();
+        player.select(&HashSet::from([source.id]), true);
+        player.playbacks.insert(source.id, playback(hash, false));
+        let camera = moth_scene::Camera {
+            zoom: 2.,
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.));
+        let show = |item: &Item| {
+            // Give the area a sizing pass before reading its position.
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(viewport),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        player.show(
+                            ui,
+                            item,
+                            camera,
+                            viewport,
+                            &[true; super::super::bindings::ACTIONS.len()],
+                        );
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            ctx.memory(|memory| memory.area_rect(egui::Id::unique("gif_player")))
+                .unwrap()
+        };
+        let initial = show(&source);
+        let delta = egui::vec2(120., 80.);
+        let preview = super::super::motion::DragMotion::default().preview(
+            &source,
+            Some(([100., 100.], [100. + delta.x, 100. + delta.y], false)),
+            camera.zoom,
+            true,
+        );
+        assert_eq!(show(&preview), initial.translate(delta));
+        assert_eq!(source.rect.x, 40.);
+    }
+
     fn playback(hash: BlobId, autoplay: bool) -> Playback {
         Playback::new(
             hash,

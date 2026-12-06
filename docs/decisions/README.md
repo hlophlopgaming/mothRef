@@ -6,6 +6,10 @@ Moved from `ROADMAP.md` on 2026-10-26. Add new lines at the top of the table.
 
 | Date | Decision |
 | --- | --- |
+| 2026-12-05 | [PDF document pool](0036-pdf-document-pool.md): keep at most two parsed documents resident per board, one page of render cache per worker and picker thumbnails in LRU order; the two-process budget of 0035 still applies. |
+| 2026-12-05 | [PDF page references](0035-pdf-page-references.md) store one original in schema 16 and use bounded Hayro rendering in a child process. |
+| 2026-12-04 | [Image composition guides](0034-image-composition-guides.md) share crop-relative geometry between the canvas and optional scene export. |
+| 2026-12-04 | [Window repaints and retained canvas](0033-window-repaints-and-retained-canvas.md) keep local repaint requests in their window and reuse unchanged image-layer pixels. |
 | 2026-11-27 | [Desktop updates](0032-desktop-updates.md) use GitHub Releases, a verified per-package handoff and the existing board recovery journals. |
 | 2026-11-22 | [Board annotations](0031-board-annotations.md) use vector strokes and opt-in note formatting in schema 11 |
 | 2026-11-22 | [AVIF decoder](0030-rav1d-avif-decoder.md) uses `avif-decode` 3 and a local manifest patch for `rav1d` |

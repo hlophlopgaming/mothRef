@@ -36,6 +36,7 @@ mod tests {
     #[test]
     fn priority_prefers_area_then_distance_then_stable_identity() {
         let request = |handle| moth_io::Request {
+            pdf_page: None,
             tile: None,
             handle: Handle(handle),
             side: 2048,

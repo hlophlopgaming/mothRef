@@ -7,6 +7,9 @@ use std::ops::Range;
 
 use super::Editing;
 
+mod draft;
+pub(super) use draft::{Buffer, Draft, ListBreak};
+
 fn byte(text: &str, cursor: CCursor) -> usize {
     text.char_indices()
         .nth(cursor.index.into())
@@ -38,10 +41,11 @@ fn lines(text: &str, range: Range<usize>) -> Range<usize> {
 }
 
 fn apply_changes(
-    text: &mut String,
+    draft: &mut Draft,
     selection: CCursorRange,
     changes: Vec<(Range<usize>, String)>,
 ) -> CCursorRange {
+    let text = &draft.text;
     let mut ends = [
         byte(text, selection.primary),
         byte(text, selection.secondary),
@@ -56,41 +60,150 @@ fn apply_changes(
                 };
             }
         }
-        text.replace_range(span, &replacement);
+        draft.replace(span, &replacement);
     }
     CCursorRange {
-        primary: caret(text, ends[0]),
-        secondary: caret(text, ends[1]),
+        primary: caret(&draft.text, ends[0]),
+        secondary: caret(&draft.text, ends[1]),
         h_pos: None,
     }
+}
+
+#[derive(Clone)]
+pub(in crate::app) struct Snapshot {
+    cursor: CCursorRange,
+    draft: Draft,
+    markup: bool,
+    font_size: f32,
+    color: u8,
+}
+
+impl Snapshot {
+    fn new(editing: &Editing, cursor: CCursorRange) -> Self {
+        Self {
+            cursor,
+            draft: editing.draft.clone(),
+            markup: editing.markup,
+            font_size: editing.font_size,
+            color: editing.color,
+        }
+    }
+}
+
+impl PartialEq for Snapshot {
+    fn eq(&self, other: &Self) -> bool {
+        self.draft == other.draft
+            && self.markup == other.markup
+            && self.font_size == other.font_size
+            && self.color == other.color
+    }
+}
+
+pub(in crate::app) type History = egui::util::undoer::Undoer<Snapshot>;
+
+/// Draft-level undo stores formatting alongside text and cursor positions.
+pub(super) fn history() -> History {
+    egui::util::undoer::Undoer::with_settings(egui::util::undoer::Settings {
+        max_undos: 32,
+        ..Default::default()
+    })
 }
 
 fn record(
     ctx: &egui::Context,
     id: egui::Id,
+    editing: &mut Editing,
     mut state: egui::text_edit::TextEditState,
-    before: (CCursorRange, String),
-    after: (CCursorRange, String),
+    before: Snapshot,
+    after: CCursorRange,
 ) {
-    let mut undoer = state.undoer();
-    undoer.add_undo(&before);
-    // Feeding a new state clears redo history, as it does for a normal edit.
-    undoer.feed_state(ctx.input(|i| i.time), &after);
-    undoer.add_undo(&after);
-    state.set_undoer(undoer);
-    state.cursor.set_char_range(Some(after.0));
+    let current = Snapshot::new(editing, after);
+    editing.history.add_undo(&before);
+    editing.history.feed_state(ctx.input(|i| i.time), &current);
+    editing.history.add_undo(&current);
+    editing.error = None;
+    state.cursor.set_char_range(Some(after));
     TextEdit::store_state(ctx, id, state);
+}
+
+pub(super) fn cursor(ctx: &egui::Context, id: egui::Id) -> CCursorRange {
+    TextEdit::load_state(ctx, id)
+        .and_then(|state| state.cursor.char_range())
+        .unwrap_or_default()
+}
+
+pub(super) fn history_available(
+    ctx: &egui::Context,
+    id: egui::Id,
+    editing: &Editing,
+    redo: bool,
+) -> bool {
+    let current = Snapshot::new(editing, cursor(ctx, id));
+    if redo {
+        editing.history.has_redo(&current)
+    } else {
+        editing.history.has_undo(&current)
+    }
+}
+
+pub(super) fn restore_history(
+    ctx: &egui::Context,
+    id: egui::Id,
+    editing: &mut Editing,
+    redo: bool,
+) {
+    let mut state = TextEdit::load_state(ctx, id).unwrap_or_default();
+    let current = Snapshot::new(editing, state.cursor.char_range().unwrap_or_default());
+    let restore = if redo {
+        editing.history.redo(&current)
+    } else {
+        editing.history.undo(&current)
+    };
+    if let Some(snapshot) = restore {
+        editing.draft = snapshot.draft.clone();
+        editing.markup = snapshot.markup;
+        editing.font_size = snapshot.font_size;
+        editing.color = snapshot.color;
+        editing.inline_typing = None;
+        editing.error = None;
+        editing.focus = true;
+        state.cursor.set_char_range(Some(snapshot.cursor));
+        TextEdit::store_state(ctx, id, state);
+        ctx.request_repaint();
+    }
+}
+
+pub(super) fn record_input(ctx: &egui::Context, editing: &mut Editing, cursor: CCursorRange) {
+    let current = Snapshot::new(editing, cursor);
+    editing.history.feed_state(ctx.input(|i| i.time), &current);
+}
+
+pub(super) fn set_font_size(ctx: &egui::Context, id: egui::Id, editing: &mut Editing, size: f32) {
+    let state = TextEdit::load_state(ctx, id).unwrap_or_default();
+    let cursor = state.cursor.char_range().unwrap_or_default();
+    let before = Snapshot::new(editing, cursor);
+    editing.font_size = size;
+    record(ctx, id, editing, state, before, cursor);
+}
+
+pub(super) fn set_color(ctx: &egui::Context, id: egui::Id, editing: &mut Editing, color: u8) {
+    let state = TextEdit::load_state(ctx, id).unwrap_or_default();
+    let cursor = state.cursor.char_range().unwrap_or_default();
+    let before = Snapshot::new(editing, cursor);
+    editing.color = color;
+    editing.focus = true;
+    record(ctx, id, editing, state, before, cursor);
 }
 
 /// Applies a toolbar style to the current paragraph or every selected paragraph.
 pub(super) fn format(ctx: &egui::Context, id: egui::Id, editing: &mut Editing, style: NoteLine) {
     let state = TextEdit::load_state(ctx, id).unwrap_or_default();
     let selection = state.cursor.char_range().unwrap_or_default();
-    let before = (selection, editing.draft.clone());
-    let left = byte(&before.1, selection.primary);
-    let right = byte(&before.1, selection.secondary);
-    let span = lines(&before.1, left.min(right)..left.max(right));
-    let selected = &before.1[span.clone()];
+    let before = Snapshot::new(editing, selection);
+    let left = byte(&before.draft.text, selection.primary);
+    let right = byte(&before.draft.text, selection.secondary);
+    let span = lines(&before.draft.text, left.min(right)..left.max(right));
+    let selected = &before.draft.text[span.clone()];
     let markup = editing.markup;
     let same = |left, right| std::mem::discriminant(&left) == std::mem::discriminant(&right);
     let remove = selected
@@ -119,80 +232,103 @@ pub(super) fn format(ctx: &egui::Context, id: egui::Id, editing: &mut Editing, s
         changes.push((start..end, prefix));
         at += line.len() + 1;
     }
-    let mut draft = before.1.clone();
+    let mut draft = before.draft.clone();
     let selection = apply_changes(&mut draft, selection, changes);
-    if draft.len() <= moth_scene::MAX_NOTE_BYTES {
+    if draft.text.len() <= moth_scene::MAX_NOTE_BYTES {
         editing.draft = draft;
         editing.markup = true;
-        record(ctx, id, state, before, (selection, editing.draft.clone()));
+        record(ctx, id, editing, state, before, selection);
     }
     editing.focus = true;
 }
 
-/// Toggles an inline marker around the selection, or inserts an empty pair at the
-/// caret. Keeps egui's selection and undo history, as [`format`] does.
-pub(super) fn format_inline(
-    ctx: &egui::Context,
-    id: egui::Id,
-    editing: &mut Editing,
-    marker: &str,
-) {
+/// Toggles a style independently of the other styles on the selection.
+pub(super) fn format_inline(ctx: &egui::Context, id: egui::Id, editing: &mut Editing, bit: u8) {
     let state = TextEdit::load_state(ctx, id).unwrap_or_default();
     let selection = state.cursor.char_range().unwrap_or_default();
-    let before = (selection, editing.draft.clone());
-    let lo = byte(&before.1, selection.primary).min(byte(&before.1, selection.secondary));
-    let hi = byte(&before.1, selection.primary).max(byte(&before.1, selection.secondary));
-    let (replacement, caret_at) = toggle_inline(&before.1, lo, hi, marker);
-    let mut draft = before.1.clone();
-    draft.replace_range(lo..hi, &replacement);
-    if draft.len() > moth_scene::MAX_NOTE_BYTES {
-        return;
-    }
-    editing.draft = draft;
-    let caret = caret(&editing.draft, caret_at);
-    record(
-        ctx,
-        id,
-        state,
-        before,
-        (CCursorRange::one(caret), editing.draft.clone()),
-    );
-    editing.focus = true;
-}
-
-/// The replacement and final caret of an inline toggle; pure so it can be tested.
-fn toggle_inline(text: &str, lo: usize, hi: usize, marker: &str) -> (String, usize) {
-    let unwrap = hi > lo
-        && text[lo..hi].starts_with(marker)
-        && text[lo..hi].ends_with(marker)
-        && hi - lo >= 2 * marker.len();
-    let replacement = if unwrap {
-        text[lo + marker.len()..hi - marker.len()].to_owned()
+    let (begin, end) = selection_bytes(&editing.draft.text, selection);
+    let before = Snapshot::new(editing, selection);
+    let active = active_inline(editing, selection);
+    if begin == end {
+        editing.inline_typing = Some(if bit == 0 { 0 } else { active ^ bit });
     } else {
-        format!("{marker}{}{marker}", &text[lo..hi])
-    };
-    let caret_at = if unwrap {
-        lo + (hi - lo - 2 * marker.len())
-    } else if hi > lo {
-        hi + 2 * marker.len()
-    } else {
-        lo + marker.len()
-    };
-    (replacement, caret_at)
-}
-
-pub(super) fn display_list_markers(text: &str) -> String {
-    text.split_inclusive('\n')
-        .map(|line| {
-            let (indent, style, body) = NoteLine::parse(line);
-            match style {
-                NoteLine::Bullet | NoteLine::Check(_) => {
-                    format!("{indent}{}{body}", style.prefix())
-                }
-                _ => line.to_owned(),
+        for (style, &byte) in editing.draft.styles[begin..end]
+            .iter_mut()
+            .zip(&editing.draft.text.as_bytes()[begin..end])
+        {
+            if byte == b'\n' {
+                continue;
             }
+            if bit == 0 {
+                *style = 0;
+            } else if active & bit != 0 {
+                *style &= !bit;
+            } else {
+                *style |= bit;
+            }
+        }
+        editing.markup = true;
+        editing.inline_typing = None;
+        record(ctx, id, editing, state, before, selection);
+    }
+    editing.focus = true;
+    ctx.request_repaint();
+}
+
+pub(super) fn can_clear_inline(ctx: &egui::Context, id: egui::Id, editing: &Editing) -> bool {
+    let selection = cursor(ctx, id);
+    let (begin, end) = selection_bytes(&editing.draft.text, selection);
+    if begin == end {
+        active_inline(editing, selection) != 0
+    } else {
+        editing.draft.styles[begin..end]
+            .iter()
+            .any(|&style| style != 0)
+    }
+}
+
+pub(super) fn active_lines(editing: &Editing, selection: CCursorRange) -> Option<NoteLine> {
+    let text = &editing.draft.text;
+    let (start, end) = selection_bytes(text, selection);
+    let mut styles = text[lines(text, start..end)]
+        .split('\n')
+        .map(|line| std::mem::discriminant(&parse_line(line, editing.markup).1));
+    let first = styles.next()?;
+    [
+        NoteLine::Heading,
+        NoteLine::Bullet,
+        NoteLine::Numbered(1),
+        NoteLine::Check(false),
+    ]
+    .into_iter()
+    .find(|style| std::mem::discriminant(style) == first && styles.all(|style| style == first))
+}
+
+pub(super) fn active_inline(editing: &Editing, selection: CCursorRange) -> u8 {
+    let (begin, end) = selection_bytes(&editing.draft.text, selection);
+    if begin == end {
+        editing.inline_typing.unwrap_or_else(|| {
+            editing.draft.text[..begin]
+                .chars()
+                .next_back()
+                .filter(|ch| *ch != '\n')
+                .map_or(0, |ch| editing.draft.styles[begin - ch.len_utf8()])
         })
-        .collect()
+    } else {
+        editing.draft.styles[begin..end]
+            .iter()
+            .copied()
+            .zip(editing.draft.text[begin..end].bytes())
+            .filter_map(|(style, byte)| (byte != b'\n').then_some(style))
+            .reduce(|a, b| a & b)
+            .unwrap_or(0)
+    }
+}
+
+fn selection_bytes(text: &str, selection: CCursorRange) -> (usize, usize) {
+    let a = byte(text, selection.primary);
+    let b = byte(text, selection.secondary);
+    (a.min(b), a.max(b))
 }
 
 /// Turns a typed dash/space or checklist prefix into its visible editor marker
@@ -211,9 +347,11 @@ pub(super) fn show_typed_marker(
     else {
         return;
     };
-    let offset = byte(&editing.draft, selection.primary);
-    let start = editing.draft[..offset].rfind('\n').map_or(0, |at| at + 1);
-    let raw = &editing.draft[start..offset];
+    let offset = byte(&editing.draft.text, selection.primary);
+    let start = editing.draft.text[..offset]
+        .rfind('\n')
+        .map_or(0, |at| at + 1);
+    let raw = &editing.draft.text[start..offset];
     let (indent, style, body) = NoteLine::parse(raw);
     if !body.is_empty()
         || !matches!(style, NoteLine::Bullet | NoteLine::Check(_))
@@ -222,7 +360,7 @@ pub(super) fn show_typed_marker(
         return;
     }
     let range = start + indent.len()..offset;
-    let before = (selection, editing.draft.clone());
+    let before = Snapshot::new(editing, selection);
     let selection = apply_changes(
         &mut editing.draft,
         selection,
@@ -231,16 +369,18 @@ pub(super) fn show_typed_marker(
     record(
         ctx,
         output.response.id,
+        editing,
         output.state.clone(),
         before,
-        (selection, editing.draft.clone()),
+        selection,
     );
     ctx.request_repaint();
 }
 
 const INDENT: &str = "  ";
 
-fn enter(text: &mut String, selection: Range<usize>, soft: bool) -> Option<usize> {
+fn enter(draft: &mut Draft, selection: Range<usize>, soft: bool) -> Option<usize> {
+    let text = &draft.text;
     let line_start = text[..selection.start].rfind('\n').map_or(0, |at| at + 1);
     let line_end = text[selection.start..]
         .find('\n')
@@ -266,7 +406,7 @@ fn enter(text: &mut String, selection: Range<usize>, soft: bool) -> Option<usize
         return None;
     }
     if !soft && body.trim().is_empty() && selection.is_empty() {
-        text.replace_range(line_start..line_end, "");
+        draft.replace(line_start..line_end, "");
         return Some(line_start);
     }
     let next = match style {
@@ -279,16 +419,20 @@ fn enter(text: &mut String, selection: Range<usize>, soft: bool) -> Option<usize
     } else {
         format!("\n{indent}{}", next.prefix())
     };
+    if text.len() - selection.len() + prefix.len() > moth_scene::MAX_NOTE_BYTES {
+        return None;
+    }
     let offset = selection.start + prefix.len();
     let depth = indent.len();
-    text.replace_range(selection, &prefix);
+    draft.replace(selection, &prefix);
     if !soft && let NoteLine::Numbered(number) = next {
-        renumber_following(text, offset, number, depth);
+        renumber_following(draft, offset, number, depth);
     }
     Some(offset)
 }
 
-fn renumber_following(text: &mut String, offset: usize, mut number: u32, depth: usize) {
+fn renumber_following(draft: &mut Draft, offset: usize, mut number: u32, depth: usize) {
+    let text = &draft.text;
     let mut changes = Vec::new();
     let mut start = offset;
     for line in text[offset..].split('\n').skip(1) {
@@ -309,11 +453,14 @@ fn renumber_following(text: &mut String, offset: usize, mut number: u32, depth: 
         ));
     }
     for (span, prefix) in changes.into_iter().rev() {
-        text.replace_range(span, &prefix);
+        if draft.text.len() - span.len() + prefix.len() <= moth_scene::MAX_NOTE_BYTES {
+            draft.replace(span, &prefix);
+        }
     }
 }
 
-fn indent(text: &mut String, selection: CCursorRange, outdent: bool) -> Option<CCursorRange> {
+fn indent(draft: &mut Draft, selection: CCursorRange, outdent: bool) -> Option<CCursorRange> {
+    let text = &draft.text;
     let start = byte(text, selection.primary);
     let end = byte(text, selection.secondary);
     let span = lines(text, start.min(end)..start.max(end));
@@ -344,12 +491,11 @@ fn indent(text: &mut String, selection: CCursorRange, outdent: bool) -> Option<C
         }
         at += line.len() + 1;
     }
-    Some(apply_changes(text, selection, changes))
+    Some(apply_changes(draft, selection, changes))
 }
 
-/// Handles list-specific keys only while the editor owns focus. Regular editing
-/// and IME input stay with the text widget.
-pub(super) fn list_keys(ui: &egui::Ui, id: egui::Id, editing: &mut Editing) {
+/// List indentation affects the full selected lines.
+pub(super) fn list_indent_key(ui: &egui::Ui, id: egui::Id, editing: &mut Editing) {
     if !editing.markup || !ui.memory(|m| m.has_focus(id)) {
         return;
     }
@@ -373,38 +519,31 @@ pub(super) fn list_keys(ui: &egui::Ui, id: egui::Id, editing: &mut Editing) {
             .enumerate()
             .find_map(|(index, event)| match event {
                 Event::Key {
-                    key: key @ (Key::Enter | Key::Tab),
+                    key: Key::Tab,
                     pressed: true,
                     modifiers,
                     ..
                 } if matches!(*modifiers, Modifiers::NONE | Modifiers::SHIFT) => {
-                    Some((index, *key, modifiers.shift))
+                    Some((index, modifiers.shift))
                 }
                 _ => None,
             })
     });
-    let Some((index, key, shift)) = key else {
+    let Some((index, shift)) = key else {
         return;
     };
-    let before = (selection, editing.draft.clone());
-    let mut draft = before.1.clone();
-    let next = if key == Key::Enter {
-        let left = byte(&draft, selection.primary);
-        let right = byte(&draft, selection.secondary);
-        enter(&mut draft, left.min(right)..left.max(right), shift)
-            .map(|at| CCursorRange::one(caret(&draft, at)))
-    } else {
-        indent(&mut draft, selection, shift)
-    };
+    let before = Snapshot::new(editing, selection);
+    let mut draft = before.draft.clone();
+    let next = indent(&mut draft, selection, shift);
     let Some(next) = next else { return };
-    if draft.len() > moth_scene::MAX_NOTE_BYTES {
+    if draft.text.len() > moth_scene::MAX_NOTE_BYTES {
         return;
     }
     ui.input_mut(|input| {
         input.events.remove(index);
     });
     editing.draft = draft;
-    record(ui.ctx(), id, state, before, (next, editing.draft.clone()));
+    record(ui.ctx(), id, editing, state, before, next);
 }
 
 #[cfg(test)]
@@ -412,51 +551,34 @@ mod tests {
     use super::*;
     #[test]
     fn enter_continues_and_exits_nested_checklists() {
-        let mut text = "  - [x] Готово".to_owned();
-        let at = text.len();
+        let mut text = Draft::from_source("  - [x] Готово", false);
+        let at = text.text.len();
         let tail = enter(&mut text, at..at, false).unwrap();
-        assert_eq!(text, "  - [x] Готово\n  □ ");
+        assert_eq!(text.text, "  - [x] Готово\n  □ ");
         enter(&mut text, tail..tail, false).unwrap();
-        assert_eq!(text, "  - [x] Готово\n");
+        assert_eq!(text.text, "  - [x] Готово\n");
     }
 
     #[test]
     fn a_soft_break_preserves_the_number_and_splitting_renumbers_following_items() {
-        let mut text = "1. Первый\n2. Следующий".to_owned();
+        let mut text = Draft::from_source("1. Первый\n2. Следующий", false);
         let at = "1. Первый".len();
         let continuation = enter(&mut text, at..at, true).unwrap();
-        assert_eq!(text, "1. Первый\n  \n2. Следующий");
-        text.insert_str(continuation, "деталь");
+        assert_eq!(text.text, "1. Первый\n  \n2. Следующий");
+        text.replace(continuation..continuation, "деталь");
         let at = continuation + "деталь".len();
         enter(&mut text, at..at, false).unwrap();
-        assert_eq!(text, "1. Первый\n  деталь\n2. \n3. Следующий");
+        assert_eq!(text.text, "1. Первый\n  деталь\n2. \n3. Следующий");
     }
 
     #[test]
     fn indent_and_outdent_preserve_a_multiline_unicode_selection() {
-        let mut text = "- ёж\n- лиса\nостальной текст".to_owned();
-        let end = caret(&text, "- ёж\n- лиса\n".len());
+        let mut text = Draft::from_source("- ёж\n- лиса\nостальной текст", false);
+        let end = caret(&text.text, "- ёж\n- лиса\n".len());
         let selected =
             indent(&mut text, CCursorRange::two(CCursor::default(), end), false).unwrap();
-        assert_eq!(text, "  - ёж\n  - лиса\nостальной текст");
+        assert_eq!(text.text, "  - ёж\n  - лиса\nостальной текст");
         indent(&mut text, selected, true).unwrap();
-        assert_eq!(text, "- ёж\n- лиса\nостальной текст");
-    }
-
-    #[test]
-    fn inline_toggle_wraps_unwraps_and_places_the_caret() {
-        // Wrapping a selection puts the caret after the run.
-        let (replacement, caret) = toggle_inline("привет", 0, "привет".len(), "**");
-        assert_eq!(replacement, "**привет**");
-        assert_eq!(caret, "**привет**".len());
-        // Wrapping an empty selection leaves the caret between the markers.
-        let (replacement, caret) = toggle_inline("", 0, 0, "**");
-        assert_eq!(replacement, "****");
-        assert_eq!(caret, 2);
-        // Unwrapping a fully-marked run strips the markers.
-        let marked = "**привет**";
-        let (replacement, caret) = toggle_inline(marked, 0, marked.len(), "**");
-        assert_eq!(replacement, "привет");
-        assert_eq!(caret, "привет".len());
+        assert_eq!(text.text, "- ёж\n- лиса\nостальной текст");
     }
 }

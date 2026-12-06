@@ -8,6 +8,7 @@ checkout build `cargo build -p mothref --release`; the executable is
 ```sh
 mothref create references.moth
 mothref add references.moth image-a.jpg image-b.png
+mothref import-pdf references.moth artbook.pdf --pages 1-3,7
 mothref arrange references.moth --mode grid --gap 24
 mothref note references.moth "Lighting references" --at 0,-100
 mothref info references.moth --json
@@ -58,7 +59,7 @@ explicit ids. Angles are radians; points/rectangles use comma-separated numbers.
 | `arrange BOARD` | `--mode horizontal\|vertical\|grid\|optimal` (default grid), `--gap N`, `--order z\|name\|time\|path`, optional `--count N`, `--id ...`; alias `layout` |
 | `align BOARD` | `--mode left\|right\|top\|bottom\|horizontal\|vertical\|stack`, `--id ...`; horizontal/vertical distribute |
 | `normalize BOARD` | `--mode width\|height\|size\|area`, `--id ...`; match first z-sorted item |
-| `scale BOARD` | `--factor N`, `--id ...`; scale sizes/positions about first selected frame |
+| `scale BOARD` | `--factor N`, `--id ...`; scale sizes/positions about first selected frame, including a note's font size |
 | `move BOARD` | `--by dx,dy` (alias `--delta`), `--id ...` |
 | `move-to-frame-edge BOARD` | `--edge left\|right\|top\|bottom --frame x,y,width,height`, optional `--id ...`. The frame is in board coordinates, and the selected items move together. Omit IDs to use all items. |
 | `duplicate BOARD` | Optional `--by dx,dy`, `--id ...`; default copies sit right of the board |
@@ -74,7 +75,7 @@ explicit ids. Angles are radians; points/rectangles use comma-separated numbers.
 | `edit BOARD` | Required `--id UUID`; frame/text/name and transform flags below |
 | `gif-info BOARD` | `--id UUID` returns frame count and delays in milliseconds |
 | `gif-frame BOARD [FRAME.png]` | `--id UUID --frame N` captures a composited frame at original resolution. Omit the PNG path to add the frame to the board. `--at x,y` only applies when adding. |
-| `export BOARD DESTINATION` | `--kind scene\|original\|originals\|archive` (default scene), `--id ...`, `--side N` (default 2048), optional `--region x,y,w,h` |
+| `export BOARD DESTINATION` | `--kind scene\|edited-images\|original\|originals\|archive` (default scene), `--id ...`, `--side N` (default 2048), `--region x,y,w,h` for scene export, `--with-overlays` for scene or edited images, `--image-format png\|jpg` for separate edited images, `--overwrite` for a file destination |
 | `pixel-info BOARD` | `--id UUID --point x,y`; original pixel coordinate and image metadata |
 | `gamut BOARD` | `--id IMAGE [--view windows\|cells\|shares] [--sort share\|warm\|light\|hue\|saturation] [--at x,y]`; measures the visible part of the image and adds a color gamut card beside it, linked to the image by an arrow; with a gamut card's id it measures that card's image again, keeping its view and order |
 | `sample BOARD` | `--id UUID --point x,y`; HEX/RGB/HSV sampled without clipboard access |
@@ -94,11 +95,38 @@ For images, use `--image-mark star|diamond|yellow|blue|green|none`. Use
 `none` to remove the mark. JSON `edit` accepts `transform.image_mark`; `info`
 reports it with the other transform fields.
 
+For composition guides use `edit BOARD --id UUID --overlay PRESET[,PRESET...]`. Select several guides with `--overlay thirds,cross`.
+Presets are `thirds`, `grid`, `squares`, `cross`, `phi`, `spiral`, `triangles`,
+`diagonals`, `baroque`, `sinister`, `armature`, `3:4`, `4:3`, `1:1`, `16:9` and
+`custom`. Use `off` to hide, `toggle` to change visibility, or `cycle` to show the
+last set when hidden or advance to a single preset when shown. Configure with `--overlay-columns`
+and `--overlay-rows` (1–64), `--overlay-square-count` (1–64 cells along the short edge), `--overlay-turn` (0–3 clockwise quarter turns),
+`--overlay-mirror [true|false]`, `--overlay-inscribed [true|false]`,
+`--overlay-ratio` (width divided by height), `--overlay-color` (packed sRGB as an
+integer or `0xRRGGBB`), and `--overlay-opacity` (0–100 percent). JSON `edit` uses the
+same names with underscores under `transform`. The item response exposes all
+guide settings under `transform.composition`, with preset names in `guides`.
+Use `export BOARD image.png --id UUID --with-overlays` for one edited image,
+or the JSON `with_overlays` flag. Pass `--overwrite` or `"overwrite":true` to
+replace an existing export file after the new output is complete.
+
+Use `export BOARD selection.png --id UUID GROUP_UUID --with-overlays` to
+combine selected items into one picture with their board positions intact.
+A selected group contributes its members. Use
+`export BOARD edited --kind edited-images --id GROUP_UUID --with-overlays`
+to create a new folder containing one PNG per image item, including distinct
+edits to multiple copies of the same original. Omit IDs to export the whole board.
+Use a `.jpg` or `.jpeg` destination for one JPEG, or `--image-format jpg` for
+separate JPEGs. Transparent areas are composited on white.
+
+
+
 Use `group-edit` for group titles. `edit --name` renames images, notes and strokes.
 
 Notes recognize `# Heading`, `- Item`, `1. Item`, `- [ ] To do` and
 `- [x] Done` at the start of a line. Indent list entries by two spaces to nest them.
 The editor also accepts the visible markers `•`, `□` and `▣` followed by a space.
+`note --kind note` (the default) creates a pastel card with a fixed initial width and a height that fits the text.
 `note --kind label` keeps literal text and omits the card backing.
 `note --kind list` adds bullets to plain lines. JSON uses the optional `kind` field.
 `info` returns the presentation as `transform.note_kind`. Older plain notes can opt in via `edit --note-markup`. Text, font size,
@@ -125,6 +153,8 @@ Scene export chooses PNG/SVG/PDF from the destination extension. `original`
 requires one image UUID; `originals` creates a new directory; `archive` creates ZIP.
 Original exports preserve source bytes. Scene rendering/sample colors use the
 native bounded image previews. Requested scene side is clamped to 1..4096.
+
+`import-pdf BOARD PDF [--pages RANGE]` imports ascending, unique, one-based pages as separate references. Omit the range or pass `--pages "*"` to import every page. The original PDF is stored once in the board. The JSON operation uses `op: "import-pdf"`, `path` and optional `pages`.
 
 ## Coordinates and avoiding accidental overlap
 

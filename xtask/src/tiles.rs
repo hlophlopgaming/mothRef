@@ -39,6 +39,7 @@ pub fn run() -> anyhow::Result<()> {
     )?;
     let hash = moth_io::decode(include_bytes!("../../corpus/images/4k.jpg"), 16)?.hash;
     let request = Request {
+        pdf_page: None,
         handle: Handle(0),
         blob: Some(hash),
         tile: Some(Tile {
@@ -106,6 +107,7 @@ impl Smoke {
             pool,
             cache,
             request: Request {
+                pdf_page: None,
                 handle: Handle(0),
                 blob: Some(hash),
                 tile: Some(Tile {

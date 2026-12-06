@@ -55,6 +55,13 @@ impl App {
                 })
             }
             SaveNoteDraft | CancelNoteDraft => self.editing.is_some(),
+            NoteClearFormatting => self.editing.as_ref().is_some_and(|editing| {
+                super::super::note_edit::can_clear_inline(
+                    self.shell.context(),
+                    canvas::note_editor_id(editing.id),
+                    editing,
+                )
+            }),
             Paste | Undo | Redo | Note | AddLabel | AddList => true,
             _ => !self.workspace.board.selection.is_empty(),
         }
@@ -95,14 +102,11 @@ impl App {
                 return None;
             }
             NoteBold | NoteItalic | NoteUnderline | NoteStrike | NoteHighlight => {
-                let marker = match action {
-                    NoteBold => "**",
-                    NoteItalic => "*",
-                    NoteUnderline => "__",
-                    NoteStrike => "~~",
-                    _ => "==",
-                };
-                self.format_note_inline(marker);
+                self.format_note_inline(action.note_style());
+                return None;
+            }
+            NoteClearFormatting => {
+                self.format_note_inline(0);
                 return None;
             }
             NoteColorDefault | NoteColorYellow | NoteColorPink | NoteColorBlue | NoteColorGreen
@@ -111,6 +115,11 @@ impl App {
                     .iter()
                     .position(|candidate| *candidate == action)
                     .unwrap_or(0) as u8;
+                if let Some(editing) = &mut self.editing {
+                    let id = canvas::note_editor_id(editing.id);
+                    super::super::note_edit::set_color(self.shell.context(), id, editing, code);
+                    return None;
+                }
                 let items = items
                     .into_iter()
                     .filter(|item| item.note().is_some() && item.transform.note_color != code)
@@ -170,6 +179,7 @@ impl App {
                         transform.note_font_size.max(0.001),
                         transform.note_wrap.then_some(rect.width),
                         transform.note_markup,
+                        transform.note_kind,
                     );
                     rect.width = width;
                     rect.height = height;
@@ -217,6 +227,18 @@ impl App {
                 },
             ),
             Paste => Intent::Paste,
+            Undo | Redo if self.editing.is_some() => {
+                if let Some(editing) = &mut self.editing {
+                    let id = canvas::note_editor_id(editing.id);
+                    super::super::note_edit::restore_history(
+                        self.shell.context(),
+                        id,
+                        editing,
+                        action == Redo,
+                    );
+                }
+                return None;
+            }
             Undo => Intent::Undo,
             Redo => Intent::Redo,
             Note | AddLabel | AddList => {

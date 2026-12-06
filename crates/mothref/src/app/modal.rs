@@ -9,6 +9,7 @@ pub(super) struct Modal {
     /// The system "Save as" dialog is open; the board waits for its answer.
     pub(super) dialog: Option<()>,
     pub(super) recovery: usize,
+    pub(super) composition: Option<super::composition::Draft>,
     /// Snapshot of target groups and the uncommitted RGB draft.
     pub(super) group_color: Option<(Vec<moth_scene::Uuid>, [u8; 3])>,
 }
@@ -123,6 +124,7 @@ impl Modal {
                 intents.push(Intent::Action(Action::CancelGroupColor));
             }
         }
+        super::composition::Draft::show(&mut self.composition, ui, board, enabled, &mut intents);
         let recovery_paths = workspace.recovery_paths();
         if workspace.library && !recovery_paths.is_empty() && board.scene.is_empty() {
             self.recovery = self.recovery.min(recovery_paths.len() - 1);

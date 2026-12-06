@@ -67,7 +67,7 @@ Priorities: **P0** = no release without it, **P1** = required for 1.0, **P2** = 
 | Library sorting, views, board stats, library health | MothRef | P1 | M5 |
 | Palette export/import (`.gpl`, `.ase`) | MothRef | P1 | M6 |
 | SpaceMouse | PureRef 2.0 | P2 | after 1.0 |
-| Composition overlays | MothRef | P1 | M4 |
+| Composition overlays (shipped) | MothRef | P1 | M4 |
 | Ruler with calibration (target 1.5) | This Ruler Rules | P2 | M10 |
 | Mirror view | MothRef | P2 | M10 |
 | Value check, perspective helper (target 2.0) | MothRef | P2 | M10 |
@@ -80,7 +80,7 @@ Priorities: **P0** = no release without it, **P1** = required for 1.0, **P2** = 
 | CLI / headless automation (native subcommands + JSON-lines in the GUI binary) | MothRef | P0 | M2 — implemented; see [CLI reference](CLI.md) |
 | Fetch images from HTTP(S) URLs into a board | MothRef | P0 | M2 — CLI implemented; HTTP E2E qualification pending |
 | Local drop API, ShareX / ComfyUI / file-manager integrations (target 1.5) | RefDrop, PureDrop, MothRef | P2 | M14 |
-| PDF import with page picker (release to be confirmed) | MothRef | P2 | M15 |
+| PDF import with page picker (release to be confirmed) | MothRef | P2 | M15 — separate page references implemented |
 | Excalidraw, draw.io and UML/XML import (target 2.0) | MothRef | P2 | M16 |
 | Blender plugin (target 2.0) | MothRef | P2 | M16 |
 | Video-frame capture from the browser (target 2.0) | RefDrop, MothRef | P2 | M16 |
@@ -170,8 +170,9 @@ As in PureRef: when nothing is selected, arrange/align/normalize actions apply t
 - [ ] Comment on an image, shown as an icon and tooltip (PR) — M6, with comment pins
 
 ### Notes (M2 plain, M4 rich)
-- [x] Notes auto-size to text; manual size wraps text (PR)
+- [x] Notes auto-size to text. Drag a corner to scale the note and its text together, or hold Shift to change the wrapping width (PR).
 - [x] Labels, note cards and lists with headings, nested bullets, numbering and clickable checklist entries — M4
+- [x] Enter edits the selected note. The editor supports text size, card color, active style indicators, clear inline formatting, and draft undo/redo — M4
 - [ ] Creating a note with an image or group selected parents it to that item (PR) — M4
 - [ ] Copy / paste text formatting (PR) — M4
 - [ ] Links to local files; clicking a link to a `.moth` / `.pur` / `.bee` file opens that board (PR) — M4
@@ -213,6 +214,7 @@ As in PureRef: when nothing is selected, arrange/align/normalize actions apply t
 Inventory of [Milanote](https://milanote.com) features from its [help center](https://help.milanote.com/llms.txt), [keyboard shortcuts](https://help.milanote.com/getting-started/shortcuts) and [release notes](https://milanote.com/releases), with a decision for each. MothRef takes what helps collect and arrange references offline; it skips what only makes sense for a cloud SaaS. Milestone in brackets; **skip** = not planned, **after 1.0** = P2.
 
 ### Cards and elements
+- [x] Pastel sticky notes with inline editing, soft shadows and automatic text wrapping (M4)
 - [ ] **Note card**: rich text with large/normal heading, bold, italic, underline, strikethrough, highlight, bullet/numbered/check lists, quote, code block, indent, center alignment (M4)
 - [ ] Markdown shortcuts at line start: `#`, `.`/`-`, `1.`, `[ ]`, `>` (M4)
 - [ ] Optional **source line** at the bottom of a note; Ctrl/⌘+Enter copies it to the next note (M6)
@@ -234,7 +236,8 @@ Inventory of [Milanote](https://milanote.com) features from its [help center](ht
 - [ ] **Comment pins** on items, shown on hover; hidden in presentation mode (M6)
 - [ ] Table card with formulas (after 1.0)
 - [ ] Document card — long-form text opened full-screen (after 1.0)
-- [ ] PDF documents (M15); other file cards and audio cards (after 1.0)
+- [x] PDF pages as individual references with a page picker (M15)
+- [ ] PDF document card with page navigation (M15); other file cards and audio cards (after 1.0)
 - [ ] Video card and video link embeds (YouTube, Vimeo) (after 1.0, together with video on the canvas)
 - Map card — **skip** (needs online map tiles)
 - Built-in stock photo search (Pexels) — **skip** (network service; the browser extension covers collecting)

@@ -686,8 +686,20 @@ pub fn enabled_button(
     selected: bool,
     enabled: bool,
 ) -> Response {
+    button_with_ink(ui, icon, label, selected, enabled, enabled)
+}
+
+/// Keeps the icon legible while a brief input block makes the button unavailable.
+pub fn button_with_ink(
+    ui: &mut Ui,
+    icon: Icon,
+    label: &str,
+    selected: bool,
+    enabled: bool,
+    bright: bool,
+) -> Response {
     let tokens = crate::tokens(ui.ctx());
-    button_with_colors(ui, icon, label, selected, enabled, tokens)
+    button_with_colors(ui, icon, label, selected, enabled, bright, tokens)
 }
 
 /// Keeps controls legible over pictures regardless of the window theme.
@@ -702,7 +714,7 @@ pub fn theater_button(
     let mut tokens = crate::Tokens::DARK;
     tokens.text = theme.on_theater;
     tokens.accent_text = theme.on_theater;
-    button_with_colors(ui, icon, label, selected, enabled, tokens)
+    button_with_colors(ui, icon, label, selected, enabled, enabled, tokens)
 }
 
 fn button_with_colors(
@@ -711,6 +723,7 @@ fn button_with_colors(
     label: &str,
     selected: bool,
     enabled: bool,
+    bright: bool,
     tokens: crate::Tokens,
 ) -> Response {
     // Ghost buttons: no idle fill, so bars of icons read as one calm surface; hover
@@ -727,7 +740,11 @@ fn button_with_colors(
     );
     let hover = ui.ctx().animate_bool_with_time(
         response.id.with("hover"),
-        response.hovered() && enabled,
+        if enabled {
+            response.hovered()
+        } else {
+            bright && response.contains_pointer()
+        },
         ui.style().animation_time,
     );
     let pressed = response.is_pointer_button_down_on();
@@ -749,7 +766,7 @@ fn button_with_colors(
             fill.gamma_multiply(hover * if selected { 0.5 } else { 1. }),
         );
     }
-    let color = if !enabled {
+    let color = if !bright {
         tokens.text_muted.gamma_multiply(0.6)
     } else if selected {
         tokens.accent_text
@@ -759,7 +776,8 @@ fn button_with_colors(
         tokens.text.gamma_multiply(0.85)
     };
     paint(ui, response.rect, icon, color);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label));
     response.on_hover_text(label)
 }
 

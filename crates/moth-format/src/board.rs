@@ -12,8 +12,11 @@ use std::{
 
 /// Schema the writer produces. Boards with an older header are compacted to it before
 /// a checkpoint is appended, so a file never mixes record layouts across headers.
-pub const SCHEMA: u8 = 13;
-const HEADER: &[u8; 16] = b"MOTH\x0d\0\0\0\0\0\0\0\0\0\0\0";
+pub const SCHEMA: u8 = 16;
+const HEADER: &[u8; 16] = b"MOTH\x10\0\0\0\0\0\0\0\0\0\0\0";
+const HEADER_V15: &[u8; 16] = b"MOTH\x0f\0\0\0\0\0\0\0\0\0\0\0";
+const HEADER_V14: &[u8; 16] = b"MOTH\x0e\0\0\0\0\0\0\0\0\0\0\0";
+const HEADER_V13: &[u8; 16] = b"MOTH\x0d\0\0\0\0\0\0\0\0\0\0\0";
 /// Schema-12 boards use only the low bit of the note wrap byte.
 const HEADER_V12: &[u8; 16] = b"MOTH\x0c\0\0\0\0\0\0\0\0\0\0\0";
 /// Schema-11 boards predate note card colors.
@@ -43,6 +46,8 @@ pub const MAX_RECORD: u64 = 256 * 1024 * 1024;
 /// Record kind of the board preview (schema 7): a rebuildable summary written last by
 /// every save, so the library reads a card from the end of the file.
 pub const PREVIEW: u8 = 4;
+/// A checked group of PDF page inserts made visible by one durable footer.
+pub const PDF_IMPORT: u8 = 5;
 /// Largest preview record.
 pub const MAX_PREVIEW: u64 = 1024 * 1024;
 /// Thumbnails a preview holds at most.
@@ -68,7 +73,8 @@ const INSERT_TEXT_FIXED: usize = 1 + 16 + 4 + 16 + 32;
 /// Longest accepted text insert or SetText command (text plus a fractional index).
 const MAX_TEXT_COMMAND: u64 =
     INSERT_TEXT_FIXED as u64 + moth_scene::MAX_NOTE_BYTES as u64 + 4096 + 1026 + 16;
-/// Bytes of fixed command fields in a transform record.
+const COMPOSITION_PREFIX: usize = 16;
+/// Bytes of fixed command fields in a legacy transform record.
 const SET_TRANSFORM_LEN: usize = 1 + 16 + 21;
 /// Distinguishes unsupported files from recoverable torn tails.
 #[derive(Debug, thiserror::Error)]
@@ -197,6 +203,9 @@ pub fn peek_preview(reader: &mut dyn ReadSeek) -> Result<Option<Preview>, Error>
     let mut header = [0; 16];
     reader.read_exact(&mut header)?;
     if &header != HEADER
+        && &header != HEADER_V15
+        && &header != HEADER_V14
+        && &header != HEADER_V13
         && &header != HEADER_V12
         && &header != HEADER_V11
         && &header != HEADER_V10
@@ -314,7 +323,7 @@ pub fn append(
 ) -> Result<u64, Error> {
     if payload.len() as u64 > MAX_RECORD
         || offset < HEADER.len() as u64
-        || !matches!(kind, 1..=PREVIEW)
+        || !matches!(kind, 1..=PDF_IMPORT)
         || (kind == PREVIEW && payload.len() as u64 > MAX_PREVIEW)
     {
         return Err(Error::Budget);
@@ -336,7 +345,11 @@ pub fn encode(command: &Command) -> Vec<u8> {
     let mut bytes = Vec::new();
     match command {
         Command::Insert(item) => match &item.content {
-            Content::Image(blob) => {
+            Content::Image(blob) | Content::PdfPage { document: blob, .. } => {
+                if let Some(index) = item.pdf_index() {
+                    bytes.push(27);
+                    bytes.extend_from_slice(&index.to_le_bytes());
+                }
                 bytes.push(if item.source.is_some() { 21 } else { 14 });
                 bytes.extend_from_slice(item.id.as_bytes());
                 bytes.extend_from_slice(blob.as_bytes());
@@ -438,7 +451,31 @@ pub fn encode(command: &Command) -> Vec<u8> {
         wrapped.extend_from_slice(&bytes);
         return wrapped;
     }
-    bytes
+    let composition = match command {
+        Command::Insert(item) if item.blob().is_some() => item.transform.composition,
+        Command::SetTransform { transform, .. } => transform.composition,
+        _ => return bytes,
+    };
+    if composition == moth_scene::Composition::default() {
+        return bytes;
+    }
+    let mut wrapped = Vec::with_capacity(COMPOSITION_PREFIX + bytes.len());
+    wrapped.push(26);
+    wrapped.extend(composition.guides.to_le_bytes());
+    wrapped.extend([
+        u8::from(composition.enabled)
+            | u8::from(composition.mirror) << 1
+            | u8::from(composition.inscribed) << 2,
+        composition.grid[0],
+        composition.grid[1],
+        composition.turn,
+    ]);
+    wrapped.extend(composition.ratio.to_le_bytes());
+    wrapped.extend(composition.color);
+    wrapped.push(composition.opacity);
+    wrapped.push(composition.square_count);
+    wrapped.extend(bytes);
+    wrapped
 }
 fn source_bytes(bytes: &mut Vec<u8>, source: &Source) {
     match source {
@@ -556,6 +593,73 @@ fn transform_bytes(bytes: &mut Vec<u8>, t: Transform) {
     bytes.push(t.note_wrap as u8 | (t.image_mark as u8) << 1);
 }
 fn decode(bytes: &[u8]) -> Result<Command, Error> {
+    if let Some(tag @ (25 | 26)) = bytes.first().copied() {
+        let (guides, start) = if tag == 25 {
+            let code = *bytes.get(1).ok_or(Error::Invalid)?;
+            (
+                moth_scene::Guide::ALL
+                    .get(code as usize)
+                    .ok_or(Error::Invalid)?
+                    .bit(),
+                2,
+            )
+        } else {
+            let mask = bytes.get(1..3).ok_or(Error::Invalid)?;
+            (
+                u16::from_le_bytes(mask.try_into().map_err(|_| Error::Invalid)?),
+                3,
+            )
+        };
+        let end = if tag == 25 { 14 } else { COMPOSITION_PREFIX };
+        let header = bytes.get(start..end).ok_or(Error::Invalid)?;
+        let inner = &bytes[end..];
+        if !matches!(inner.first(), Some(13 | 14 | 21 | 27)) || header[0] > 7 {
+            return Err(Error::Invalid);
+        }
+        let composition = moth_scene::Composition {
+            guides,
+            enabled: header[0] & 1 != 0,
+            mirror: header[0] & 2 != 0,
+            inscribed: header[0] & 4 != 0,
+            grid: [header[1], header[2]],
+            square_count: header.get(12).copied().unwrap_or(header[1]),
+            turn: header[3],
+            ratio: f32::from_le_bytes(header[4..8].try_into().map_err(|_| Error::Invalid)?),
+            color: [header[8], header[9], header[10]],
+            opacity: header[11],
+        };
+        if !composition.valid() {
+            return Err(Error::Invalid);
+        }
+        let mut command = decode(inner)?;
+        match &mut command {
+            Command::Insert(item) => item.transform.composition = composition,
+            Command::SetTransform { transform, .. } => transform.composition = composition,
+            _ => return Err(Error::Invalid),
+        }
+        return Ok(command);
+    }
+
+    if bytes.first() == Some(&27) {
+        let index = u32::from_le_bytes(
+            bytes
+                .get(1..5)
+                .ok_or(Error::Invalid)?
+                .try_into()
+                .map_err(|_| Error::Invalid)?,
+        );
+        let inner = bytes.get(5..).ok_or(Error::Invalid)?;
+        if index >= moth_scene::MAX_PDF_PAGES || !matches!(inner.first(), Some(14 | 21)) {
+            return Err(Error::Invalid);
+        }
+        let Command::Insert(mut item) = decode(inner)? else {
+            return Err(Error::Invalid);
+        };
+        let document = item.blob().ok_or(Error::Invalid)?;
+        item.content = Content::PdfPage { document, index };
+        return Ok(Command::Insert(item));
+    }
+
     if bytes.first() == Some(&23) {
         let length = u16::from_le_bytes(
             bytes
@@ -641,6 +745,7 @@ fn decode(bytes: &[u8]) -> Result<Command, Error> {
             },
             note_wrap: wrap_and_mark & 1 != 0,
             image_mark: ImageMark::from_code(wrap_and_mark >> 1).ok_or(Error::Invalid)?,
+            composition: moth_scene::Composition::default(),
             note_markup: flags & 4 != 0,
             note_kind: match flags & 24 {
                 0 => NoteKind::Card,
@@ -1038,6 +1143,9 @@ pub fn read(reader: &mut dyn ReadSeek) -> Result<Board, Error> {
     let mut header = [0; 16];
     reader.read_exact(&mut header)?;
     if &header != HEADER
+        && &header != HEADER_V15
+        && &header != HEADER_V14
+        && &header != HEADER_V13
         && &header != HEADER_V12
         && &header != HEADER_V11
         && &header != HEADER_V10
@@ -1152,9 +1260,35 @@ pub fn read(reader: &mut dyn ReadSeek) -> Result<Board, Error> {
                     reader.read_exact(&mut bytes)?;
                     board.scene = restore(&bytes, &board.blobs)?;
                 }
+                PDF_IMPORT if &header == HEADER => {
+                    if size > 32 * 1024 * 1024 {
+                        return Err(Error::Budget);
+                    }
+                    reader.seek(SeekFrom::Start(start))?;
+                    let mut bytes = vec![0; size as usize];
+                    reader.read_exact(&mut bytes)?;
+                    let pages = restore(&bytes, &board.blobs)?;
+                    if pages.is_empty()
+                        || pages.len() > moth_scene::MAX_PDF_PAGES as usize
+                        || board.scene.len() + pages.len() > 1_000_000
+                        || pages.items().any(|item| {
+                            item.pdf_index().is_none()
+                                || item.parent.is_some()
+                                || board.scene.get(item.id).is_some()
+                        })
+                    {
+                        return Err(Error::Invalid);
+                    }
+                    for item in pages.items() {
+                        board.scene.apply(Command::Insert(item.clone()))?;
+                    }
+                }
                 // Previews are derived data for the library: the scene never reads them.
                 PREVIEW
                     if &header == HEADER
+                        || &header == HEADER_V15
+                        || &header == HEADER_V14
+                        || &header == HEADER_V13
                         || &header == HEADER_V12
                         || &header == HEADER_V11
                         || &header == HEADER_V10
@@ -1238,6 +1372,48 @@ pub fn compact(storage: &dyn crate::Storage, handle: crate::Handle) -> Result<()
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pdf_import_footer_commits_every_page_or_none() {
+        let original = include_bytes!("../../../corpus/pdf/rotated-vector.pdf");
+        let hash = blake3::hash(original);
+        let mut scene = moth_scene::Scene::default();
+        let mut file = Vec::new();
+        super::initialize(&mut file).unwrap();
+        let offset = super::append(&mut file, 16, 1, original).unwrap();
+        for index in 0..2 {
+            let item = moth_scene::Item::pdf_page(
+                hash,
+                index,
+                moth_scene::Rect {
+                    x: index as f32 * 100.,
+                    y: 0.,
+                    width: 100.,
+                    height: 100.,
+                },
+                scene.top(),
+            );
+            let id = item.id;
+            let inverse = scene
+                .apply(moth_scene::Command::Insert(item.clone()))
+                .unwrap();
+            scene.apply(inverse).unwrap();
+            assert!(scene.get(id).is_none());
+            scene.apply(moth_scene::Command::Insert(item)).unwrap();
+        }
+        let batch = super::snapshot(&scene).unwrap();
+        super::append(&mut file, offset, super::PDF_IMPORT, &batch).unwrap();
+        for cut in offset as usize..file.len() {
+            let truncated = super::read(&mut std::io::Cursor::new(&file[..cut])).unwrap();
+            assert!(truncated.scene.is_empty());
+        }
+        let loaded = super::read(&mut std::io::Cursor::new(file)).unwrap();
+        assert_eq!(loaded.blobs.len(), 1);
+        assert_eq!(loaded.scene.len(), 2);
+        for item in scene.items() {
+            assert_eq!(loaded.scene.get(item.id), Some(item));
+        }
+    }
+
     use super::*;
     use proptest::prelude::*;
     use std::io::Cursor;
@@ -1333,6 +1509,65 @@ mod tests {
     }
 
     #[test]
+    fn schema_thirteen_opens_without_guides_and_overlay_commands_survive_replay() {
+        let fixture = include_bytes!("../../../corpus/moth/v13.moth");
+        let mut board = read(&mut Cursor::new(fixture)).unwrap();
+        assert!(
+            board
+                .scene
+                .items()
+                .all(|item| item.transform.composition == Default::default())
+        );
+        let item = board
+            .scene
+            .items()
+            .find(|item| item.blob().is_some())
+            .unwrap();
+        let id = item.id;
+        let mut transform = item.transform;
+        transform.composition = moth_scene::Composition {
+            enabled: true,
+            guides: moth_scene::Guide::Spiral.bit() | moth_scene::Guide::Cross.bit(),
+            grid: [3, 5],
+            square_count: 7,
+            turn: 3,
+            mirror: true,
+            inscribed: true,
+            ratio: 1.25,
+            color: [12, 34, 56],
+            opacity: 77,
+        };
+        let command = encode(&Command::SetTransform { id, transform });
+        for i in 0..command.len() {
+            assert!(decode(&command[..i]).is_err());
+        }
+        board.scene.apply(decode(&command).unwrap()).unwrap();
+        assert_eq!(board.scene.get(id).unwrap().transform, transform);
+        let mut broken = command;
+        broken[6] = 4;
+        assert!(decode(&broken).is_err());
+    }
+
+    #[test]
+    fn schema_fourteen_migrates_its_single_preset() {
+        let bytes = include_bytes!("../../../corpus/moth/v14.moth");
+        assert_eq!(bytes[4], 14);
+        let board = read(&mut Cursor::new(bytes)).unwrap();
+        let guide = board
+            .scene
+            .items()
+            .find(|item| item.transform.composition.enabled)
+            .unwrap()
+            .transform
+            .composition;
+        assert_eq!(
+            guide.selected().collect::<Vec<_>>(),
+            [moth_scene::Guide::Spiral]
+        );
+        assert_eq!(guide.opacity, 73);
+    }
+
+    #[test]
     fn schema_twelve_migrates_with_unmarked_images_and_keeps_note_colors() {
         let bytes = include_bytes!("../../../corpus/moth/v12.moth");
         assert_eq!(bytes[4], 12);
@@ -1395,11 +1630,16 @@ mod tests {
         assert!(read(&mut Cursor::new(&bytes)).unwrap().scene.is_empty());
     }
     #[test]
-    fn marked_checkpoint_is_atomic_at_every_truncation() {
+    fn marked_checkpoint_with_guide_is_atomic_at_every_truncation() {
         let (mut bytes, item) = base();
         let mut scene = Scene::default();
         let mut marked = item.clone();
         marked.transform.image_mark = ImageMark::Star;
+        marked.transform.composition = moth_scene::Composition {
+            enabled: true,
+            guides: moth_scene::Guide::Armature.bit(),
+            ..Default::default()
+        };
         scene.apply(Command::Insert(marked.clone())).unwrap();
         let start = bytes.len();
         append(&mut bytes, start as u64, 3, &snapshot(&scene).unwrap()).unwrap();
@@ -2070,10 +2310,27 @@ mod tests {
     }
     proptest! {
         #[test]
-        fn scene_roundtrip(x in -10000f32..10000., y in -10000f32..10000., rotation in -10f32..10., scale in 0.01f32..100., dx in -5f32..5., dy in -5f32..5., mirror in any::<bool>(), spin in -10f32..10., opacity in 0f32..=1., grayscale in any::<bool>(), sampling in 0u8..4, note_font_size in 1f32..200., note_wrap in any::<bool>(), note_markup in any::<bool>(), note_color in 0u8..moth_scene::NOTE_COLORS, mark in 0..ImageMark::ALL.len(), name in "[a-zA-Z0-9_]{0,40}[.]png") {
+        fn pdf_page_roundtrips_and_undoes(index in 0..2u32, x in -4000f32..4000.) {
+            let original = include_bytes!("../../../corpus/pdf/rotated-vector.pdf");
+            let mut scene = Scene::default();
+            let page = Item::pdf_page(blake3::hash(original), index, Rect { x, y: 0., width: 20., height: 30. }, None);
+            let inverse = scene.apply(Command::Insert(page.clone())).unwrap();
+            scene.apply(inverse).unwrap();
+            prop_assert!(scene.is_empty());
+            scene.apply(Command::Insert(page.clone())).unwrap();
+            let mut file = Vec::new();
+            initialize(&mut file).unwrap();
+            let offset = append(&mut file, 16, 1, original).unwrap();
+            append(&mut file, offset, 3, &snapshot(&scene).unwrap()).unwrap();
+            let saved = read(&mut Cursor::new(file)).unwrap();
+            prop_assert_eq!(saved.scene.get(page.id), Some(&page));
+        }
+
+        #[test]
+        fn scene_roundtrip(x in -10000f32..10000., y in -10000f32..10000., rotation in -10f32..10., scale in 0.01f32..100., dx in -5f32..5., dy in -5f32..5., mirror in any::<bool>(), spin in -10f32..10., opacity in 0f32..=1., grayscale in any::<bool>(), sampling in 0u8..4, note_font_size in 1f32..200., note_wrap in any::<bool>(), note_markup in any::<bool>(), note_color in 0u8..moth_scene::NOTE_COLORS, mark in 0..ImageMark::ALL.len(), guide in 0..moth_scene::Guide::ALL.len(), visible in any::<bool>(), name in "[a-zA-Z0-9_]{0,40}[.]png") {
             let (mut bytes,mut item)=base();
             item.rect.x=x; item.rect.y=y; item.name=name;
-            item.transform=Transform{opacity,grayscale,sampling:moth_scene::Sampling::from_code(sampling).unwrap(),note_font_size,note_wrap,note_markup,note_kind: NoteKind::Card,note_color,image_mark:ImageMark::ALL[mark],rotation,flip:[mirror,!mirror],content_offset:[dx,dy],content_scale:scale,content_rotation:spin};
+            item.transform=Transform{opacity,grayscale,sampling:moth_scene::Sampling::from_code(sampling).unwrap(),note_font_size,note_wrap,note_markup,note_kind: NoteKind::Card,note_color,image_mark:ImageMark::ALL[mark],composition:moth_scene::Composition{guides: moth_scene::Guide::ALL[guide].bit(),enabled:visible,..Default::default()},rotation,flip:[mirror,!mirror],content_offset:[dx,dy],content_scale:scale,content_rotation:spin};
             let offset=bytes.len() as u64;
             append(&mut bytes,offset,2,&encode(&Command::Remove(item.id))).unwrap();
             let offset=bytes.len() as u64;

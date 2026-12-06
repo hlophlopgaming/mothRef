@@ -15,6 +15,15 @@ pub enum NoteKind {
 }
 
 impl NoteKind {
+    /// Extra paper margin for wrapped cards. Auto-fit text keeps its tighter inset.
+    pub fn padding(self, font_size: f32, wrapped: bool) -> f32 {
+        if self == Self::Card && wrapped {
+            font_size / 2.
+        } else {
+            font_size / 4.
+        }
+    }
+
     /// Name used by the native interface.
     pub fn code(self) -> &'static str {
         match self {
@@ -153,7 +162,8 @@ pub struct NoteSpan<'a> {
 }
 
 /// Markdown markers tested in this order, so `**` wins over `*` and `~~` over `~`.
-const INLINE_MARKERS: [(&str, u8); 5] = [
+const INLINE_MARKERS: [(&str, u8); 6] = [
+    ("***", span::BOLD | span::ITALIC),
     ("**", span::BOLD),
     ("~~", span::STRIKE),
     ("__", span::UNDERLINE),
@@ -179,43 +189,49 @@ fn push_span<'a>(
 
 /// Splits a note line body into inline runs, stripping `**bold**`, `*italic*`,
 /// `~~strike~~`, `__underline__` and `==highlight==` markers. A backslash before a
-/// marker keeps it literal; an unmatched marker stays literal too.
-///
-/// shortcut: markers do not nest across each other — a `*` inside `**…**` stays
-/// literal. Fine for short notes; upgrade to a real tokenizer if rich notes grow.
+/// marker keeps it literal; an unmatched marker stays literal too. Distinct
+/// styles can be nested and triple asterisks combine bold and italic.
 pub fn inline_spans(body: &str) -> Vec<NoteSpan<'_>> {
+    let mut spans = Vec::new();
+    parse_inline(body, 0, &mut spans);
+    spans
+}
+
+fn parse_inline<'a>(body: &'a str, style: u8, spans: &mut Vec<NoteSpan<'a>>) {
     let marker_at = |at: usize| {
         INLINE_MARKERS
             .iter()
             .find(|(m, _)| body[at..].starts_with(m))
             .map(|&(m, b)| (m, b))
     };
-    let mut spans: Vec<NoteSpan<'_>> = Vec::new();
-    let style = 0u8;
     let mut run_start = 0usize;
     let mut i = 0usize;
     while i < body.len() {
         if body.as_bytes()[i] == b'\\'
-            && let Some((marker, _)) = marker_at(i + 1)
+            && matches!(
+                body.as_bytes().get(i + 1),
+                Some(b'\\' | b'*' | b'~' | b'_' | b'=')
+            )
         {
             // An escaped marker is literal text without its backslash.
-            push_span(&mut spans, body, style, run_start, i);
+            push_span(spans, body, style, run_start, i);
             run_start = i + 1;
-            i += 1 + marker.len();
+            i += 2;
             continue;
         }
         let Some((marker, bit)) = marker_at(i) else {
             i += body[i..].chars().next().unwrap().len_utf8();
             continue;
         };
-        let close = body[i + marker.len()..]
-            .find(marker)
-            .map(|at| at + i + marker.len());
+        let content = i + marker.len();
+        let close = (style & bit == 0)
+            .then(|| closing_marker(body, content, marker))
+            .flatten();
         if let Some(close) = close
             && !body[i + marker.len()..close].is_empty()
         {
-            push_span(&mut spans, body, style, run_start, i);
-            push_span(&mut spans, body, style ^ bit, i + marker.len(), close);
+            push_span(spans, body, style, run_start, i);
+            parse_inline(&body[content..close], style | bit, spans);
             run_start = close + marker.len();
             i = run_start;
             continue;
@@ -223,13 +239,25 @@ pub fn inline_spans(body: &str) -> Vec<NoteSpan<'_>> {
         // No closing marker (or an empty run): keep the marker as literal text.
         i += marker.len();
     }
-    push_span(&mut spans, body, style, run_start, body.len());
-    spans
+    push_span(spans, body, style, run_start, body.len());
 }
 
-/// Interior space in board units between a note's content and its frame.
-pub fn note_padding(font_size: f32) -> f32 {
-    font_size / 4.
+fn closing_marker(text: &str, content: usize, marker: &str) -> Option<usize> {
+    let mut start = content;
+    while let Some(offset) = text[start..].find(marker) {
+        let at = start + offset;
+        let escapes = text.as_bytes()[content..at]
+            .iter()
+            .rev()
+            .take_while(|&&b| b == b'\\')
+            .count();
+        if escapes % 2 == 0 {
+            return Some(at);
+        }
+        // An escaped leading character can be adjacent to a real closing marker.
+        start = at + 1;
+    }
+    None
 }
 
 #[cfg(test)]

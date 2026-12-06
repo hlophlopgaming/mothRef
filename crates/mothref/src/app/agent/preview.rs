@@ -47,10 +47,12 @@ pub(super) fn capture(
     std::fs::create_dir(path.join("artifacts"))?;
     let image = path.join("artifacts/board.png");
     session.request(Request::Export(moth_platform::export::Target::Scene {
+        overwrite: false,
         path: image.clone(),
         ids: Vec::new(),
         region: Some(bounds),
         side,
+        with_overlays: false,
     }))?;
     let mut header = [0u8; 24];
     std::fs::File::open(&image)?.read_exact(&mut header)?;

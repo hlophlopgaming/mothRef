@@ -254,7 +254,7 @@ mod tests {
         );
         worker
             .requests
-            .send(crate::boards::Request::Apply(
+            .send(crate::boards::Request::apply(
                 moth_scene::Command::Insert(item.clone()),
                 Some(handle),
             ))

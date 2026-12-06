@@ -70,6 +70,8 @@ pub struct Mip {
 }
 /// Original identity survives changes in preview resolution or GPU encoding.
 pub struct Decoded {
+    /// Vector pages remain viewport-driven in full-resolution image mode.
+    pub pdf_page: bool,
     /// A tile carries the original identity but occupies a fixed-size atlas layer.
     pub tile: Option<tiles::Tile>,
     /// Deduplicates original content independently of preview resolution.
@@ -84,6 +86,8 @@ pub struct Decoded {
 /// Identifies a requested preview without giving core code a native path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Request {
+    /// An alternative raster source supplied by the desktop PDF worker.
+    pub pdf_page: Option<u32>,
     /// Missing detail is requested independently for each visible tile.
     pub tile: Option<tiles::Tile>,
     /// Opaque identity keeps native paths out of core crates.
@@ -320,6 +324,7 @@ fn pyramid_with(
         }
     }
     Decoded {
+        pdf_page: false,
         tile: None,
         hash,
         original,
@@ -850,6 +855,58 @@ fn decode_request(
         failure_hash,
     }
 }
+/// Platform supplied PDF rasterization, with the same cancellation as image previews.
+pub type PdfRasterizer = dyn Fn(Request, Arc<std::sync::atomic::AtomicBool>) -> std::io::Result<(Mip, [u32; 2])>
+    + Send
+    + Sync;
+
+fn pdf_request(
+    cache: &LodCache,
+    request: Request,
+    rasterize: Option<&PdfRasterizer>,
+    cancelled: &Arc<std::sync::atomic::AtomicBool>,
+) -> Completion {
+    let result = (|| {
+        let hash = request.blob.ok_or(DecodeError::Budget)?;
+        let key = request.tile.map_or(hash, |tile| tile.key(hash));
+        if let Some(mut image) = cache.lookup(key, request.format, request.side) {
+            image.hash = hash;
+            image.tile = request.tile;
+            image.pdf_page = true;
+            return Ok(image);
+        }
+        let rasterize = rasterize.ok_or(DecodeError::Budget)?;
+        let (mip, original) = rasterize(request, cancelled.clone())?;
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(DecodeError::Cancelled);
+        }
+        let image = if request.tile.is_some() {
+            Decoded {
+                pdf_page: false,
+                hash: key,
+                original,
+                tile: None,
+                mips: vec![mip],
+                format: ImageFormat::Rgba8,
+            }
+        } else {
+            let level = image::RgbaImage::from_raw(mip.width, mip.height, mip.bytes)
+                .ok_or(DecodeError::Budget)?;
+            pyramid(level, key, original)
+        };
+        let mut image = cache.keep(apply_format(request.format, image), request.side);
+        image.hash = hash;
+        image.tile = request.tile;
+        image.pdf_page = true;
+        Ok(image)
+    })();
+    Completion {
+        request,
+        result,
+        failure_hash: None,
+    }
+}
+
 impl DecodePool {
     /// Wakes the event loop only when new work is ready. Uses a private cache that
     /// stays in [`CacheMode::NoCache`] unless configured.
@@ -864,6 +921,15 @@ impl DecodePool {
         storage: Arc<dyn Storage>,
         wake: Arc<dyn Fn() + Send + Sync>,
         cache: Arc<LodCache>,
+    ) -> Result<Self, std::io::Error> {
+        Self::with_pdf(storage, wake, cache, None)
+    }
+    /// Installs a rasterizer for PDF pages while keeping platform code out of the image pool.
+    pub fn with_pdf(
+        storage: Arc<dyn Storage>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        cache: Arc<LodCache>,
+        pdf: Option<Arc<PdfRasterizer>>,
     ) -> Result<Self, std::io::Error> {
         let threads = std::thread::available_parallelism()?
             .get()
@@ -893,19 +959,24 @@ impl DecodePool {
                         let wake = wake.clone();
                         let cache = shared.clone();
                         let baker = bakers.clone();
+                        let pdf = pdf.clone();
                         scope.spawn(move |_| {
                             while let Some((batch, cancelled)) = rx.next_batch() {
                                 let mut decoded_tiles = Vec::new();
                                 for request in batch.iter().copied() {
-                                    let completion = decode_request(
-                                        storage.as_ref(),
-                                        &baker,
-                                        &cache,
-                                        request,
-                                        &batch,
-                                        &mut decoded_tiles,
-                                        &cancelled,
-                                    );
+                                    let completion = if request.pdf_page.is_some() {
+                                        pdf_request(&cache, request, pdf.as_deref(), &cancelled)
+                                    } else {
+                                        decode_request(
+                                            storage.as_ref(),
+                                            &baker,
+                                            &cache,
+                                            request,
+                                            &batch,
+                                            &mut decoded_tiles,
+                                            &cancelled,
+                                        )
+                                    };
                                     if !rx.finish(request, &cancelled) {
                                         continue;
                                     }
@@ -1051,6 +1122,7 @@ mod tests {
         let pool =
             DecodePool::with_cache(Arc::new(Source), Arc::new(|| {}), cache.clone()).unwrap();
         pool.requests.schedule([Request {
+            pdf_page: None,
             handle: Handle(0),
             blob: Some(blake3::hash(include_bytes!(
                 "../../../corpus/images/4k.jpg"
@@ -1097,6 +1169,7 @@ mod tests {
         )
         .unwrap();
         pool.requests.schedule((0..8).map(|x| Request {
+            pdf_page: None,
             handle: Handle(0),
             blob: Some(blake3::hash(include_bytes!(
                 "../../../corpus/images/4k.jpg"

@@ -62,18 +62,15 @@ const ALIGN: &[Slot] = &[
     A(DistributeVertical),
     A(Stack),
 ];
-/// The Export dialog: a picture of the board, then the original files.
-pub(super) const EXPORT: &[Slot] = &[
-    G(
-        Text::ExportBoardSection,
-        &[A(ExportScene), A(ExportSelection)],
-    ),
-    G(
-        Text::ExportFilesSection,
-        &[A(ExportOriginal), A(ExportOriginals), A(ExportZip)],
-    ),
+const INSERT: &[Slot] = &[
+    A(Images),
+    A(PdfFiles),
+    A(Paste),
+    S,
+    A(AddLabel),
+    A(Note),
+    A(AddList),
 ];
-const INSERT: &[Slot] = &[A(Images), A(Paste), S, A(AddLabel), A(Note), A(AddList)];
 const FILE: &[Slot] = &[A(New), A(Open), A(Save), A(Library)];
 pub(super) const VIEW_WINDOW: &[Action] = &[Minimize, Maximize, CloseWindow];
 const WINDOW_MODES: &[Slot] = &[
@@ -102,6 +99,11 @@ pub(super) const VIEW: &[Slot] = &[
     A(Shortcuts),
     A(Palette),
 ];
+const COMPOSITION: &[Slot] = &[
+    A(ToggleComposition),
+    A(CycleComposition),
+    A(ConfigureComposition),
+];
 const IMAGE_MARK: &[Slot] = &[
     A(MarkStar),
     A(MarkDiamond),
@@ -117,6 +119,8 @@ pub(super) const CONTEXT_MENU: &[Slot] = &[
     G(Text::Content, TRANSFORM),
     G(Text::ImageSampling, SAMPLING),
     G(Text::ImageMark, IMAGE_MARK),
+    G(Text::Composition, COMPOSITION),
+    A(ExportEditedImage),
     G(Text::Arrange, ARRANGE),
     G(Text::Normalize, NORMALIZE),
     G(Text::AlignGroup, ALIGN),
@@ -202,6 +206,8 @@ pub(super) enum SelectionKind {
 const IMAGE_BAR: &[Slot] = &[
     G(Text::ImageSampling, SAMPLING),
     G(Text::ImageMark, IMAGE_MARK),
+    G(Text::Composition, COMPOSITION),
+    A(ExportEditedImage),
     A(Focus),
     A(RotateCw),
     A(FlipHorizontal),
@@ -209,6 +215,7 @@ const IMAGE_BAR: &[Slot] = &[
     A(ArrangeOptions),
 ];
 const MULTI_BAR: &[Slot] = &[
+    G(Text::Composition, COMPOSITION),
     A(Group),
     A(DrawingSession),
     A(Focus),
@@ -283,6 +290,18 @@ pub(super) fn button(
     icon_only: bool,
     selected: bool,
 ) -> bool {
+    action_button(ui, action, enabled, registry, icon_only, selected, false)
+}
+
+fn action_button(
+    ui: &mut egui::Ui,
+    action: Action,
+    enabled: &[bool],
+    registry: &Registry,
+    icon_only: bool,
+    selected: bool,
+    keep_ink: bool,
+) -> bool {
     let label = text(action.label());
     let swatch = super::bindings::GROUP_COLORS
         .iter()
@@ -296,12 +315,13 @@ pub(super) fn button(
         });
     let enabled = enabled.get(action as usize).copied().unwrap_or(false);
     if icon_only && let Some(icon) = action.icon() {
-        let response = moth_ui::icons::enabled_button(
+        let response = moth_ui::icons::button_with_ink(
             ui,
             icon,
             &format!("{label} {}", registry.label(action)),
             selected,
             enabled,
+            enabled || keep_ink,
         );
         return if matches!(action, ZoomIn | ZoomOut) {
             repeat_zoom(&response)
@@ -500,18 +520,20 @@ fn row(
     registry: &Registry,
     intents: &mut Vec<Intent>,
     zoom: f32,
-    active: Option<Action>,
+    toolbar: Option<Toolbar>,
 ) {
     for slot in slots {
         match slot {
             A(action) => {
-                if button(
+                if action_button(
                     ui,
                     *action,
                     enabled,
                     registry,
                     true,
-                    active.as_ref() == Some(action),
+                    toolbar.is_some_and(|bar| bar.active == Some(*action)),
+                    toolbar.is_some_and(|bar| bar.keep_ink)
+                        && super::actions::gate(*action) == super::actions::Gate::Ready,
                 ) {
                     intents.push(Intent::Action(*action));
                 }
@@ -520,13 +542,13 @@ fn row(
                 ui.separator();
             }
             G(label, children) => {
-                if *label == Text::CategoryView {
-                    let response = moth_ui::icons::button(
-                        ui,
-                        moth_ui::icons::Icon::Compass,
-                        text(*label),
-                        false,
-                    );
+                let icon = match label {
+                    Text::CategoryView => Some(moth_ui::icons::Icon::Compass),
+                    Text::Composition => Some(moth_ui::icons::Icon::Grid),
+                    _ => None,
+                };
+                if let Some(icon) = icon {
+                    let response = moth_ui::icons::button(ui, icon, text(*label), false);
                     egui::Popup::menu(&response).show(|ui| {
                         menu(ui, children, enabled, registry, intents);
                     });
@@ -636,9 +658,11 @@ pub(super) fn menu_bar(
         G(Text::Content, TRANSFORM),
         G(Text::ImageSampling, SAMPLING),
         G(Text::ImageMark, IMAGE_MARK),
+        G(Text::Composition, COMPOSITION),
         S,
         A(CopyImage),
         A(OpenOriginal),
+        A(ExportEditedImage),
         A(OpenSource),
         A(ColorGamut),
         S,
@@ -703,6 +727,12 @@ pub(super) fn window_menu(
     });
 }
 
+#[derive(Clone, Copy)]
+struct Toolbar {
+    active: Option<Action>,
+    keep_ink: bool,
+}
+
 pub(super) fn toolbar(
     ctx: &egui::Context,
     viewport: egui::Rect,
@@ -710,6 +740,7 @@ pub(super) fn toolbar(
     registry: &Registry,
     zoom: f32,
     tool: super::gesture::Tool,
+    writing: bool,
 ) -> Vec<Intent> {
     use super::gesture::Tool;
     use moth_scene::StrokeStyle;
@@ -721,7 +752,23 @@ pub(super) fn toolbar(
         _ => None,
     };
     let mut intents = Vec::new();
-    egui::Area::new(egui::Id::unique("bottom_toolbar"))
+    let id = egui::Id::unique("bottom_toolbar");
+    // A journal acknowledgement can land one frame later. Keep the ink steady
+    // for a short write while the actual action gate still blocks input.
+    let now = ctx.input(|input| input.time);
+    let busy_id = id.with("writing");
+    let keep_ink = if writing {
+        let started = ctx.data_mut(|data| *data.get_temp_mut_or(busy_id, now));
+        let remaining = 0.15 - (now - started);
+        if remaining > 0. {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+        }
+        remaining > 0.
+    } else {
+        ctx.data_mut(|data| data.remove::<f64>(busy_id));
+        false
+    };
+    egui::Area::new(id)
         .constrain_to(viewport)
         .pivot(egui::Align2::CENTER_BOTTOM)
         .fixed_pos(viewport.center_bottom() - egui::vec2(0., 12.))
@@ -729,7 +776,15 @@ pub(super) fn toolbar(
             ui.set_max_width((viewport.width() - 24.).max(1.));
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    row(ui, TOOLBAR, enabled, registry, &mut intents, zoom, active);
+                    row(
+                        ui,
+                        TOOLBAR,
+                        enabled,
+                        registry,
+                        &mut intents,
+                        zoom,
+                        Some(Toolbar { active, keep_ink }),
+                    );
                 });
             });
         });
@@ -1143,6 +1198,7 @@ mod tests {
                             &registry,
                             1.,
                             super::super::gesture::Tool::Select,
+                            false,
                         );
                     },
                 )
@@ -1156,6 +1212,60 @@ mod tests {
             assert!(rect.height() < viewport.height() / 2., "{size:?}: {rect:?}");
         }
     }
+    #[test]
+    fn bottom_toolbar_keeps_its_ink_during_short_board_writes() {
+        let ctx = egui::Context::default();
+        moth_ui::theme(&ctx, &moth_ui::Tokens::DARK);
+        let registry = Registry::default();
+        let ready = vec![true; super::super::bindings::ACTIONS.len()];
+        let mut blocked = ready.clone();
+        for action in [DrawPen, DrawMarker, DrawArrow, Undo, Redo] {
+            blocked[action as usize] = false;
+        }
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440., 900.));
+        let frame = |time, enabled: &[bool], writing| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(viewport),
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| {
+                    assert!(
+                        toolbar(
+                            ui.ctx(),
+                            viewport,
+                            enabled,
+                            &registry,
+                            0.04,
+                            super::super::gesture::Tool::Select,
+                            writing,
+                        )
+                        .is_empty()
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .into_iter()
+                .filter_map(|clip| match clip.shape {
+                    path @ egui::Shape::Path(_) => Some(path),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        frame(0., &ready, false);
+        let idle = frame(0.25, &ready, false);
+        assert!(!idle.is_empty());
+        assert_eq!(frame(0.26, &blocked, true), idle);
+        assert_eq!(frame(0.27, &ready, false), idle);
+        assert_eq!(frame(0.30, &blocked, true), idle);
+        assert_ne!(frame(0.46, &blocked, true), idle);
+        assert_eq!(frame(0.47, &ready, false), idle);
+        assert_ne!(frame(0.48, &blocked, false), idle);
+    }
+
     #[test]
     fn idle_toolbar_stops_repainting() {
         let ctx = egui::Context::default();
@@ -1179,6 +1289,7 @@ mod tests {
                         &registry,
                         1.,
                         super::super::gesture::Tool::Select,
+                        false,
                     );
                 },
             );
@@ -1198,14 +1309,7 @@ mod tests {
                 }
             }
         }
-        for slots in [
-            TOOLBAR,
-            CONTEXT_MENU,
-            IMAGE_BAR,
-            MULTI_BAR,
-            NOTE_BAR,
-            EXPORT,
-        ] {
+        for slots in [TOOLBAR, CONTEXT_MENU, IMAGE_BAR, MULTI_BAR, NOTE_BAR] {
             walk(slots);
         }
     }

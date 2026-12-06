@@ -17,7 +17,7 @@ use std::{
 /// Persistence intent; native paths never cross into the core crates.
 pub enum Request {
     /// Original bytes are copied before the insert is acknowledged.
-    Apply(Command, Option<Handle>),
+    Apply(Box<(Command, Option<Handle>)>),
     /// Applies a whole command list as one undo step (synchronous multi-commands).
     ApplyBatch(Vec<(Command, Option<Handle>)>),
     /// Opens an undo group: following `Apply`s accumulate into one step until `EndBatch`.
@@ -61,6 +61,12 @@ pub enum Request {
     },
     /// Export from the worker scene without blocking a frame or changing the board.
     Export(super::export::Target),
+}
+impl Request {
+    /// Queue the edit without making every message carry room for a full item.
+    pub fn apply(command: Command, source: Option<Handle>) -> Self {
+        Self::Apply(Box::new((command, source)))
+    }
 }
 /// Durable results and informational progress share one bounded worker queue.
 pub enum Completion {
@@ -247,6 +253,9 @@ fn append_record(file: &mut File, kind: u8, bytes: &[u8]) -> io::Result<()> {
 /// One preview thumbnail: the image decoded at most [`THUMBNAIL_SIDE`] wide or high.
 fn thumbnail(bytes: &[u8]) -> io::Result<board::Thumbnail> {
     let decoded = moth_io::decode(bytes, THUMBNAIL_SIDE).map_err(error)?;
+    thumbnail_pixels(&decoded)
+}
+fn thumbnail_pixels(decoded: &moth_io::Decoded) -> io::Result<board::Thumbnail> {
     let mip = decoded
         .mips
         .first()
@@ -407,34 +416,45 @@ impl State {
         let _span = tracing::info_span!("board_preview").entered();
         let mut images: Vec<&Item> = self.scene.items().filter(|i| i.blob().is_some()).collect();
         images.sort_by(|a, b| a.z.cmp(&b.z).then(a.id.cmp(&b.id)));
-        let mut hashes: Vec<BlobId> = Vec::new();
-        for hash in images.into_iter().filter_map(Item::blob) {
-            if !hashes.contains(&hash) {
-                hashes.push(hash);
+        let mut selected = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for item in images {
+            if let Some(key) = item.render_key()
+                && seen.insert(key)
+            {
+                selected.push((item, key));
             }
-            if hashes.len() == board::MAX_THUMBNAILS {
+            if selected.len() == board::MAX_THUMBNAILS {
                 break;
             }
         }
-        let mut thumbnails = Vec::with_capacity(hashes.len());
-        for hash in hashes {
-            if let Some(thumbnail) = self.thumbnails.get(&hash) {
+        let mut thumbnails = Vec::with_capacity(selected.len());
+        for (item, key) in selected {
+            if let Some(thumbnail) = self.thumbnails.get(&key) {
                 thumbnails.push(thumbnail.clone());
                 continue;
             }
-            let Some(&handle) = self.sources.get(&hash) else {
-                continue;
+            let thumbnail = if item.pdf_index().is_some() {
+                super::export::pdf_preview(&self.storage, &self.sources, item, THUMBNAIL_SIDE)
+                    .and_then(|decoded| thumbnail_pixels(&decoded))
+            } else {
+                let Some((hash, handle)) = item
+                    .blob()
+                    .and_then(|hash| self.sources.get(&hash).map(|&handle| (hash, handle)))
+                else {
+                    continue;
+                };
+                self.original(hash, handle).and_then(|bytes| {
+                    std::panic::catch_unwind(|| thumbnail(&bytes))
+                        .map_err(|_| error("Preview decoder panicked"))?
+                })
             };
-            let thumbnail = self.original(hash, handle).and_then(|bytes| {
-                std::panic::catch_unwind(|| thumbnail(&bytes))
-                    .map_err(|_| error("Preview decoder panicked"))?
-            });
             match thumbnail {
                 Ok(thumbnail) => {
                     if self.thumbnails.len() >= MAX_CACHED_THUMBNAILS {
                         self.thumbnails.clear();
                     }
-                    self.thumbnails.insert(hash, thumbnail.clone());
+                    self.thumbnails.insert(key, thumbnail.clone());
                     thumbnails.push(thumbnail);
                 }
                 Err(e) => tracing::debug!(%e, "image left out of the board preview"),
@@ -543,6 +563,56 @@ impl State {
         if self.undo.len() > self.undo_limit {
             self.undo.pop_front();
         }
+    }
+
+    fn apply_pdf_batch(
+        &mut self,
+        batch: Vec<(Command, Option<Handle>)>,
+        hash: BlobId,
+    ) -> io::Result<Completion> {
+        let mut pages = Scene::default();
+        let mut commands = Vec::with_capacity(batch.len());
+        let handle = batch.iter().find_map(|(_, handle)| *handle);
+        for (command, _) in batch {
+            let Command::Insert(item) = &command else {
+                return Err(error("Expected PDF page insert"));
+            };
+            if self.scene.get(item.id).is_some() {
+                return Err(error("PDF page identity already exists"));
+            }
+            pages.apply(command.clone()).map_err(error)?;
+            commands.push(command);
+        }
+        let recorded = board::snapshot(&pages).map_err(error)?;
+        if self.scene.len() + pages.len() > 1_000_000
+            || pages.len() > moth_scene::MAX_PDF_PAGES as usize
+            || recorded.len() > 32 * 1024 * 1024
+        {
+            return Err(error("PDF import exceeds the journal budget"));
+        }
+        if !self.blobs.contains(&hash) {
+            let handle = handle.ok_or_else(|| error("PDF original unavailable"))?;
+            let original = self.original(hash, handle)?;
+            let staged = self.append_original(&original)?;
+            self.blobs.insert(hash);
+            self.sources.insert(hash, staged);
+        }
+        self.commit(board::PDF_IMPORT, &recorded)?;
+        let mut inverses = Vec::with_capacity(commands.len());
+        for command in &commands {
+            inverses.push(self.scene.apply(command.clone()).map_err(error)?);
+        }
+        if let Some(group) = &mut self.batch {
+            group.extend(inverses);
+        } else {
+            self.push_undo(Step::Group(inverses));
+        }
+        self.redo.clear();
+        let source = self.sources.get(&hash).map(|&handle| (hash, handle));
+        Ok(Completion::AppliedBatch(
+            commands,
+            source.into_iter().collect(),
+        ))
     }
     fn save(&mut self, path: PathBuf, backup: bool) -> io::Result<Completion> {
         let _span = tracing::info_span!("save_board", items = self.scene.len(), backup).entered();
@@ -1015,7 +1085,8 @@ impl State {
             ));
         }
         match request {
-            Request::Apply(command, source) => {
+            Request::Apply(edit) => {
+                let (command, source) = *edit;
                 let (inverse, done) = self.apply(command, source)?;
                 match &mut self.batch {
                     Some(group) => group.push(inverse),
@@ -1025,6 +1096,16 @@ impl State {
                 Ok(Some(done))
             }
             Request::ApplyBatch(batch) => {
+                if let Some((Command::Insert(first), _)) = batch.first()
+                    && let Some(hash) = first.blob()
+                    && batch.iter().all(|(command, _)| {
+                        matches!(command,
+                        Command::Insert(item) if item.parent.is_none()
+                            && item.pdf_index().is_some() && item.blob() == Some(hash))
+                    })
+                {
+                    return self.apply_pdf_batch(batch, hash).map(Some);
+                }
                 let mut inverses = Vec::with_capacity(batch.len());
                 let mut commands = Vec::with_capacity(batch.len());
                 let mut sources = Vec::new();
@@ -1469,7 +1550,7 @@ mod tests {
             None,
         );
         original
-            .request(Request::Apply(Command::Insert(note.clone()), None))
+            .request(Request::apply(Command::Insert(note.clone()), None))
             .unwrap();
         let journal = original
             .storage
@@ -1685,9 +1766,15 @@ mod tests {
     /// after the process dies. Item kinds that link items must be added to it.
     #[test]
     fn every_rebuild_path_keeps_every_item_kind() {
-        let bytes = include_bytes!("../../../corpus/moth/v13.moth");
+        let bytes = include_bytes!("../../../corpus/moth/v16.moth");
         let expected = board::read(&mut std::io::Cursor::new(&bytes[..])).unwrap();
         assert!(expected.scene.items().any(|i| i.parent.is_some()));
+        assert!(
+            expected
+                .scene
+                .items()
+                .any(|i| i.transform.composition.enabled)
+        );
         assert!(
             expected
                 .scene
@@ -1754,7 +1841,7 @@ mod tests {
             None,
         );
         state
-            .request(Request::Apply(Command::Insert(note.clone()), None))
+            .request(Request::apply(Command::Insert(note.clone()), None))
             .unwrap();
         state.request(Request::Save(path.clone())).unwrap();
         let backups = || {
@@ -1770,7 +1857,7 @@ mod tests {
             ..note.rect
         };
         state
-            .request(Request::Apply(
+            .request(Request::apply(
                 Command::SetRect {
                     id: note.id,
                     rect: moved,
@@ -1803,7 +1890,7 @@ mod tests {
             ..original.transform
         };
         state
-            .request(Request::Apply(
+            .request(Request::apply(
                 Command::SetTransform {
                     id: original.id,
                     transform,
@@ -1847,7 +1934,7 @@ mod tests {
             None,
         );
         state
-            .request(Request::Apply(Command::Insert(item.clone()), Some(handle)))
+            .request(Request::apply(Command::Insert(item.clone()), Some(handle)))
             .unwrap();
         let journal = state
             .storage
@@ -1987,7 +2074,7 @@ mod tests {
         state.request(request).unwrap();
         let item = state.scene.items().next().unwrap().clone();
         state
-            .request(Request::Apply(
+            .request(Request::apply(
                 Command::SetRect {
                     id: item.id,
                     rect: Rect {
@@ -2249,7 +2336,7 @@ mod tests {
             None,
         );
         opened
-            .request(Request::Apply(Command::Insert(note.clone()), None))
+            .request(Request::apply(Command::Insert(note.clone()), None))
             .unwrap();
         assert_eq!(
             std::fs::read(&source).unwrap(),
@@ -2276,7 +2363,7 @@ mod tests {
         }
         assert_eq!(restored.scene.len(), expected.len());
         restored
-            .request(Request::Apply(
+            .request(Request::apply(
                 Command::SetRect {
                     id: note.id,
                     rect: Rect {
@@ -2522,6 +2609,7 @@ mod tests {
         let exported = directory.join("original.png");
         state
             .request(Request::Export(super::super::export::Target::Original {
+                overwrite: false,
                 path: exported.clone(),
                 id: image.id,
             }))
@@ -2654,7 +2742,7 @@ mod tests {
             None,
         );
         state
-            .request(Request::Apply(Command::Insert(item.clone()), Some(handle)))
+            .request(Request::apply(Command::Insert(item.clone()), Some(handle)))
             .unwrap();
         let path = state
             .storage
@@ -2664,7 +2752,7 @@ mod tests {
         state.journal = Some(File::open(&path).unwrap());
         assert!(
             state
-                .request(Request::Apply(Command::Remove(item.id), None))
+                .request(Request::apply(Command::Remove(item.id), None))
                 .is_err()
         );
         assert!(state.poisoned);
@@ -2732,7 +2820,7 @@ mod tests {
         );
         assert!(
             state
-                .request(Request::Apply(Command::Insert(item), Some(handle)))
+                .request(Request::apply(Command::Insert(item), Some(handle)))
                 .is_err()
         );
         assert!(state.scene.is_empty());
@@ -3465,7 +3553,7 @@ mod tests {
         let id = item.id;
         state.request(Request::BeginBatch).unwrap();
         state
-            .request(Request::Apply(Command::Insert(item), None))
+            .request(Request::apply(Command::Insert(item), None))
             .unwrap();
         state
             .request(Request::ApplyBatch(vec![(
@@ -3514,7 +3602,7 @@ mod tests {
         for _ in 0..3 {
             let item = moth_scene::Item::image(hash, rect, None);
             state
-                .request(Request::Apply(Command::Insert(item), Some(handle)))
+                .request(Request::apply(Command::Insert(item), Some(handle)))
                 .unwrap();
         }
         state.request(Request::EndBatch).unwrap();

@@ -99,7 +99,7 @@ pub fn load_writer(path: &str) -> anyhow::Result<()> {
         item.rect.x = index as f32;
         worker
             .requests
-            .send(Request::Apply(Command::Insert(item), Some(handle)))?;
+            .send(Request::apply(Command::Insert(item), Some(handle)))?;
         anyhow::ensure!(
             matches!(
                 worker.results.recv_timeout(Duration::from_secs(30))?,
@@ -200,7 +200,7 @@ fn killtest_impl(count: usize, loading: bool) -> anyhow::Result<()> {
 }
 pub fn fixture() -> anyhow::Result<()> {
     std::fs::create_dir_all("corpus/moth")?;
-    // corpus/moth/v1.moth through v12.moth are frozen migration fixtures;
+    // corpus/moth/v1.moth through v15.moth are frozen migration fixtures;
     // regenerating them with the current writer would erase that coverage.
     let mut bytes = Vec::new();
     board::initialize(&mut bytes)?;
@@ -220,6 +220,16 @@ pub fn fixture() -> anyhow::Result<()> {
         ..Default::default()
     };
     item.transform.image_mark = moth_scene::ImageMark::Star;
+    item.transform.composition = moth_scene::Composition {
+        enabled: true,
+        guides: moth_scene::Guide::Spiral.bit() | moth_scene::Guide::Thirds.bit(),
+        turn: 3,
+        mirror: true,
+        inscribed: true,
+        color: [216, 32, 96],
+        opacity: 73,
+        ..Default::default()
+    };
     item.name = "rows.png".into();
     // Schema 9: images keep where they came from, in all three kinds.
     item.source = Some(moth_scene::Source::File(
@@ -344,6 +354,24 @@ pub fn fixture() -> anyhow::Result<()> {
         note.transform.note_font_size = 16.;
         scene.apply(Command::Insert(note))?;
     }
+    let pdf = include_bytes!("../../corpus/pdf/rotated-vector.pdf");
+    let offset = bytes.len() as u64;
+    board::append(&mut bytes, offset, 1, pdf)?;
+    let document = moth_io::content_hash(pdf);
+    for (index, [width, height]) in [[612., 792.], [792., 612.]].into_iter().enumerate() {
+        let page = Item::pdf_page(
+            document,
+            index as u32,
+            moth_scene::Rect {
+                x: 1200. + index as f32 * 816.,
+                y: 0.,
+                width,
+                height,
+            },
+            scene.top(),
+        );
+        scene.apply(Command::Insert(page))?;
+    }
     let offset = bytes.len() as u64;
     board::append(&mut bytes, offset, 3, &board::snapshot(&scene)?)?;
     // Schema 7: a save ends with the board preview the library reads.
@@ -369,7 +397,7 @@ pub fn fixture() -> anyhow::Result<()> {
         board::PREVIEW,
         &board::encode_preview(&preview)?,
     )?;
-    std::fs::write("corpus/moth/v13.moth", bytes)?;
+    std::fs::write("corpus/moth/v16.moth", bytes)?;
     Ok(())
 }
 pub fn roundtrip(path: &Path) -> anyhow::Result<()> {
@@ -435,7 +463,7 @@ impl Soak {
             item,
             directory,
         };
-        result.send(moth_platform::boards::Request::Apply(
+        result.send(moth_platform::boards::Request::apply(
             Command::Insert(result.item.clone()),
             Some(handle),
         ))?;
@@ -472,7 +500,7 @@ impl Soak {
     }
     pub fn step(&self, frame: usize) -> anyhow::Result<()> {
         use moth_platform::boards::Request;
-        self.send(Request::Apply(
+        self.send(Request::apply(
             Command::SetRect {
                 id: self.item.id,
                 rect: Rect {

@@ -5,6 +5,10 @@ use crate::app::{arrange, groups};
 use moth_scene::{FractionalIndex, ImageMark, Sampling, Uuid};
 use std::collections::HashSet;
 
+fn all_pdf_pages() -> String {
+    "*".to_owned()
+}
+
 #[derive(Clone, Debug, Deserialize, clap::Subcommand)]
 #[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
 pub(super) enum Operation {
@@ -58,6 +62,13 @@ pub(super) enum Operation {
         url: Option<String>,
         #[arg(long, value_parser = super::cli::pair, allow_hyphen_values = true)]
         at: Option<[f32; 2]>,
+    },
+    #[command(about = "Add selected PDF pages as separate references, keeping the original PDF.")]
+    ImportPdf {
+        path: PathBuf,
+        #[arg(long, default_value = "*")]
+        #[serde(default = "all_pdf_pages")]
+        pages: String,
     },
     #[command(about = "Add a formatted text note sized to its content.")]
     Note {
@@ -249,7 +260,7 @@ pub(super) enum Operation {
         #[arg(long, value_parser = super::cli::pair, allow_hyphen_values = true, conflicts_with = "path")]
         at: Option<[f32; 2]>,
     },
-    #[command(about = "Export using the real native renderer; destination must be new.")]
+    #[command(about = "Export using the real native renderer. Pass --overwrite to replace a file.")]
     Export {
         #[arg(long, default_value = "scene")]
         kind: String,
@@ -262,6 +273,15 @@ pub(super) enum Operation {
         side: u32,
         #[arg(long, value_parser = super::cli::rectangle, allow_hyphen_values = true)]
         region: Option<[f32; 4]>,
+        #[serde(default)]
+        #[arg(long)]
+        with_overlays: bool,
+        #[serde(default)]
+        #[arg(long)]
+        overwrite: bool,
+        /// File format for separate edited images.
+        #[arg(long, value_parser = ["png", "jpg", "jpeg"])]
+        image_format: Option<String>,
     },
     #[command(
         about = "Measure an image's colors and put a color gamut card beside it, with an arrow to the image; given a gamut card, measure its image again."
@@ -329,6 +349,30 @@ pub(super) struct Patch {
     note_color: Option<u8>,
     #[arg(long, value_parser = ["none", "star", "diamond", "yellow", "blue", "green"])]
     image_mark: Option<String>,
+    /// Comma-separated guide presets, off, toggle or cycle.
+    #[arg(long)]
+    overlay: Option<String>,
+    /// Rectangular grid columns.
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=64))]
+    overlay_columns: Option<u8>,
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=64))]
+    overlay_rows: Option<u8>,
+    /// Square cells along the short side.
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=64))]
+    overlay_square_count: Option<u8>,
+    /// Clockwise quarter turns for the golden spiral.
+    #[arg(long, value_parser = clap::value_parser!(u8).range(0..=3))]
+    overlay_turn: Option<u8>,
+    #[arg(long, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+    overlay_mirror: Option<bool>,
+    #[arg(long, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+    overlay_inscribed: Option<bool>,
+    #[arg(long)]
+    overlay_ratio: Option<f32>,
+    #[arg(long, value_parser = super::cli::color)]
+    overlay_color: Option<u32>,
+    #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100))]
+    overlay_opacity: Option<u8>,
     #[arg(long, value_parser = super::cli::flip)]
     flip: Option<[bool; 2]>,
     #[arg(long, value_parser = super::cli::pair, allow_hyphen_values = true)]
@@ -360,6 +404,7 @@ impl Operation {
             Create { .. }
             | Save { .. }
             | Add { .. }
+            | ImportPdf { .. }
             | Gamut { .. }
             | Note { .. }
             | Stroke { .. }
@@ -604,11 +649,21 @@ impl Session {
                     batch.extend(commands.into_iter().map(|command| (command, None)));
                     self.request(Request::ApplyBatch(batch))?;
                 } else {
-                    self.request(Request::Apply(Command::Insert(item), Some(handle)))?;
+                    self.request(Request::apply(Command::Insert(item), Some(handle)))?;
                 }
                 Ok(
                     json!({"id":identity.to_string(),"item":self.scene.get(identity).map(item_json)}),
                 )
+            }
+            ImportPdf { path, pages } => {
+                let (original, _) = crate::app::pdf::Original::open(&path)?;
+                let selected = crate::app::pdf::pages(&pages, original.pages.len())
+                    .context("invalid PDF page range")?;
+                let batch =
+                    original.batch(&self.storage, &self.scene, &selected, self.next_anchor())?;
+                let count = batch.len();
+                self.request(Request::ApplyBatch(batch))?;
+                Ok(json!({"imported_pages": count}))
             }
             Note {
                 mut text,
@@ -645,13 +700,17 @@ impl Session {
                     text.len() <= moth_scene::MAX_NOTE_BYTES,
                     "note exceeds the text limit"
                 );
-                let size = self.measure_note(&text, moth_scene::NOTE_FONT_SIZE, None, markup);
+                let font_size = moth_scene::NOTE_FONT_SIZE;
+                let wrap = kind == NoteKind::Card;
+                let width = wrap.then_some(font_size * moth_ui::theme::NOTE_WIDTH_EM);
+                let size = self.measure_note(&text, font_size, width, markup, kind);
                 let mut item = Item::text(
                     text,
                     rect([at[0], at[1], size[0], size[1]])?,
                     self.top().as_ref(),
                 );
-                item.transform.note_font_size = moth_scene::NOTE_FONT_SIZE;
+                item.transform.note_font_size = font_size;
+                item.transform.note_wrap = wrap;
                 item.transform.note_markup = markup;
                 item.transform.note_kind = kind;
                 item.transform.note_color = note_color;
@@ -761,6 +820,68 @@ impl Session {
                                 "image-mark must be none, star, diamond, yellow, blue or green",
                             )?;
                     }
+                    let mut composition = t.composition;
+                    if let Some(overlay) = p.overlay.as_deref() {
+                        match overlay {
+                            "off" => composition.set_visible(false),
+                            "toggle" => composition.set_visible(!composition.enabled),
+                            "cycle" => composition.cycle(),
+                            names => {
+                                let mut guides = 0;
+                                for name in names.split(',') {
+                                    let guide = moth_scene::Guide::ALL
+                                        .iter()
+                                        .copied()
+                                        .find(|guide| guide.name() == name.trim())
+                                        .with_context(|| {
+                                            format!("unknown composition guide: {name}")
+                                        })?;
+                                    guides |= guide.bit();
+                                }
+                                composition.guides = guides;
+                                composition.set_visible(true);
+                            }
+                        }
+                    }
+                    if let Some(columns) = p.overlay_columns {
+                        composition.grid[0] = columns;
+                        if composition.guides == moth_scene::Guide::Squares.bit() {
+                            composition.square_count = columns;
+                        }
+                    }
+                    if let Some(rows) = p.overlay_rows {
+                        composition.grid[1] = rows;
+                    }
+                    if let Some(count) = p.overlay_square_count {
+                        composition.square_count = count;
+                    }
+                    if let Some(turn) = p.overlay_turn {
+                        composition.turn = turn;
+                    }
+                    if let Some(mirror) = p.overlay_mirror {
+                        composition.mirror = mirror;
+                    }
+                    if let Some(inscribed) = p.overlay_inscribed {
+                        composition.inscribed = inscribed;
+                    }
+                    if let Some(ratio) = p.overlay_ratio {
+                        composition.ratio = ratio;
+                    }
+                    if let Some(color) = p.overlay_color {
+                        ensure!(color <= 0xFF_FF_FF, "overlay-color must be an RGB color");
+                        let [_, r, g, b] = color.to_be_bytes();
+                        composition.color = [r, g, b];
+                    }
+                    if let Some(opacity) = p.overlay_opacity {
+                        composition.opacity = opacity;
+                    }
+                    ensure!(composition.valid(), "invalid composition guide settings");
+                    ensure!(
+                        p.overlay.is_none() && composition == t.composition
+                            || item.blob().is_some(),
+                        "composition guides require an image"
+                    );
+                    t.composition = composition;
                     if let Some(code) = p.note_color {
                         ensure!(
                             code < moth_scene::NOTE_COLORS,
@@ -785,6 +906,7 @@ impl Session {
                         t.note_font_size,
                         t.note_wrap.then_some(item.rect.width),
                         t.note_markup,
+                        t.note_kind,
                     );
                     commands.push(Command::SetRect {
                         id: identity,
@@ -1078,7 +1200,7 @@ impl Session {
                 );
                 item.name = format!("frame-{frame}");
                 let identity = item.id;
-                self.request(Request::Apply(Command::Insert(item), Some(handle)))?;
+                self.request(Request::apply(Command::Insert(item), Some(handle)))?;
                 Ok(
                     json!({"id":identity.to_string(),"item":self.scene.get(identity).map(item_json)}),
                 )
@@ -1089,32 +1211,76 @@ impl Session {
                 ids,
                 side,
                 region,
+                with_overlays,
+                overwrite,
+                image_format,
             } => {
                 ensure!(!dry_run, "export is disabled in dry-run");
-                let ids = self
-                    .selected(&ids, true)?
-                    .iter()
-                    .map(|i| i.id)
-                    .collect::<Vec<_>>();
-                use moth_platform::export::Target;
+                ensure!(
+                    !with_overlays || matches!(kind.as_str(), "scene" | "edited-images"),
+                    "with-overlays requires scene or edited-images export"
+                );
+                let ids = if ids.is_empty() && kind != "original" {
+                    Vec::new()
+                } else {
+                    self.selected(&ids, false)?
+                        .iter()
+                        .map(|item| item.id)
+                        .collect()
+                };
+                use moth_platform::export::{EditedImageFormat, Target};
+                ensure!(
+                    image_format.is_none() || kind == "edited-images",
+                    "image-format requires edited-images export"
+                );
+                let format = match image_format.as_deref() {
+                    None | Some("png") => EditedImageFormat::Png,
+                    Some("jpg" | "jpeg") => EditedImageFormat::Jpeg,
+                    _ => bail!("image-format must be png, jpg or jpeg"),
+                };
+                ensure!(
+                    !overwrite || !matches!(kind.as_str(), "originals" | "edited-images"),
+                    "overwrite requires a single export file"
+                );
+                ensure!(
+                    region.is_none() || kind != "edited-images",
+                    "edited-images uses each item's crop"
+                );
                 let target = match kind.as_str() {
                     "scene" => Target::Scene {
                         path,
                         ids,
                         side,
                         region: region.map(rect).transpose()?,
+                        with_overlays,
+                        overwrite,
+                    },
+                    "edited-images" => Target::EditedImages {
+                        directory: path,
+                        ids,
+                        side,
+                        with_overlays,
+                        format,
                     },
                     "originals" => Target::Originals {
                         directory: path,
                         ids,
                     },
-                    "archive" => Target::Archive { path, ids },
+                    "archive" => Target::Archive {
+                        path,
+                        ids,
+                        overwrite,
+                    },
                     "original" => {
                         ensure!(ids.len() == 1, "original needs one image id");
-                        Target::Original { path, id: ids[0] }
+                        Target::Original {
+                            path,
+                            id: ids[0],
+                            overwrite,
+                        }
                     }
                     _ => bail!(
-                        "export kind must be scene, original, originals or archive; scene extension .png or .svg"
+                        "export kind must be scene, edited-images, original, originals or archive"
                     ),
                 };
                 self.request(Request::Export(target))

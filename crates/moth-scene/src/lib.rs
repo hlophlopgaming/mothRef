@@ -5,8 +5,10 @@ pub use fractional_index::FractionalIndex;
 use rstar::{AABB, RTree, RTreeObject};
 use std::collections::{BTreeSet, HashMap};
 pub use uuid::Uuid;
+mod composition;
+pub use composition::{Composition, Guide};
 mod note;
-pub use note::{NoteKind, NoteLine, NoteSpan, inline_spans, note_padding, span};
+pub use note::{NoteKind, NoteLine, NoteSpan, inline_spans, span};
 mod stroke;
 pub use stroke::{MAX_STROKE_POINTS, Stroke, StrokeStyle};
 
@@ -15,12 +17,21 @@ pub type BlobId = blake3::Hash;
 /// Upper bound on a note's UTF-8 length, shared by the scene and the format
 /// so a single over-long note can never blow past a command budget.
 pub const MAX_NOTE_BYTES: usize = 32 * 1024;
+/// Bounds PDF document metadata and persisted page indices.
+pub const MAX_PDF_PAGES: u32 = 10_000;
 /// What an item carries on the canvas. Images reference original bytes by hash;
 /// notes own their text (metadata only, still no pixels in the scene).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Content {
     /// References original image bytes; the renderer supplies the pixels.
     Image(BlobId),
+    /// One page of a shared, content-addressed PDF original.
+    PdfPage {
+        /// Identity of the original PDF bytes stored with the board.
+        document: BlobId,
+        /// Zero-based page number in the original document.
+        index: u32,
+    },
     /// Plain-text note. Font size is a fixed presentation constant.
     Text(String),
     /// A titled backdrop that hugs its members; it owns no pixels and no text body.
@@ -411,6 +422,8 @@ pub struct Transform {
     pub note_color: u8,
     /// A canvas mark attached to an image, independent of its pixel content.
     pub image_mark: ImageMark,
+    /// A non-destructive guide within the visible crop.
+    pub composition: Composition,
     /// Mirrors content horizontally, then vertically, before `content_rotation`.
     pub flip: [bool; 2],
     /// Pans content inside the frame, in frame widths and heights.
@@ -433,6 +446,7 @@ impl Default for Transform {
             note_kind: NoteKind::Card,
             note_color: 0,
             image_mark: ImageMark::None,
+            composition: Composition::default(),
             flip: [false; 2],
             content_offset: [0.0; 2],
             content_scale: 1.0,
@@ -453,6 +467,7 @@ impl Transform {
             note_kind: self.note_kind,
             note_color: self.note_color,
             image_mark: self.image_mark,
+            composition: self.composition,
             ..Self::default()
         }
     }
@@ -473,6 +488,7 @@ impl Transform {
             && (0.0..=1e9).contains(&self.note_font_size)
             && (!self.note_wrap || self.note_font_size > 0.)
             && self.note_color < NOTE_COLORS
+            && self.composition.valid()
             && self.opacity.is_finite()
             && (0.0..=1.0).contains(&self.opacity)
     }
@@ -513,6 +529,17 @@ impl Item {
             parent: None,
             source: None,
         }
+    }
+    /// Adds a PDF page with the same geometry and transforms as a reference image.
+    pub fn pdf_page(
+        document: BlobId,
+        index: u32,
+        rect: Rect,
+        above: Option<&FractionalIndex>,
+    ) -> Self {
+        let mut item = Self::image(document, rect, above);
+        item.content = Content::PdfPage { document, index };
+        item
     }
     /// Appends a note above the supplied fractional index.
     pub fn text(text: impl Into<String>, rect: Rect, above: Option<&FractionalIndex>) -> Self {
@@ -587,10 +614,28 @@ impl Item {
             .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
             .then_some(uv)
     }
-    /// The referenced image blob, or `None` for notes.
+    /// The stored original, shared by every page of the same PDF.
     pub fn blob(&self) -> Option<BlobId> {
         match self.content {
-            Content::Image(blob) => Some(blob),
+            Content::Image(blob) | Content::PdfPage { document: blob, .. } => Some(blob),
+            _ => None,
+        }
+    }
+    /// Tiles and textures are keyed per page even when the file is stored once.
+    pub fn render_key(&self) -> Option<BlobId> {
+        if let Content::PdfPage { document, index } = self.content {
+            let mut key = blake3::Hasher::new_derive_key("MothRef PDF page raster v1");
+            key.update(document.as_bytes());
+            key.update(&index.to_le_bytes());
+            Some(key.finalize())
+        } else {
+            self.blob()
+        }
+    }
+    /// The zero-based page to rasterize, when the original is a PDF.
+    pub fn pdf_index(&self) -> Option<u32> {
+        match self.content {
+            Content::PdfPage { index, .. } => Some(index),
             _ => None,
         }
     }
@@ -881,15 +926,19 @@ impl Scene {
             Command::Insert(item) => {
                 if !item.rect.valid()
                     || !item.transform.valid()
-                    || (item.transform.image_mark != ImageMark::None && item.blob().is_none())
+                    || ((item.transform.image_mark != ImageMark::None
+                        || item.transform.composition != Composition::default())
+                        && item.blob().is_none())
                     || item.id.get_version_num() != 7
                     || item.name.len() > 1024
+                    || item.pdf_index().is_some_and(|index| index >= MAX_PDF_PAGES)
                     || item.note().is_some_and(|text| text.len() > MAX_NOTE_BYTES)
                     || (!item.origin.is_empty()
                         && (!item.is_group() || item.origin.len() > MAX_SOURCE))
-                    || item.source.as_ref().is_some_and(|source| {
-                        !source.valid() || !matches!(item.content, Content::Image(_))
-                    })
+                    || item
+                        .source
+                        .as_ref()
+                        .is_some_and(|source| !source.valid() || item.blob().is_none())
                 {
                     return Err(SceneError::Invalid);
                 }
@@ -974,7 +1023,9 @@ impl Scene {
                 }
                 let item = self.items.get(&id).ok_or(SceneError::Missing)?;
                 if (item.is_group() && transform != Transform::default())
-                    || (transform.image_mark != ImageMark::None && item.blob().is_none())
+                    || ((transform.image_mark != ImageMark::None
+                        || transform.composition != Composition::default())
+                        && item.blob().is_none())
                 {
                     return Err(SceneError::Invalid);
                 }

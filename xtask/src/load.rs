@@ -132,6 +132,7 @@ fn measure(
         );
         while sent < handles.len() {
             let request = moth_io::Request {
+                pdf_page: None,
                 tile: None,
                 handle: handles[sent],
                 side: 256,
@@ -169,7 +170,7 @@ fn measure(
             );
             worker
                 .requests
-                .send(Request::Apply(Command::Insert(item), Some(handle)))?;
+                .send(Request::apply(Command::Insert(item), Some(handle)))?;
             anyhow::ensure!(
                 matches!(receive(worker)?, Completion::Applied(_, _)),
                 "expected durable insert"

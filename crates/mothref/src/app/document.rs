@@ -353,7 +353,13 @@ impl Document {
         self.intake.board_bake = Some(state);
         self.decode.offer_board(
             format,
-            self.sources.iter().map(|(&hash, &handle)| (handle, hash)),
+            self.scene
+                .items()
+                .filter(|item| item.pdf_index().is_none())
+                .filter_map(|item| {
+                    let hash = item.blob()?;
+                    self.sources.get(&hash).map(|&handle| (handle, hash))
+                }),
         );
     }
     /// Offers the board's originals to the full-resolution preload whenever new ones
@@ -365,7 +371,13 @@ impl Document {
         self.intake.preload_offered = Some(self.sources.len());
         if let Err(error) = self.decode.preload(
             format,
-            self.sources.iter().map(|(&hash, &handle)| (handle, hash)),
+            self.scene
+                .items()
+                .filter(|item| item.pdf_index().is_none())
+                .filter_map(|item| {
+                    let hash = item.blob()?;
+                    self.sources.get(&hash).map(|&handle| (handle, hash))
+                }),
         ) {
             self.notices.message = error.to_string().into();
         }
@@ -470,10 +482,15 @@ impl Document {
             pixels_per_point,
         );
         for item in &scheduling {
-            let Some(blob) = item.blob() else { continue };
-            let Some(&handle) = self.sources.get(&blob) else {
+            let Some(blob) = item.render_key() else {
                 continue;
             };
+            let Some(&handle) = item.blob().and_then(|source| self.sources.get(&source)) else {
+                continue;
+            };
+            if item.pdf_index().is_some() {
+                wanted_tiles.insert(blob);
+            }
             if self.intake.failed.contains(&handle) {
                 continue;
             }
@@ -496,6 +513,7 @@ impl Document {
             let area = rect.intersect(viewport).area().max(0.);
             let distance = rect.center().distance_sq(viewport.center());
             let request = moth_io::Request {
+                pdf_page: item.pdf_index(),
                 tile: None,
                 handle,
                 side,
@@ -550,10 +568,15 @@ impl Document {
             }
         }
         for &(item, camera, screen) in floating {
-            let Some(blob) = item.blob() else { continue };
-            let Some(&handle) = self.sources.get(&blob) else {
+            let Some(blob) = item.render_key() else {
                 continue;
             };
+            let Some(&handle) = item.blob().and_then(|source| self.sources.get(&source)) else {
+                continue;
+            };
+            if item.pdf_index().is_some() {
+                wanted_tiles.insert(blob);
+            }
             if self.intake.failed.contains(&handle) {
                 continue;
             }
@@ -564,6 +587,7 @@ impl Document {
                 side = side.min(moth_io::tiles::SIDE);
             }
             let request = moth_io::Request {
+                pdf_page: item.pdf_index(),
                 tile: None,
                 handle,
                 side,
@@ -635,10 +659,17 @@ impl Document {
         wake: Arc<dyn Fn() + Send + Sync>,
         discover: bool,
     ) -> anyhow::Result<Self> {
-        let decode = moth_io::DecodePool::with_cache(
+        let pdf = moth_platform::pdf::Pool::new(storage.clone(), std::env::current_exe()?);
+        let decode = moth_io::DecodePool::with_pdf(
             storage.clone(),
             wake.clone(),
             moth_io::LodCache::shared(),
+            Some(Arc::new(move |request, cancel| {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(std::io::ErrorKind::Interrupted.into());
+                }
+                pdf.decode(request, Some(cancel))
+            })),
         )?;
         let clipboard = moth_platform::ClipboardWorker::new(storage.clone(), wake.clone())?;
         let boards = if discover {
@@ -823,6 +854,7 @@ mod tests {
     #[test]
     fn request_priority_prefers_visible_area_then_center_with_stable_ties() {
         let request = |handle| moth_io::Request {
+            pdf_page: None,
             tile: None,
             handle: Handle(handle),
             side: 2048,
@@ -1374,7 +1406,7 @@ mod tests {
                     },
                     None,
                 );
-                workspace.persist(moth_platform::boards::Request::Apply(
+                workspace.persist(moth_platform::boards::Request::apply(
                     Command::Insert(item),
                     None,
                 ));
@@ -1400,6 +1432,7 @@ mod tests {
             workspace.complete(
                 moth_io::Completion {
                     request: moth_io::Request {
+                        pdf_page: None,
                         tile: None,
                         handle,
                         side: 256,
@@ -1725,7 +1758,7 @@ mod tests {
         first
             .boards
             .requests
-            .send(moth_platform::boards::Request::Apply(
+            .send(moth_platform::boards::Request::apply(
                 Command::Insert(item),
                 Some(source),
             ))
@@ -1752,6 +1785,12 @@ mod tests {
         assert!((center[0] - 150.).abs() < 0.01 && (center[1] - 100.).abs() < 0.01);
         let original_identity = first.ui_id;
         let mut workspace = workspace::Workspace::new(first, Arc::new(|| {}));
+        assert!(matches!(
+            workspace.activate(0),
+            workspace::TabChange::Revealed
+        ));
+        assert!(!workspace.library);
+        assert_eq!(workspace.board.ui_id, original_identity);
         workspace.tabs.push(second);
         assert!(matches!(
             workspace.activate(1),

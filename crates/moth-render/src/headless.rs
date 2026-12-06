@@ -42,6 +42,7 @@ pub fn fixture(index: u32, side: u32) -> Decoded {
         });
     }
     Decoded {
+        pdf_page: false,
         tile: None,
         hash: hash_fixture(index),
         original: [side, side],
@@ -722,6 +723,69 @@ mod tests {
         GPU.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
     #[test]
+    fn pdf_pages_with_one_original_draw_distinct_pixels() {
+        let _gpu = gpu();
+        use super::*;
+        pollster::block_on(async {
+            let instance =
+                wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+            let (_, device, queue) = crate::request_device(&instance, None, true).await.unwrap();
+            let mut registry =
+                Registry::new(&device, wgpu::TextureFormat::Rgba8Unorm, ImageFormat::Rgba8);
+            let document = fixture(5, 32).hash;
+            let left = Item::pdf_page(
+                document,
+                0,
+                Rect {
+                    x: 0.,
+                    y: 0.,
+                    width: 32.,
+                    height: 32.,
+                },
+                None,
+            );
+            let right = Item::pdf_page(
+                document,
+                1,
+                Rect {
+                    x: 32.,
+                    ..left.rect
+                },
+                Some(&left.z),
+            );
+            for (item, color) in [(&left, 255), (&right, 255 << 8)] {
+                let mut image = fixture(color, 32);
+                image.hash = item.render_key().unwrap();
+                image.pdf_page = true;
+                registry.upload(&device, &queue, &image);
+            }
+            let texture = target(&device, 64, 64);
+            let view = texture.create_view(&Default::default());
+            registry
+                .draw(
+                    &device,
+                    &queue,
+                    crate::Target {
+                        view: &view,
+                        screen: [64.; 2],
+                        clip: None,
+                        clear: wgpu::Color::BLACK,
+                        grid: None,
+                        opacity: 1.,
+                    },
+                    &[&left, &right],
+                    Camera::default(),
+                )
+                .unwrap();
+            let pixels = readback(&device, &queue, &texture, 256).unwrap();
+            let left_pixel = &pixels[16 * 256 + 16 * 4..][..4];
+            let right_pixel = &pixels[16 * 256 + 48 * 4..][..4];
+            assert!(left_pixel[0] >= 247 && left_pixel[1] <= 8);
+            assert!(right_pixel[0] <= 8 && right_pixel[1] >= 247);
+        });
+    }
+
+    #[test]
     fn tile_detail_fits_the_page_budget_and_recovers_when_the_ceiling_rises() {
         let _gpu = gpu();
         use super::*;
@@ -1188,6 +1252,7 @@ mod tests {
             registry.keep_all = true;
             registry.tile_detail = animated;
             let image = Decoded {
+                pdf_page: false,
                 hash: hash_fixture(1234),
                 original: [3, 1],
                 tile: None,
@@ -1612,6 +1677,173 @@ mod tests {
         let _gpu = gpu();
         pollster::block_on(super::golden(false)).unwrap();
     }
+    #[test]
+    fn composition_golden_rotates_flips_and_stays_below_the_next_image() {
+        use super::{Camera, ImageFormat, Item, Rect, Registry, fixture, readback, target};
+        use moth_scene::{Composition, Guide};
+
+        let _gpu = gpu();
+        pollster::block_on(async {
+            let instance =
+                wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+            let (_, device, queue) = crate::request_device(&instance, None, true).await.unwrap();
+            let mut registry =
+                Registry::new(&device, wgpu::TextureFormat::Rgba8Unorm, ImageFormat::Rgba8);
+            let mut image = fixture(1, 32);
+            for mip in &mut image.mips {
+                for pixel in mip.bytes.as_chunks_mut::<4>().0 {
+                    *pixel = [0, 0, 0, 255];
+                }
+            }
+            registry.upload(&device, &queue, &image);
+            let mut lower = Item::image(
+                image.hash,
+                Rect {
+                    x: 8.5,
+                    y: 8.5,
+                    width: 32.,
+                    height: 32.,
+                },
+                None,
+            );
+            lower.transform.rotation = std::f32::consts::FRAC_PI_2;
+            lower.transform.flip = [true, false];
+            lower.transform.composition = Composition {
+                enabled: true,
+                guides: Guide::Sinister.bit(),
+                color: [255, 0, 0],
+                opacity: 100,
+                ..Default::default()
+            };
+            let upper = Item::image(
+                image.hash,
+                Rect {
+                    x: 20.,
+                    y: 20.,
+                    width: 10.,
+                    height: 10.,
+                },
+                Some(&lower.z),
+            );
+            let texture = target(&device, 64, 64);
+            let view = texture.create_view(&Default::default());
+            registry
+                .draw(
+                    &device,
+                    &queue,
+                    crate::Target {
+                        view: &view,
+                        screen: [64.; 2],
+                        clip: None,
+                        clear: wgpu::Color::TRANSPARENT,
+                        opacity: 1.,
+                        grid: None,
+                    },
+                    &[&lower, &upper],
+                    Camera::default(),
+                )
+                .unwrap();
+            let pixels = readback(&device, &queue, &texture, 256).unwrap();
+            let pixel = |x: usize, y: usize| &pixels[y * 256 + x * 4..][..4];
+            for (x, y, expected) in [
+                (12, 12, [255, 0, 0, 255]),
+                (36, 36, [255, 0, 0, 255]),
+                (12, 36, [0, 0, 0, 255]),
+                (24, 24, [0, 0, 0, 255]),
+                (4, 4, [0; 4]),
+            ] {
+                assert!(
+                    pixel(x, y)
+                        .iter()
+                        .zip(expected)
+                        .all(|(&value, expected)| value.abs_diff(expected) <= 3),
+                    "pixel ({x},{y}): {:?}",
+                    pixel(x, y)
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn note_edits_reuse_the_image_layer_and_image_moves_repaint_its_damage() {
+        use super::{Camera, ImageFormat, Item, Rect, Registry, fixture, readback, target};
+
+        let _gpu = gpu();
+        pollster::block_on(async {
+            let instance =
+                wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+            let (_, device, queue) = crate::request_device(&instance, None, true).await.unwrap();
+            let mut registry =
+                Registry::new(&device, wgpu::TextureFormat::Rgba8Unorm, ImageFormat::Rgba8);
+            registry.keep_all = true;
+            let mut image = fixture(1, 16);
+            for mip in &mut image.mips {
+                for pixel in mip.bytes.as_chunks_mut::<4>().0 {
+                    *pixel = [120, 90, 60, 255];
+                }
+            }
+            registry.upload(&device, &queue, &image);
+
+            let rect = Rect {
+                x: 0.,
+                y: 0.,
+                width: 16.,
+                height: 16.,
+            };
+            let mut item = Item::image(image.hash, rect, None);
+            let neighbor = Item::image(image.hash, Rect { y: 40., ..rect }, None);
+            let unchecked = Item::text("- [ ] task", rect, None);
+            let checked = Item::text("- [x] task", rect, None);
+            let texture = target(&device, 64, 64);
+            let view = texture.create_view(&Default::default());
+            let reference = target(&device, 64, 64);
+            let reference_view = reference.create_view(&Default::default());
+            let output = crate::Target {
+                view: &view,
+                screen: [64.; 2],
+                clip: None,
+                clear: wgpu::Color::TRANSPARENT,
+                opacity: 1.,
+                grid: Some(crate::Grid {
+                    offset: [8., 8.],
+                    spacing: 16.,
+                    lines: false,
+                    color: [1., 1., 1., 0.4],
+                    major: 1,
+                    minor: 1.,
+                    size: 1.,
+                }),
+            };
+            for (note, x, turn, clock_delta) in [
+                (&unchecked, 0., 0., 1),
+                (&checked, 0., 0., 0),
+                (&checked, 24., 0.2, 0),
+            ] {
+                item.rect.x = x;
+                item.transform.rotation = turn;
+                let items = [&neighbor, &item, note];
+                let before = registry.clock;
+                registry
+                    .draw_board(&device, &queue, output, &items, Camera::default(), true)
+                    .unwrap();
+                assert_eq!(registry.clock - before, clock_delta);
+                let bytes = readback(&device, &queue, &texture, 256).unwrap();
+                registry.draw_images(
+                    &device,
+                    &queue,
+                    crate::Target {
+                        view: &reference_view,
+                        ..output
+                    },
+                    &items,
+                    Camera::default(),
+                );
+                let full = readback(&device, &queue, &reference, 256).unwrap();
+                assert!(bytes.iter().zip(full).all(|(&a, b)| a.abs_diff(b) <= 2));
+            }
+        });
+    }
+
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     #[test]
     fn headless_golden_bc7() {

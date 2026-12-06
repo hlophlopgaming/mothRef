@@ -293,31 +293,40 @@ fn run(
     }
     let side = tiles::SIDE;
     let threshold = cache.mode().tile_threshold();
-    // Reopening: the preview comes from the disk cache and every tile from the pack,
-    // so the original is not decoded at all.
-    if let Some(mut preview) = cache.lookup(job.hash, job.format, side) {
-        preview.hash = job.hash;
-        let levels = tiles::tiled_levels(preview.original, threshold);
-        if levels.is_empty() {
-            return send(shared, job, tx, wake, preview);
+    let preview = match cache.lookup(job.hash, job.format, side) {
+        Some(mut preview) => {
+            preview.hash = job.hash;
+            if tiles::tiled_levels(preview.original, threshold).is_empty() {
+                return send(shared, job, tx, wake, preview);
+            }
+            Some(preview)
         }
-        if let Some(reader) = cache.pack_reader(job.hash, job.format) {
+        None => None,
+    };
+    let cached_tiles = if let Some(reader) = cache.pack_reader(job.hash, job.format) {
+        let has_preview = preview.is_some();
+        if let Some(preview) = preview {
             send(shared, job, tx, wake, preview)?;
-            let mut cancelled = false;
-            let read = pack::read_all(reader, job.hash, job.format, &mut |tile| {
-                send(shared, job, tx, wake, tile).map_err(|_| {
-                    cancelled = true;
-                    std::io::Error::other("preload cancelled")
-                })
-            });
-            match read {
-                Ok(()) => return Ok(()),
-                Err(_) if cancelled => return Err(DecodeError::Cancelled),
-                // A damaged pack is rebuilt below; tiles already sent stay valid.
-                Err(error) => tracing::debug!(%error, "tile pack rejected during preload"),
+        }
+        let mut cancelled = false;
+        let read = pack::read_all(reader, job.hash, job.format, &mut |tile| {
+            send(shared, job, tx, wake, tile).map_err(|_| {
+                cancelled = true;
+                std::io::Error::other("preload cancelled")
+            })
+        });
+        match read {
+            Ok(()) if has_preview => return Ok(()),
+            Ok(()) => true,
+            Err(_) if cancelled => return Err(DecodeError::Cancelled),
+            Err(error) => {
+                tracing::debug!(%error, "tile pack rejected during preload");
+                false
             }
         }
-    }
+    } else {
+        false
+    };
     let bytes = read_original(storage, job.handle)?;
     let original = tiles::dimensions(&bytes)?;
     let _frame = lease(shared, job, tiles::bake_bytes(original))?;
@@ -325,7 +334,12 @@ fn run(
         // The handle no longer holds this content.
         return Ok(());
     }
-    let levels = tiles::tiled_levels(original, threshold);
+    // The preview and tile pack can be evicted independently.
+    let levels = if cached_tiles {
+        0..0
+    } else {
+        tiles::tiled_levels(original, threshold)
+    };
     let count = tiles::tile_count(original, levels.clone());
     let mut writer = if count == 0 {
         None
@@ -374,6 +388,85 @@ mod tests {
         }
         fn sync(&self, _: Handle) -> io::Result<()> {
             Ok(())
+        }
+    }
+
+    struct PackWithoutPreview {
+        key: String,
+        bytes: Vec<u8>,
+        writer_calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl crate::LodStore for PackWithoutPreview {
+        fn read(&self, key: &str) -> io::Result<Option<Box<dyn moth_format::ReadSeek>>> {
+            Ok((key == self.key).then(|| {
+                Box::new(io::Cursor::new(self.bytes.clone())) as Box<dyn moth_format::ReadSeek>
+            }))
+        }
+
+        fn write(&self, _: &str, _: &[&[u8]]) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn writer(&self, _: &str, _: u64) -> io::Result<Option<Box<dyn crate::LodWriter>>> {
+            self.writer_calls.fetch_add(1, Ordering::Relaxed);
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn a_missing_preview_reuses_only_an_intact_tile_pack() {
+        let source = image::RgbaImage::from_pixel(300, 128, image::Rgba([24, 48, 96, 255]));
+        let mut encoded = io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(source)
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .unwrap();
+        let source = Arc::new(Source(encoded.into_inner()));
+        let job = Job {
+            handle: Handle(1),
+            hash: blake3::hash(&source.0),
+            format: ImageFormat::Rgba8,
+            generation: 0,
+        };
+        let mut pack = pack::PackWriter::new(Vec::new(), job.format);
+        let preview = tiles::bake(&source.0, 0..1, &AtomicBool::new(false), &mut |tile| {
+            Ok(pack.push(&tile)?)
+        })
+        .unwrap();
+        let bytes = pack.finish(job.hash, preview.original).unwrap();
+        for damaged in [false, true] {
+            let mut bytes = bytes.clone();
+            if damaged {
+                bytes[0] ^= 1;
+            }
+            let store = Arc::new(PackWithoutPreview {
+                key: pack::key(job.hash, job.format),
+                bytes,
+                writer_calls: 0.into(),
+            });
+            let cache = Arc::new(LodCache::new());
+            cache.set_mode(crate::CacheMode::Full);
+            cache.set_store(store.clone());
+            let preloader = Preloader::new(source.clone(), cache.clone(), Arc::new(|| {}));
+            run(
+                &*source,
+                &cache,
+                &preloader.shared,
+                &job,
+                &preloader.tx,
+                &|| {},
+            )
+            .unwrap();
+            let received: Vec<_> = preloader.results.try_iter().collect();
+            assert_eq!(received.len(), 3);
+            assert_eq!(
+                received.iter().filter(|image| image.tile.is_none()).count(),
+                1
+            );
+            assert_eq!(
+                store.writer_calls.load(Ordering::Relaxed),
+                usize::from(damaged)
+            );
         }
     }
 

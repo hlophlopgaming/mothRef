@@ -20,6 +20,21 @@
   "Images": {
     "operation": "add"
   },
+  "PdfFiles": {
+    "operation": "import-pdf"
+  },
+  "PdfAdd": {
+    "operation": "import-pdf"
+  },
+  "PdfCancel": {
+    "gui_only": "Dismisses the page picker before any board mutation."
+  },
+  "PdfAll": {
+    "operation": "import-pdf"
+  },
+  "PdfNone": {
+    "gui_only": "Clears the page picker selection before any board mutation."
+  },
   "Save": {
     "operation": "save"
   },
@@ -392,6 +407,12 @@
   "ExportScene": {
     "operation": "export"
   },
+  "ExportEditedImages": {
+    "operation": "export"
+  },
+  "ExportEditedImage": {
+    "operation": "export"
+  },
   "ExportSelection": {
     "operation": "export"
   },
@@ -597,6 +618,9 @@
   "NoteHighlight": {
     "operation": "edit"
   },
+  "NoteClearFormatting": {
+    "gui_only": "Clears inline formatting in the interactive draft selection or at the caret"
+  },
   "NoteColorDefault": {
     "operation": "edit"
   },
@@ -620,6 +644,21 @@
   },
   "NoteColorGray": {
     "operation": "edit"
+  },
+  "ConfigureComposition": {
+    "operation": "edit"
+  },
+  "ToggleComposition": {
+    "operation": "edit"
+  },
+  "CycleComposition": {
+    "operation": "edit"
+  },
+  "UpdateComposition": {
+    "operation": "edit"
+  },
+  "CancelComposition": {
+    "gui_only": "Dismisses an uncommitted guide settings window."
   },
   "MarkStar": {
     "operation": "edit"

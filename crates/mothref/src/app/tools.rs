@@ -51,12 +51,21 @@ pub(super) fn gamut_marks(colors: &[([u8; 3], u8)]) -> Vec<([u8; 3], f32, f32)> 
 }
 /// An export waiting for its destination from the system "Save as" dialog.
 pub(super) enum PendingExport {
-    /// The board, or the selection, rendered to PNG, SVG or PDF (chosen by extension).
+    /// The board, or the selection, rendered to PNG, JPEG, SVG or PDF (chosen by extension).
     Scene {
         selection: bool,
+        image_name: Option<String>,
         ids: Vec<Uuid>,
         region: Option<Rect>,
         side: u32,
+        with_overlays: bool,
+    },
+    /// One rendered file per image, in a newly named folder.
+    EditedImages {
+        ids: Vec<Uuid>,
+        side: u32,
+        with_overlays: bool,
+        format: moth_platform::export::EditedImageFormat,
     },
     /// One image's original file, with the item name offered as the file name.
     Original(Uuid, String),
@@ -71,16 +80,35 @@ impl PendingExport {
     pub fn dialog(&self, board: &str) -> rfd::FileDialog {
         let dialog = rfd::FileDialog::new();
         match self {
-            Self::Scene { selection, .. } => dialog
-                .set_title(text(if *selection {
+            Self::Scene {
+                selection,
+                image_name,
+                ..
+            } => {
+                let title = if image_name.is_some() {
+                    Text::ExportEditedImage
+                } else if *selection {
                     Text::ExportSelection
                 } else {
                     Text::ExportScene
-                }))
-                .add_filter("PNG", &["png"])
-                .add_filter("SVG", &["svg"])
-                .add_filter("PDF", &["pdf"])
-                .set_file_name(format!("{board}.png")),
+                };
+                let stem = image_name
+                    .as_deref()
+                    .and_then(|name| std::path::Path::new(name).file_stem())
+                    .and_then(std::ffi::OsStr::to_str)
+                    .filter(|stem| !stem.is_empty())
+                    .unwrap_or(board);
+                dialog
+                    .set_title(text(title))
+                    .add_filter("PNG", &["png"])
+                    .add_filter("JPEG", &["jpg", "jpeg"])
+                    .add_filter("SVG", &["svg"])
+                    .add_filter("PDF", &["pdf"])
+                    .set_file_name(format!("{stem}.png"))
+            }
+            Self::EditedImages { .. } => dialog
+                .set_title(text(Text::ExportEditedFolder))
+                .set_file_name(format!("{board} {}", text(Text::ExportEditedFolderName))),
             Self::Original(_, name) => dialog
                 .set_title(text(Text::ExportOriginal))
                 .set_file_name(name.as_str()),
@@ -93,35 +121,76 @@ impl PendingExport {
                 .set_file_name(format!("{board}.zip")),
         }
     }
-    /// The export to run at the chosen path. A file name typed without an extension
-    /// gets the default one, since the scene format follows the extension.
-    pub fn target(self, mut path: std::path::PathBuf) -> moth_platform::export::Target {
-        use moth_platform::export::Target;
-        match self {
-            Self::Scene {
-                ids, region, side, ..
-            } => {
-                if path.extension().is_none() {
+    /// Only a single output file can be replaced by the save dialog.
+    pub fn is_directory(&self) -> bool {
+        matches!(self, Self::EditedImages { .. } | Self::Originals(_))
+    }
+
+    /// Match the output path the worker will open, including a default extension.
+    pub fn destination(&self, mut path: std::path::PathBuf) -> std::path::PathBuf {
+        if path.extension().is_none() {
+            match self {
+                Self::Scene { .. } => {
                     path.set_extension("png");
                 }
-                Target::Scene {
-                    path,
-                    ids,
-                    region,
-                    side,
+                Self::Archive(_) => {
+                    path.set_extension("zip");
                 }
+                _ => {}
             }
-            Self::Original(id, _) => Target::Original { path, id },
+        }
+        path
+    }
+
+    /// The export to run at the chosen path.
+    pub fn target(
+        self,
+        path: std::path::PathBuf,
+        overwrite: bool,
+    ) -> moth_platform::export::Target {
+        use moth_platform::export::Target;
+        let path = self.destination(path);
+        match self {
+            Self::Scene {
+                ids,
+                region,
+                side,
+                with_overlays,
+                ..
+            } => Target::Scene {
+                path,
+                ids,
+                region,
+                side,
+                with_overlays,
+                overwrite,
+            },
+            Self::EditedImages {
+                ids,
+                side,
+                with_overlays,
+                format,
+            } => Target::EditedImages {
+                directory: path,
+                ids,
+                side,
+                with_overlays,
+                format,
+            },
+            Self::Original(id, _) => Target::Original {
+                path,
+                id,
+                overwrite,
+            },
             Self::Originals(ids) => Target::Originals {
                 directory: path,
                 ids,
             },
-            Self::Archive(ids) => {
-                if path.extension().is_none() {
-                    path.set_extension("zip");
-                }
-                Target::Archive { path, ids }
-            }
+            Self::Archive(ids) => Target::Archive {
+                path,
+                ids,
+                overwrite,
+            },
         }
     }
 }
@@ -174,18 +243,33 @@ impl Default for ArrangeOptions {
         }
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExportMode {
+    Picture,
+    Images,
+    Originals,
+    Archive,
+}
+
 pub(super) struct ExportForm {
     pub open: bool,
+    pub selection_only: bool,
+    mode: ExportMode,
+    pub image_format: moth_platform::export::EditedImageFormat,
     /// Longest side of a scene export, in pixels.
     pub side: u32,
     /// World region exported when `crop` is on.
     pub region: Rect,
     pub crop: bool,
+    pub with_overlays: bool,
 }
 impl Default for ExportForm {
     fn default() -> Self {
         Self {
             open: false,
+            selection_only: false,
+            mode: ExportMode::Picture,
+            image_format: Default::default(),
             side: 2048,
             region: Rect {
                 x: 0.,
@@ -194,6 +278,7 @@ impl Default for ExportForm {
                 height: 1024.,
             },
             crop: false,
+            with_overlays: true,
         }
     }
 }
@@ -899,19 +984,9 @@ fn file_size(bytes: u64) -> String {
         _ => format!("{:.1} MB", bytes as f64 / 1e6),
     }
 }
-/// What each export gives, shown under its label in the Export dialog.
-fn export_hint(action: Action) -> Text {
-    match action {
-        Action::ExportSelection => Text::ExportSelectionHint,
-        Action::ExportOriginal => Text::ExportOriginalHint,
-        Action::ExportOriginals => Text::ExportOriginalsHint,
-        Action::ExportZip => Text::ExportZipHint,
-        _ => Text::ExportSceneHint,
-    }
-}
 impl Tools {
     /// Longest side and the optional crop region of a board picture.
-    fn picture_options(&mut self, ui: &mut egui::Ui) {
+    fn picture_options(&mut self, ui: &mut egui::Ui, combined: bool) {
         ui.horizontal(|ui| {
             ui.label(text(Text::ExportSide));
             ui.add(
@@ -920,6 +995,13 @@ impl Tools {
                     .suffix(format!(" {}", text(Text::PixelsShort))),
             );
         });
+        ui.checkbox(
+            &mut self.export.with_overlays,
+            text(Text::CompositionExport),
+        );
+        if !combined {
+            return;
+        }
         ui.checkbox(&mut self.export.crop, text(Text::CropRegion));
         if self.export.crop {
             let region = &mut self.export.region;
@@ -934,8 +1016,7 @@ impl Tools {
             );
         }
     }
-    /// Export: a dialog card that says what each export gives and asks where to save
-    /// it only after the choice (the system "Save as" dialog), like saving a board.
+    /// Configure the scope and output before asking the system for a destination.
     fn export_dialog(
         &mut self,
         ctx: &egui::Context,
@@ -945,68 +1026,97 @@ impl Tools {
     ) {
         let tokens = moth_ui::tokens(ctx);
         let on = |action: Action| enabled.get(action as usize).copied().unwrap_or(false);
+        let has_selection = !board.selection.is_empty();
+        if !has_selection {
+            self.export.selection_only = false;
+        }
         let modal = egui::Modal::new(egui::Id::unique("export_dialog"))
             .frame(
                 egui::Frame::popup(&ctx.global_style())
                     .corner_radius(tokens.radius_l)
-                    .inner_margin(egui::Margin::same(tokens.space_xl as i8)),
+                    .inner_margin(egui::Margin::same(tokens.space_l as i8)),
             )
             .show(ctx, |ui| {
-                let width = (tokens.space_xl as f32 * 17.)
-                    .min(ctx.content_rect().width() - tokens.space_xl as f32 * 4.)
+                let width = (f32::from(tokens.space_xl) * 18.)
+                    .min(ctx.content_rect().width() - f32::from(tokens.space_xl) * 3.)
                     .max(1.);
                 ui.set_width(width);
                 moth_ui::icons::dialog_title(ui, text(Text::Export));
-                ui.label(egui::RichText::new(text(Text::ExportLimit)).color(tokens.text_muted));
-                ui.add_space(tokens.space_l as f32);
+                ui.add_space(f32::from(tokens.space_s));
                 egui::ScrollArea::vertical()
-                    // Everything but the title, intro and footer; scrolls only on small windows.
-                    .max_height(
-                        (ctx.content_rect().height() - tokens.space_xl as f32 * 12.)
-                            .max(tokens.space_xl as f32 * 4.),
-                    )
+                    .max_height(ctx.content_rect().height() * 0.63)
                     .show(ui, |ui| {
-                        for (index, slot) in super::surfaces::EXPORT.iter().enumerate() {
-                            let super::surfaces::Slot::Group(title, actions) = slot else {
-                                continue;
-                            };
-                            if index > 0 {
-                                ui.add_space(tokens.space_m as f32);
-                            }
-                            moth_ui::icons::dialog_section(ui, text(*title));
-                            for slot in actions.iter() {
-                                let super::surfaces::Slot::Action(action) = slot else {
-                                    continue;
-                                };
-                                if moth_ui::icons::option_row(
-                                    ui,
-                                    action.icon().unwrap_or(moth_ui::icons::Icon::Image),
-                                    text(action.label()),
-                                    text(export_hint(*action)),
-                                    on(*action),
-                                )
-                                .clicked()
-                                {
-                                    intents.push(Intent::Action(*action));
-                                }
-                            }
-                            // Size and crop belong to the picture of the board.
-                            if index == 0 {
-                                self.picture_options(ui);
-                            }
+                        moth_ui::icons::dialog_section(ui, text(Text::ExportScope));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.selectable_value(
+                                &mut self.export.selection_only,
+                                false,
+                                text(Text::ExportWholeBoard),
+                            );
+                            ui.add_enabled_ui(has_selection, |ui| {
+                                ui.selectable_value(
+                                    &mut self.export.selection_only,
+                                    true,
+                                    text(Text::ExportSelectedItems),
+                                );
+                            });
+                        });
+                        ui.add_space(f32::from(tokens.space_m));
+                        moth_ui::icons::dialog_section(ui, text(Text::ExportOutput));
+                        for (mode, label) in [
+                            (ExportMode::Picture, Text::ExportOnePicture),
+                            (ExportMode::Images, Text::ExportSeparateImages),
+                            (ExportMode::Originals, Text::ExportOriginalFiles),
+                            (ExportMode::Archive, Text::ExportZip),
+                        ] {
+                            ui.radio_value(&mut self.export.mode, mode, text(label));
+                        }
+                        if self.export.mode == ExportMode::Images {
+                            use moth_platform::export::EditedImageFormat::{Jpeg, Png};
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(text(Text::ExportImageFormat));
+                                ui.selectable_value(&mut self.export.image_format, Png, "PNG");
+                                ui.selectable_value(&mut self.export.image_format, Jpeg, "JPEG");
+                            });
+                        }
+                        if matches!(self.export.mode, ExportMode::Picture | ExportMode::Images) {
+                            ui.add_space(f32::from(tokens.space_m));
+                            egui::CollapsingHeader::new(text(Text::ExportPictureSettings)).show(
+                                ui,
+                                |ui| {
+                                    self.picture_options(
+                                        ui,
+                                        self.export.mode == ExportMode::Picture,
+                                    )
+                                },
+                            );
                         }
                     });
-                ui.add_space(tokens.space_m as f32);
-                ui.horizontal(|ui| {
-                    export_feedback(ui, board);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if moth_ui::icons::dialog_button(ui, text(Text::DoneButton)).clicked() {
-                            self.export.open = false;
-                        }
-                    });
+                let action = match self.export.mode {
+                    ExportMode::Picture if self.export.selection_only => Action::ExportSelection,
+                    ExportMode::Picture => Action::ExportScene,
+                    ExportMode::Images => Action::ExportEditedImages,
+                    ExportMode::Originals
+                        if self.export.selection_only && on(Action::ExportOriginal) =>
+                    {
+                        Action::ExportOriginal
+                    }
+                    ExportMode::Originals => Action::ExportOriginals,
+                    ExportMode::Archive => Action::ExportZip,
+                };
+                ui.separator();
+                ui.horizontal_wrapped(|ui| export_feedback(ui, board));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if moth_ui::icons::primary_button(ui, text(Text::ExportContinue), on(action))
+                        .clicked()
+                    {
+                        intents.push(Intent::Action(action));
+                    }
+                    if moth_ui::icons::dialog_button(ui, text(Text::Close)).clicked() {
+                        self.export.open = false;
+                    }
                 });
             });
-        // Esc or a click beside the card closes it; a running export keeps going.
         if modal.should_close() {
             self.export.open = false;
         }
@@ -1266,20 +1376,22 @@ mod tests {
         use moth_platform::export::Target;
         let scene = || PendingExport::Scene {
             selection: false,
+            image_name: None,
             ids: Vec::new(),
             region: None,
             side: 2048,
+            with_overlays: false,
         };
-        let Target::Scene { path, .. } = scene().target("/tmp/board".into()) else {
+        let Target::Scene { path, .. } = scene().target("/tmp/board".into(), false) else {
             panic!("scene export");
         };
         assert_eq!(path, std::path::Path::new("/tmp/board.png"));
-        let Target::Scene { path, .. } = scene().target("/tmp/board.pdf".into()) else {
+        let Target::Scene { path, .. } = scene().target("/tmp/board.pdf".into(), false) else {
             panic!("scene export");
         };
         assert_eq!(path, std::path::Path::new("/tmp/board.pdf"));
         let Target::Archive { path, .. } =
-            PendingExport::Archive(Vec::new()).target("/tmp/refs".into())
+            PendingExport::Archive(Vec::new()).target("/tmp/refs".into(), false)
         else {
             panic!("archive export");
         };
@@ -1287,7 +1399,7 @@ mod tests {
         // A folder name is used as typed: the worker creates it fresh.
         let id = Uuid::from_u128(7);
         let Target::Originals { directory, ids } =
-            PendingExport::Originals(vec![id]).target("/tmp/refs v2".into())
+            PendingExport::Originals(vec![id]).target("/tmp/refs v2".into(), false)
         else {
             panic!("originals export");
         };

@@ -169,6 +169,7 @@ impl Shortcuts {
                             | Action::AddedOptimal
                             | Action::UndoAdded
                             | Action::DismissAdded
+                            | Action::UpdateComposition
                     )
                     && (text(a.label()).to_lowercase().contains(&query)
                         || a.id().to_lowercase().contains(&query)
@@ -425,10 +426,14 @@ impl Shortcuts {
                                             ui.label(text(Text::BindingCurrent));
                                             ui.end_row();
                                             for (index, action) in ACTIONS.iter().enumerate() {
-                                                if !text(action.label())
-                                                    .to_lowercase()
-                                                    .contains(&filter)
-                                                    && !action.id().to_lowercase().contains(&filter)
+                                                if *action == Action::UpdateComposition
+                                                    || !text(action.label())
+                                                        .to_lowercase()
+                                                        .contains(&filter)
+                                                        && !action
+                                                            .id()
+                                                            .to_lowercase()
+                                                            .contains(&filter)
                                                 {
                                                     continue;
                                                 }
@@ -540,6 +545,7 @@ mod tests {
                         &state.registry,
                         1.,
                         super::super::gesture::Tool::Select,
+                        false,
                     );
                     state.toast(ui.ctx(), true, true);
                 },

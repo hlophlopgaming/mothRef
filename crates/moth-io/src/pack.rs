@@ -208,6 +208,7 @@ pub(crate) fn read_tile(
         return Err(invalid("pack tile checksum mismatch"));
     }
     Ok(Some(Decoded {
+        pdf_page: false,
         tile: Some(tile),
         hash,
         original: info.original,
@@ -265,6 +266,7 @@ pub(crate) fn read_all(
             return Err(invalid("pack tile checksum mismatch"));
         }
         emit(Decoded {
+            pdf_page: false,
             tile: Some(tile),
             hash,
             original: info.original,
@@ -286,6 +288,7 @@ mod tests {
 
     fn tile(level: u32, x: u32, y: u32, fill: u8) -> Decoded {
         Decoded {
+            pdf_page: false,
             tile: Some(Tile { level, x, y }),
             hash: blake3::hash(b"pack"),
             original: [3000, 1000],

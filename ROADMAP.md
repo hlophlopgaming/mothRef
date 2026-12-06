@@ -37,7 +37,7 @@ Every milestone and every pull request is judged against these, in this order:
 
 ## Where we are
 
-Latest release: **0.3.0-alpha.3** (2026-12-01). The first public alpha was 0.3.0-alpha.1 (2026-11-19). Builds for Windows, macOS and Linux are attached to every tagged release on GitHub Releases.
+Latest release: **0.3.0-alpha.4** (2026-12-06). The first public alpha was 0.3.0-alpha.1 (2026-11-19). Builds for Windows, macOS and Linux are attached to every tagged release on GitHub Releases.
 
 | Milestone | State | What is left |
 | --- | --- | --- |
@@ -232,6 +232,7 @@ Nothing open; reference-hardware measurements are in [Qualification](#qualificat
 - [x] Evaluate a global allocator (mimalloc) against glibc arenas with a heap profiler; keep it only with a measured RSS win
 - [x] Baked tile packs: one background pass per large image writes every detail tile, so zoom reads ready tiles instead of decoding; parent tiles stand in while a tile loads; "Prepare zoom tiles" setting: on screen (default), whole board, off (decision 0016)
 - [x] "Everything at full resolution" mode (default): whole board in video memory at open, progress bar, overflow warning with on-demand fallback; video-memory limit from the detected adapter (decision 0017)
+- [x] Reuse resident textures when returning from the library to the current board and reuse intact disk tile packs when only the preview is missing
 
 </details>
 
@@ -322,12 +323,6 @@ Nothing open: every M3 feature is built. Their checks on real Windows, macOS, Pl
 Open:
 
 - [ ] View a group on its own in View mode (moved from M3)
-- [ ] Composition overlays per image (moved from M10 on 2026-10-30) (non-destructive, toggled and cycled by a rebindable shortcut, with a touch path); line color and opacity:
-  - Grids: rule of thirds, N × M grid, square grid for transferring a drawing (cell size or cell count), center cross
-  - Golden ratio: phi grid (0.382 / 0.618), golden spiral in four orientations with mirroring, golden triangles; for non-golden images choose "stretch to image" or "largest inscribed golden rectangle"
-  - Diagonals: main diagonals, baroque and sinister diagonals, dynamic-symmetry armature (diagonals plus perpendiculars from the corners)
-  - Aspect-ratio frames (3:4, 4:3, 1:1, 16:9, custom) to check how a reference would crop
-  - Overlays are stored in normalized coordinates of the visible (cropped) image, so they follow crop, rotation and flip; drawn on top of the image texture with the item transform; scene export offers "with overlays"
 - [ ] Ellipse, rectangle and straight line shapes
 - [ ] Washi tape: textured tape strips from a built-in set, plus user-added custom textures
 - [ ] Eraser in two modes: pencil-style (erases part of a stroke) and object/layer eraser (removes a whole stroke at once)
@@ -340,12 +335,19 @@ Open:
 <details>
 <summary>Done</summary>
 
+- [x] Composition overlays per image (moved from M10 on 2026-10-30) (non-destructive, toggled and cycled by a rebindable shortcut, with a touch path); line color and opacity, and several guides per image:
+  - Grids: rule of thirds, N × M grid, square grid for transferring a drawing (cell count on the short side), center cross
+  - Golden ratio: phi grid (0.382 / 0.618), golden spiral in four orientations with mirroring, golden triangles; for non-golden images choose "stretch to image" or "largest inscribed golden rectangle"
+  - Diagonals: main diagonals, baroque and sinister diagonals, dynamic-symmetry armature (diagonals plus perpendiculars from the corners)
+  - Aspect-ratio frames (3:4, 4:3, 1:1, 16:9, custom) to check how a reference would crop
+  - Overlays are stored in normalized coordinates of the visible (cropped) image, so they follow crop, rotation and flip; drawn on top of the image texture with the item transform; scene export offers "with overlays"
 - [x] Animated GIFs start looping when added, keep playing after deselection and follow image smoothing settings. Select a GIF for the scrubber, steps of 1, 2, 4 or 5 frames, variable speed and a loop toggle. Copy a frame or drag it onto the board as a still. The CLI can inspect timing, export a frame as PNG or insert it.
 - [x] Update notice and What’s new. Check GitHub Releases at startup at most once a day, show the version and release notes, and offer Download, Later and Skip this version. Configure startup checks and open the installed version’s release notes in Settings › General.
 - [x] Self-update for Windows portable and Setup, installed macOS bundles, and Linux archives and AppImages. Verify `SHA256SUMS`, retain the previous executable or bundle until first launch, and restore open boards from their files and journals. System packages follow their package manager. Native update qualification is part of the release checklist in [RELEASING.md](docs/RELEASING.md#desktop-updates).
 - [x] Minimap / navigator: board overview with the viewport rectangle; click or drag to move the camera; toggle with a shortcut — shipped early with configurable size, position and opacity (0.1.0-alpha.9–10)
 - [x] Vector annotations: freehand Pen, translucent Marker and Arrow in the bottom toolbar, with color and thickness in Settings › Canvas and navigation. Strokes are editable and exportable, with native `stroke`.
 - [x] Image marks above references: star, diamond or a colored dot via the context menu and image selection bar. Marks persist and support undo and native `edit --image-mark`.
+- [x] Pastel sticky notes with soft shadows, in-place drafts and a formatting bar below the card. New cards wrap and fit their text in the GUI and CLI.
 - [x] Borderless labels, note cards and list cards in Insert. Notes fit their text and support headings, nested bullets, numbers and clickable checklists. The editor continues lists with Enter and changes level with Tab. CLI `note --kind` creates each form.
 - [x] Context-menu point-snapping controls shared by Collect and View: inline spacing, dots only while enabled, both axes, Shift bypass and native `snap-grid`
 - [x] Folder-origin grouping: explicit action and optional automatic grouping on addition, preserved hierarchy, persistent group origins (schema 10), native CLI equivalents; old boards without origin metadata remain unchanged
@@ -368,6 +370,7 @@ A first slice shipped early ([decision 0004](docs/decisions/0004-reference-works
 
 - [x] Board index: the library file ([decision 0022](docs/decisions/0022-library-folders.md)) caches each board's size, last change and item count; cards come from it at once, changed files are re-read in the background, previews load for the cards on screen and are bounded. 1,000 boards are on screen about 80 ms after launch on the nested stand (2026-11-08). A file watcher (`notify`) is not needed for now: a refresh compares sizes and times
   - [x] Bounded recent/pinned catalog with background previews, search, folder filters and persistent tags/pins (requested reference UI slice)
+  - [x] Home button beside the MothRef menu opens the library while keeping board tabs open
 - [ ] Start screen: card grid with board previews; folders with a color; tags; search; pinning — grid, previews, tags, search, pins and folder colors exist; a fan of previews per folder open
 - [x] Folders made in the app group boards by path; the files stay where they are; one level; a board can be in several; boards whose file moved are marked and can be found again ([decision 0022](docs/decisions/0022-library-folders.md), replacing "stacks are real folders on disk"); "smart collections" are saved tag filters
 - [x] Board preview stored as a rebuildable record (schema 7, kind 4): item count and four 128 px thumbnails written last by every save on the storage worker; the library reads it from the end of the file. A rendered composite of the whole board remains an option for file-manager thumbnails and the note-app sidecar (M12)
@@ -506,15 +509,27 @@ The browser extension moved here from M3 (maintainer, 2026-10-29): it is a separ
 
 PureRef handles images and GIFs only; a PDF (an artbook, a model sheet, a manual) has to be converted to images first. MothRef imports PDFs directly.
 
-- [ ] PDF backend behind a `PdfBackend` trait: [`hayro`](https://github.com/LaurenzV/hayro) (pure Rust, Apache-2.0 OR MIT, no `unsafe`, builds for Android and wasm) by default; [`pdfium-render`](https://github.com/ajrcarey/pdfium-render) as an optional feature for files hayro cannot render. MuPDF is excluded (AGPL). Encrypted PDFs are reported as unsupported until a backend handles them
-- [ ] **Import dialog before anything is added:** a grid of page thumbnails rendered off the UI thread; select all, select none, click or Shift-click pages to pick a subset, or type page ranges by hand (for example `1-3, 7, 10-12`); the selection and the page count stay in sync; Cancel adds nothing
-- [ ] Import modes in the same dialog: one document item with page navigation and a page counter; selected pages as separate items, arranged with the M2 arrange methods; extract the embedded images of the selected pages as separate image items (useful for artbooks)
-- [ ] Rendering by zoom: pages are vector, so render at the on-screen resolution in the decode pool, show the previous rendering until the new one is ready, tile pages at high zoom, and keep results in the M2.5 performance-mode caches with their budgets
-- [ ] Storage: the original PDF bytes are stored once as a content-addressed blob (deduplicated by hash), never rasterized pages; this is a format change (schema bump, migration, corpus files, `docs/FORMAT.md`)
+- [ ] Use [Hayro](https://github.com/LaurenzV/hayro) for the first implementation. Qualify rendering quality, memory and Android/wasm builds before shipping. Report PDFs requiring a password as unsupported
 - [ ] Crop, overlays and measurements (M10) work on pages like on images; no text selection or search (MothRef is not a PDF reader)
-- [ ] Corrupt or hostile PDFs never crash the app: parsing and rendering run inside `catch_unwind` with page-count, page-size and decoded-memory limits; a fuzz target for the PDF importer
+- [ ] Add PDF importer fuzz coverage and qualify the worker on Windows and macOS
+- [ ] Low priority: import one document item with page navigation and a page counter
+- [ ] Low priority: extract embedded raster images as separate image items
 
 **Exit criteria:** a 300-page artbook PDF shows its thumbnails in the import dialog within 2 seconds of the first page, a hand-typed page range imports exactly those pages, and the board stays within the memory budget of the active performance mode while zooming through them.
+
+An isolated Linux prototype with Hayro 0.9.0 rendered all 82 pages of [David Revoy's Pepper&Carrot PDF](https://www.davidrevoy.com/article549/peppercarrot-free-pdf-of-book-one) at 192 px in 1.2 s, with a first thumbnail in 22 ms and 33 MiB peak process RSS. A 328-page file made from four copies took 0.41 s for the first 24 thumbnails and 4.94 s for all pages, with 93 MiB peak RSS. Times start after reading the input and omit PNG encoding. Selected pages, a raster scan and a rotated vector page were compared visually with Poppler. The prototype passed `cargo check` for Android aarch64 and wasm32. A Linux address-space limit stopped a render at allocation failure while the parent continued.
+
+<details>
+<summary>Done</summary>
+
+- [x] **Import dialog before anything is added:** a grid of page thumbnails rendered off the UI thread; select all, select none, click or Shift-click pages to pick a subset, or type page ranges by hand (for example `1-3, 7, 10-12`); the selection and the page count stay in sync; Cancel adds nothing
+- [x] Add selected pages as separate items using the existing arrange methods, with one Undo for the import. Select all adds the whole document as separate pages. Expose page range import in the native CLI
+- [x] Rendering by zoom: render pages at the on-screen resolution in the PDF worker, show the previous rendering until the new one is ready, tile pages at high zoom, and keep results in the M2.5 performance-mode caches with their budgets
+- [x] Storage: the original PDF bytes are stored once as a content-addressed blob (deduplicated by hash), never rasterized pages; this is a format change (schema bump, migration, corpus files, `docs/FORMAT.md`)
+- [x] Isolate Hayro parsing and rendering in a memory-limited desktop child process with cancellation and per-request deadlines
+- [x] Accept multiple PDFs from the file picker or a drop and show the same page picker for each document
+
+</details>
 
 ### M16 — Diagram formats, Blender and video-frame capture (target 2.0)
 

@@ -252,6 +252,198 @@ fn create_multiple_images_arrange_and_export_without_python() {
 }
 
 #[test]
+fn pdf_range_import_saves_shared_original_and_exports_after_source_disappears() {
+    let cli = Native::new();
+    let original = cli.root.join("reference.pdf");
+    fs::copy(corpus("pdf/rotated-vector.pdf"), &original).unwrap();
+    cli.op("create", &[]);
+    let result = cli.op(
+        "import-pdf",
+        &[original.to_str().unwrap(), "--pages", "2,1-2"],
+    );
+    assert_eq!(result["results"][0]["imported_pages"], 2);
+    fs::remove_file(original).unwrap();
+    let info = cli.info();
+    assert_eq!(info["items_total"], 2);
+    let items = info["items"].as_array().unwrap();
+    assert_eq!(items[0]["kind"], "pdf-page");
+    assert_eq!(items[0]["content"]["page"], 1);
+    assert_eq!(items[1]["content"]["page"], 2);
+    assert_eq!(items[0]["content"]["blob"], items[1]["content"]["blob"]);
+    let board = moth_format::board::read(&mut fs::File::open(&cli.board).unwrap()).unwrap();
+    assert_eq!(board.blobs.len(), 1);
+    let file = cli.root.join("references.png");
+    cli.op("export", &[file.to_str().unwrap(), "--side", "320"]);
+    let image = moth_io::decode(&fs::read(file).unwrap(), 320).unwrap();
+    assert!(
+        image.mips[0]
+            .bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| { pixel[0] > 180 && pixel[1] < 60 && pixel[2] < 60 && pixel[3] == 255 })
+    );
+}
+
+#[test]
+fn composition_guides_persist_and_scene_export_is_opt_in() {
+    let cli = Native::new();
+    cli.op("create", &[]);
+    let image = cli.image();
+    let added = cli.op("add", &[image.to_str().unwrap()]);
+    let id = added["results"][0]["id"].as_str().unwrap();
+    cli.op(
+        "edit",
+        &[
+            "--id",
+            id,
+            "--overlay",
+            "spiral,16:9",
+            "--overlay-turn",
+            "1",
+            "--overlay-mirror",
+            "--overlay-inscribed",
+            "--overlay-color",
+            "0x17a5c3",
+            "--overlay-opacity",
+            "73",
+        ],
+    );
+    let info = cli.info();
+    let guide = &info["items"][0]["transform"]["composition"];
+    assert_eq!(guide["guide"], "spiral");
+    assert_eq!(guide["guides"], json!(["spiral", "16:9"]));
+    assert_eq!(guide["color"], json!([23, 165, 195]));
+    assert_eq!(guide["opacity"], 73);
+    assert_eq!(guide["turn"], 1);
+    assert_eq!(guide["mirror"], true);
+    assert_eq!(guide["inscribed"], true);
+
+    for enabled in [false, true] {
+        let path = cli.root.join(format!("overlay-{enabled}.svg"));
+        let mut args = vec![path.to_str().unwrap(), "--id", id, "--side", "256"];
+        if enabled {
+            args.push("--with-overlays");
+        }
+        cli.op("export", &args);
+        let svg = fs::read_to_string(path).unwrap();
+        assert_eq!(
+            svg.contains(r##"stroke="#17a5c3" stroke-opacity="0.73""##),
+            enabled
+        );
+    }
+    cli.op("edit", &["--id", id, "--overlay", "off"]);
+    cli.op("edit", &["--id", id, "--overlay", "cycle"]);
+    assert_eq!(
+        cli.info()["items"][0]["transform"]["composition"]["guide"],
+        "spiral"
+    );
+    cli.op("edit", &["--id", id, "--overlay", "cycle"]);
+    assert_eq!(
+        cli.info()["items"][0]["transform"]["composition"]["guide"],
+        "triangles"
+    );
+}
+
+#[test]
+fn export_groups_as_one_picture_or_one_edited_file_per_item() {
+    let cli = Native::new();
+    cli.op("create", &[]);
+    let image = cli.image();
+    let source = image.to_str().unwrap();
+    let added = cli.op("add", &[source, source, source]);
+    let results = added["results"].as_array().unwrap();
+    let a = results[0]["id"].as_str().unwrap();
+    let b = results[1]["id"].as_str().unwrap();
+    cli.op("edit", &["--id", a, "--grayscale", "--overlay", "thirds"]);
+    cli.op("edit", &["--id", b, "--overlay", "cross"]);
+    let group = cli.op("group", &["--id", a, b, "--title", "Reference group"]);
+    let group = group["results"][0]["id"].as_str().unwrap();
+    let grouped = cli.root.join("group.svg");
+    let explicit = cli.root.join("members.svg");
+    for (path, ids) in [(&grouped, vec![group]), (&explicit, vec![a, b])] {
+        let mut args = vec![
+            path.to_str().unwrap(),
+            "--with-overlays",
+            "--side",
+            "256",
+            "--id",
+        ];
+        args.extend(ids);
+        cli.op("export", &args);
+    }
+    let picture = fs::read_to_string(grouped).unwrap();
+    assert_eq!(picture, fs::read_to_string(explicit).unwrap());
+    assert_eq!(picture.matches("<image ").count(), 2);
+
+    let directory = cli.root.join("edited");
+    cli.op(
+        "export",
+        &[
+            directory.to_str().unwrap(),
+            "--kind",
+            "edited-images",
+            "--id",
+            group,
+            a,
+            "--with-overlays",
+            "--side",
+            "64",
+        ],
+    );
+    let images: Vec<_> = fs::read_dir(directory)
+        .unwrap()
+        .map(|file| fs::read(file.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(images.len(), 2);
+    assert!(images.iter().all(|bytes| bytes.starts_with(b"\x89PNG")));
+    assert_ne!(images[0], images[1]);
+    let jpgs = cli.root.join("edited-jpeg");
+    cli.op(
+        "export",
+        &[
+            jpgs.to_str().unwrap(),
+            "--kind",
+            "edited-images",
+            "--image-format",
+            "jpeg",
+            "--id",
+            group,
+            "--with-overlays",
+            "--side",
+            "64",
+        ],
+    );
+    let images: Vec<_> = fs::read_dir(jpgs)
+        .unwrap()
+        .map(|file| file.unwrap().path())
+        .collect();
+    assert_eq!(images.len(), 2);
+    for path in images {
+        assert_eq!(path.extension().unwrap(), "jpg");
+        assert!(fs::read(path).unwrap().starts_with(b"\xff\xd8"));
+    }
+}
+
+#[test]
+fn export_replaces_an_existing_file_only_when_requested() {
+    let cli = Native::new();
+    cli.op("create", &[]);
+    cli.op("note", &["First export"]);
+    let path = cli.root.join("same.svg");
+    let destination = path.to_str().unwrap();
+    cli.op("export", &[destination]);
+    let first = fs::read(&path).unwrap();
+    cli.op("note", &["Second export"]);
+    let board = cli.board.to_str().unwrap();
+    assert!(!cli.invoke(&["export", board, destination]).status.success());
+    assert_eq!(fs::read(&path).unwrap(), first);
+    cli.op("export", &[destination, "--overwrite"]);
+    let replaced = fs::read_to_string(path).unwrap();
+    assert!(replaced.contains("First export") && replaced.contains("Second export"));
+}
+
+#[test]
 fn all_layout_modes_and_scene_edits_use_native_flags() {
     let cli = Native::new();
     cli.op("create", &[]);
@@ -570,6 +762,9 @@ fn foreign_boards_support_read_only_inspection_and_native_conversion() {
         "moth/v11.moth",
         "moth/v12.moth",
         "moth/v13.moth",
+        "moth/v14.moth",
+        "moth/v15.moth",
+        "moth/v16.moth",
         "bee/tiny.bee",
         "pur/v2.1-redbar.pur",
     ] {
@@ -728,6 +923,27 @@ fn note_color_survives_create_edit_and_reopen() {
 }
 
 #[test]
+fn sticky_note_wraps_and_grows_at_the_same_width_after_edit() {
+    let cli = Native::new();
+    cli.op("create", &[]);
+    let note = cli.op("note", &["short"]);
+    let item = &note["results"][0]["item"];
+    let id = item["id"].as_str().unwrap();
+    let width = item["bounds"][2].as_f64().unwrap();
+    let height = item["bounds"][3].as_f64().unwrap();
+    assert!(width > height && height > 60.);
+    assert_eq!(item["transform"]["note_wrap"], true);
+
+    let long = "A line long enough to wrap into several rows on the note. ".repeat(5);
+    cli.op("edit", &["--id", id, "--text", &long]);
+    let reopened = cli.info();
+    let item = &reopened["items"][0];
+    assert_eq!(item["bounds"][2], width);
+    assert!(item["bounds"][3].as_f64().unwrap() > height);
+    assert_eq!(item["content"]["text"], long);
+}
+
+#[test]
 fn image_marks_survive_reopen_and_can_be_replaced_and_removed() {
     let cli = Native::new();
     cli.op("create", &[]);
@@ -777,7 +993,7 @@ fn annotation_commands_persist_strokes_and_reflow_scaled_cards() {
     let items = reopened["items"].as_array().unwrap();
     let reflowed = items.iter().find(|item| item["id"] == id).unwrap();
     assert_eq!(reflowed["transform"]["note_markup"], true);
-    assert!(reflowed["rect"][2].as_f64().unwrap() > width * 1.8);
+    assert_eq!(reflowed["rect"][2], width);
     assert!(reflowed["rect"][3].as_f64().unwrap() > height * 1.8);
     assert_eq!(
         items

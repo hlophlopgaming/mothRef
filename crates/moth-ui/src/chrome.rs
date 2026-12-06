@@ -118,7 +118,7 @@ pub fn toolbar(
     ui: &mut egui::Ui,
     status: Status<'_>,
     tabs: &[Tab<'_>],
-    menus: impl FnOnce(&mut egui::Ui),
+    title_actions: impl FnOnce(&mut egui::Ui),
 ) -> Actions {
     let compact = ui.ctx().content_rect().width() < 600.;
     if compact {
@@ -147,19 +147,13 @@ pub fn toolbar(
                     ui,
                     egui::Rect::from_center_size(logo.center(), egui::Vec2::splat(20.)),
                 );
-                menus(ui);
-                // A thin rule between the app menu and the boards.
+                title_actions(ui);
+                // A thin rule between the title actions and the board tabs.
                 let (rule, _) = ui.allocate_exact_size(egui::vec2(9., 20.), egui::Sense::hover());
                 ui.painter().line_segment(
                     [rule.center_top(), rule.center_bottom()],
                     egui::Stroke::new(1., t.divider),
                 );
-                if !compact && status.library {
-                    ui.label(
-                        egui::RichText::new(text(Text::Library))
-                            .color(crate::tokens(ui.ctx()).text_muted),
-                    );
-                }
                 let language = locale();
                 let notes = status.count.saturating_sub(status.images + status.strokes);
                 let mut counts = if status.strokes == 0 || status.images + notes > 0 {

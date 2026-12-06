@@ -8,3 +8,6 @@
 @fragment fn fs(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32> {
     return textureLoad(board,vec2<i32>(p.xy),0)*opacity.x;
 }
+@fragment fn fs_clear()->@location(0) vec4<f32> {
+    return opacity;
+}

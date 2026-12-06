@@ -27,6 +27,7 @@ pub(super) enum Area {
     Window,
     View,
     Edit,
+    Composition,
     Group,
     Arrange,
     Gif,
@@ -45,7 +46,7 @@ pub(super) fn area(action: Action) -> Area {
         Palette | Shortcuts | BindingSettings | Settings | New | Open | Images | Save | Library
         | CloseTab | NextTab | CloseWindow | ClearDiskCache | ShellIntegration | OpenBackup
         | UpdateDownload | UpdateInstall | UpdateLater | UpdateSkip | UpdateWhatsNew
-        | UpdateShowOffer => Area::Application,
+        | UpdateShowOffer | PdfFiles | PdfAdd | PdfCancel | PdfAll | PdfNone => Area::Application,
         WindowBar | Overlay | Pin | ClickThrough | OverlaySelection | Bottom | LockWindow
         | ResizeSelection | ResizeAll | OpacityUp | OpacityDown | MoveWindow | Fullscreen
         | Minimize | Maximize => Area::Window,
@@ -60,10 +61,12 @@ pub(super) fn area(action: Action) -> Area {
         | CancelItem | ResetRotation | ResetFlip | ResetScale | NormalizeScale
         | SamplingDefault | SamplingSmooth | SamplingNearest | SamplingAutomatic | NoteHeading
         | NoteBullet | NoteNumbered | NoteChecklist | NoteBold | NoteItalic | NoteUnderline
-        | NoteStrike | NoteHighlight | NoteColorDefault | NoteColorYellow | NoteColorPink
-        | NoteColorBlue | NoteColorGreen | NoteColorPurple | NoteColorOrange | NoteColorGray
-        | SaveNoteDraft | CancelNoteDraft | AddLabel | AddList | MarkStar | MarkDiamond
-        | MarkYellow | MarkBlue | MarkGreen | MarkRemove => Area::Edit,
+        | NoteStrike | NoteHighlight | NoteClearFormatting | NoteColorDefault | NoteColorYellow
+        | NoteColorPink | NoteColorBlue | NoteColorGreen | NoteColorPurple | NoteColorOrange
+        | NoteColorGray | SaveNoteDraft | CancelNoteDraft | AddLabel | AddList | MarkStar
+        | MarkDiamond | MarkYellow | MarkBlue | MarkGreen | MarkRemove => Area::Edit,
+        ConfigureComposition | ToggleComposition | CycleComposition | UpdateComposition
+        | CancelComposition => Area::Composition,
         GroupOrigin | Group | Ungroup | EnterGroup | RenameGroup | GroupNeutral | GroupSage
         | GroupAmber | GroupSky | GroupWing | GroupLilac | GroupCustom | ApplyGroupColor
         | CancelGroupColor => Area::Group,
@@ -75,9 +78,8 @@ pub(super) fn area(action: Action) -> Area {
         Export | SampleColor | PickScreen | CoordinatePicker | OpenOriginal | OpenSource
         | ColorGamut | GamutRefresh | GamutWindows | GamutCells | GamutShares | GamutSortShare
         | GamutSortWarm | GamutSortLight | GamutSortHue | GamutSortSaturation | CopyImage
-        | ExportScene | ExportSelection | ExportOriginal | ExportOriginals | ExportZip => {
-            Area::Export
-        }
+        | ExportScene | ExportSelection | ExportEditedImage | ExportEditedImages
+        | ExportOriginal | ExportOriginals | ExportZip => Area::Export,
         GifPlay | GifPrevious | GifNext | GifLoop | GifCopy | GifAdd => Area::Gif,
         DrawingSession => Area::Session,
         MoveDrag | ExtendDrag | ToggleDrag | DuplicateDrag | PanDrag | PanSpaceDrag
@@ -105,22 +107,24 @@ pub(super) fn gate(action: Action) -> Gate {
         SaveAndClose | Discard | KeepOpen | CancelDialog | ContinueConversion | SaveConversion
         | DismissRecovery | RestoreRecovery | DismissBoardBusy | CancelArrange
         | AddedHorizontal | AddedVertical | AddedGrid | AddedOptimal | UndoAdded | DismissAdded
-        | CancelGroupColor | NoteHeading | NoteBullet | NoteNumbered | NoteChecklist | NoteBold
-        | NoteItalic | NoteUnderline | NoteStrike | NoteHighlight | SaveNoteDraft
-        | CancelNoteDraft | UpdateDownload | UpdateInstall | UpdateLater | UpdateSkip
-        | UpdateWhatsNew | UpdateShowOffer => Gate::None,
+        | CancelGroupColor | CancelComposition | NoteHeading | NoteBullet | NoteNumbered
+        | NoteChecklist | NoteBold | NoteItalic | NoteUnderline | NoteStrike | NoteHighlight
+        | NoteClearFormatting | SaveNoteDraft | CancelNoteDraft | PdfAdd | PdfCancel | PdfAll
+        | PdfNone | UpdateDownload | UpdateInstall | UpdateLater | UpdateSkip | UpdateWhatsNew
+        | UpdateShowOffer => Gate::None,
         Layers | DrawingSession | ClickThrough => Gate::NoSession,
         GifPlay | GifPrevious | GifNext | GifLoop | GifCopy | GifAdd => Gate::Board,
         Palette | BindingSettings | Shortcuts | Settings | CloseWindow | New | Open | Images
         | Library | CloseTab | NextTab | Overlay | Minimize | Maximize | Fullscreen | WindowBar
         | OpenBackup | ShellIntegration | ClearDiskCache | MoveWindow | LockWindow
         | OverlaySelection | ResizeSelection | ResizeAll | OpacityUp | OpacityDown | Pin
-        | Bottom => Gate::NotEditing,
+        | Bottom | PdfFiles => Gate::NotEditing,
         PanLeft | PanRight | PanUp | PanDown | Fit | Focus | Previous | Next | ZoomIn | ZoomOut
         | ZoomReset | ResetCamera | Select | ToggleView | Deselect | SelectAll | Lock
-        | Grayscale | Save | ExportScene | ExportSelection | ExportOriginal | ExportOriginals
-        | ExportZip | CopyImage | OpenOriginal | OpenSource | ColorGamut | Export | SampleColor
-        | PickScreen | CoordinatePicker | SamplingDefault | SamplingSmooth | SamplingNearest
+        | Grayscale | Save | ExportScene | ExportSelection | ExportEditedImage
+        | ExportEditedImages | ExportOriginal | ExportOriginals | ExportZip | CopyImage
+        | OpenOriginal | OpenSource | ColorGamut | Export | SampleColor | PickScreen
+        | CoordinatePicker | SamplingDefault | SamplingSmooth | SamplingNearest
         | SamplingAutomatic | EditNote | ToggleGrid | ToggleSnapGrid | ToggleSnapPoints => {
             Gate::Board
         }
@@ -141,16 +145,37 @@ pub(super) fn gate(action: Action) -> Gate {
         | GamutSortSaturation | DrawPen | DrawMarker | NoteColorDefault | NoteColorYellow
         | NoteColorPink | NoteColorBlue | NoteColorGreen | NoteColorPurple | NoteColorOrange
         | NoteColorGray | DrawArrow | MarkStar | MarkDiamond | MarkYellow | MarkBlue
-        | MarkGreen | MarkRemove => Gate::Ready,
+        | MarkGreen | MarkRemove | ConfigureComposition | ToggleComposition | CycleComposition
+        | UpdateComposition => Gate::Ready,
     }
 }
 impl App {
     /// Whether `action` can run now: its [`Gate`] first, then its area's own rule.
     pub(super) fn action_enabled(&self, action: Action) -> bool {
+        if super::bindings::NOTE_COLORS.contains(&action)
+            && let Some(editing) = &self.editing
+        {
+            return editing.kind != moth_scene::NoteKind::Label;
+        }
+        if matches!(action, Action::Undo | Action::Redo)
+            && let Some(editing) = &self.editing
+        {
+            return super::note_edit::history_available(
+                self.shell.context(),
+                super::canvas::note_editor_id(editing.id),
+                editing,
+                action == Action::Redo,
+            );
+        }
         let board = &self.workspace.board;
         let gate = gate(action);
         let blocked = (gate >= Gate::NoSession && board.session.is_some())
-            || (gate >= Gate::NotEditing && self.editing.is_some())
+            || (gate >= Gate::NotEditing
+                && self.editing.is_some()
+                && !matches!(
+                    action,
+                    Action::Save | Action::Library | Action::CloseTab | Action::NextTab
+                ))
             || (gate >= Gate::Board && self.workspace.library)
             || (gate >= Gate::Ready && (!board.idle() || self.workspace.board.locked));
         !blocked
@@ -160,6 +185,7 @@ impl App {
                 Area::Window => self.window_enabled(action),
                 Area::View => self.view_enabled(action),
                 Area::Edit => self.edit_enabled(action),
+                Area::Composition => self.composition_enabled(action),
                 Area::Group => self.group_enabled(action),
                 Area::Arrange => self.arrange_enabled(action),
                 Area::Export => self.export_enabled(action),
@@ -178,6 +204,7 @@ impl App {
             Area::Window => self.run_window(action, event_loop),
             Area::View => self.run_view(action, event_loop),
             Area::Edit => self.run_edit(action, event_loop),
+            Area::Composition => self.run_composition(action),
             Area::Group => self.run_group(action, event_loop),
             Area::Arrange => self.run_arrange(action, event_loop),
             Area::Export => self.run_export(action, event_loop),
@@ -194,7 +221,7 @@ impl App {
     }
     /// The selected items in stacking order. A group's frame follows its members,
     /// so only actions that act on whole groups keep them.
-    fn selected_items(board: &Document, action: Action) -> Vec<&moth_scene::Item> {
+    pub(super) fn selected_items(board: &Document, action: Action) -> Vec<&moth_scene::Item> {
         use Action::*;
         let mut items: Vec<_> = board
             .selection

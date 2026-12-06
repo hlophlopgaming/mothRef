@@ -26,6 +26,11 @@ actions! {
     OpenBackup, OpenBackup, "", None;
     Open, Open, "", Some(moth_ui::icons::Icon::Folder);
     Images, InsertImages, "", Some(moth_ui::icons::Icon::ImagePlus);
+    PdfFiles, ImportPdf, "", None;
+    PdfAdd, PdfAddPages, "", None;
+    PdfCancel, Cancel, "", None;
+    PdfAll, SelectAll, "", None;
+    PdfNone, Deselect, "", None;
     Save, Save, "Cmd+S", Some(moth_ui::icons::Icon::Save);
     Library, Library, "Cmd+L", Some(moth_ui::icons::Icon::Home);
     CloseTab, CloseTab, "Cmd+W", Some(moth_ui::icons::Icon::Close);
@@ -139,7 +144,7 @@ actions! {
     UndoAdded, Undo, "", Some(moth_ui::icons::Icon::Undo);
     DismissAdded, ToastDismiss, "", Some(moth_ui::icons::Icon::Close);
     CloseWindow, CloseWindow, "", Some(moth_ui::icons::Icon::Close);
-    EditNote, EditNote, "", Some(moth_ui::icons::Icon::List);
+    EditNote, EditNote, "Enter", Some(moth_ui::icons::Icon::List);
     EditItem, EditItem, "", Some(moth_ui::icons::Icon::Crop);
     ApplyItem, ApplyItem, "", None;
     CancelItem, CancelItem, "", None;
@@ -156,6 +161,8 @@ actions! {
     CoordinatePicker, CoordinatePicker, "", Some(moth_ui::icons::Icon::Pointer);
     Export, Export, "", Some(moth_ui::icons::Icon::Folder);
     ExportScene, ExportScene, "", Some(moth_ui::icons::Icon::Image);
+    ExportEditedImages, ExportSeparateImages, "", Some(Icon::Folder);
+    ExportEditedImage, ExportEditedImage, "", Some(Icon::Image);
     ExportSelection, ExportSelection, "", Some(moth_ui::icons::Icon::Select);
     ExportOriginal, ExportOriginal, "", Some(moth_ui::icons::Icon::OpenExternal);
     ExportOriginals, ExportOriginals, "", Some(moth_ui::icons::Icon::Folder);
@@ -225,6 +232,11 @@ actions! {
     NoteColorPurple, NoteColorPurple, "", None;
     NoteColorOrange, NoteColorOrange, "", None;
     NoteColorGray, NoteColorGray, "", None;
+    ConfigureComposition, ConfigureComposition, "", Some(Icon::Grid);
+    ToggleComposition, ToggleComposition, "Cmd+Alt+G", None;
+    CycleComposition, CycleComposition, "Cmd+Alt+Shift+G", None;
+    UpdateComposition, ConfigureComposition, "", None;
+    CancelComposition, Close, "", Some(Icon::Close);
     MarkStar, ImageMarkStar, "", Some(Icon::Star);
     MarkDiamond, ImageMarkDiamond, "", Some(Icon::Diamond);
     MarkYellow, NoteColorYellow, "", Some(Icon::Dot);
@@ -236,6 +248,7 @@ actions! {
     DrawPen, DrawPen, "", Some(moth_ui::icons::Icon::Pen);
     DrawMarker, DrawMarker, "", Some(moth_ui::icons::Icon::Marker);
     DrawArrow, DrawArrow, "", Some(moth_ui::icons::Icon::Arrow);
+    NoteClearFormatting, NoteClearFormatting, "", None;
 
 }
 /// Backdrop colors in palette-code order.
@@ -248,6 +261,18 @@ pub(super) const GROUP_COLORS: [Action; moth_scene::GROUP_COLORS as usize] = [
     Action::GroupLilac,
 ];
 impl Action {
+    pub fn note_style(self) -> u8 {
+        use moth_scene::span;
+        match self {
+            Self::NoteBold => span::BOLD,
+            Self::NoteItalic => span::ITALIC,
+            Self::NoteUnderline => span::UNDERLINE,
+            Self::NoteStrike => span::STRIKE,
+            Self::NoteHighlight => span::HIGHLIGHT,
+            _ => 0,
+        }
+    }
+
     pub fn image_mark(self) -> Option<ImageMark> {
         Some(match self {
             Self::MarkStar => ImageMark::Star,
@@ -651,6 +676,18 @@ impl Registry {
         next
     }
     pub fn publish(&self, ctx: &egui::Context) {
+        let changed = ctx.data_mut(|data| {
+            let last = data
+                .get_temp_mut_or_default::<Option<Self>>(egui::Id::unique("published_bindings"));
+            if last.as_ref() == Some(self) {
+                return false;
+            }
+            *last = Some(self.clone());
+            true
+        });
+        if !changed {
+            return;
+        }
         moth_ui::set_shortcuts(
             ctx,
             ACTIONS

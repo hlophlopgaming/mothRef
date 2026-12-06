@@ -597,6 +597,7 @@ fn cut(
         }
     }
     Ok(Decoded {
+        pdf_page: false,
         tile: Some(tile),
         hash: blake3::Hash::from_bytes([0; 32]),
         original,
@@ -825,6 +826,7 @@ impl<'a> Accumulator<'a> {
             }
         }
         Decoded {
+            pdf_page: false,
             tile: Some(self.tile),
             hash,
             original: self.original,

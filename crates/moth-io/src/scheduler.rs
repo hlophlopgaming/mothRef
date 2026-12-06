@@ -198,6 +198,7 @@ mod tests {
     use super::*;
     fn request(side: u32, blob: bool) -> Request {
         Request {
+            pdf_page: None,
             tile: None,
             handle: moth_format::Handle(1),
             side,
@@ -210,6 +211,7 @@ mod tests {
         let requests = Requests::default();
         let worker = requests.worker();
         let a = Request {
+            pdf_page: None,
             tile: Some(crate::tiles::Tile {
                 level: 0,
                 x: 0,
@@ -218,6 +220,7 @@ mod tests {
             ..request(256, true)
         };
         let b = Request {
+            pdf_page: None,
             tile: Some(crate::tiles::Tile {
                 level: 0,
                 x: 1,

@@ -34,23 +34,61 @@ pub enum ColorFormat {
     /// Hue in degrees, saturation and value in percent.
     Hsv,
 }
+/// File format for individually rendered images.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum EditedImageFormat {
+    /// Lossless output with transparency.
+    #[default]
+    Png,
+    /// Lossy output on white.
+    Jpeg,
+}
+
+impl EditedImageFormat {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+        }
+    }
+}
+
 /// Export choices share the storage worker's authoritative scene and original handles.
 pub enum Target {
     /// Composited scene or selected items; an optional world rectangle crops the output.
     Scene {
-        /// Destination filename, created exclusively.
+        /// Destination filename.
         path: PathBuf,
+        /// Replace the existing file only after writing a complete export.
+        overwrite: bool,
         /// Empty means the whole scene; otherwise export these stable item identities.
         ids: Vec<Uuid>,
         /// Optional world-space crop, independent of item selection.
         region: Option<Rect>,
         /// Requested longest side, clamped to the raster budget.
         side: u32,
+        /// Render each visible composition guide immediately after its image.
+        with_overlays: bool,
+    },
+    /// Render each requested image item to its own file in a fresh directory.
+    EditedImages {
+        /// New output directory.
+        directory: PathBuf,
+        /// Empty means all images; otherwise include selected items and group members.
+        ids: Vec<Uuid>,
+        /// Longest side of each image, clamped to the raster budget.
+        side: u32,
+        /// Include each image's visible composition guides.
+        with_overlays: bool,
+        /// Raster format shared by the batch.
+        format: EditedImageFormat,
     },
     /// Preserve an image's original encoded bytes.
     Original {
-        /// Destination filename, created exclusively.
+        /// Destination filename.
         path: PathBuf,
+        /// Replace the existing file only after writing a complete export.
+        overwrite: bool,
         /// Image whose original bytes should be preserved.
         id: Uuid,
     },
@@ -78,8 +116,10 @@ pub enum Target {
     },
     /// A streaming ZIP of original images; empty identities means all images.
     Archive {
-        /// Destination created exclusively.
+        /// Destination ZIP filename.
         path: PathBuf,
+        /// Replace the existing file only after writing a complete export.
+        overwrite: bool,
         /// Selected identities (a group brings its images), or empty for the board.
         ids: Vec<Uuid>,
     },
@@ -183,8 +223,7 @@ pub(super) fn gamut(
     let item = scene
         .get(id)
         .ok_or_else(|| error("Image no longer exists"))?;
-    let bytes = original(storage, sources, item)?;
-    let decoded = moth_io::decode(&bytes, moth_io::gamut::SIDE).map_err(error)?;
+    let decoded = raster(storage, sources, item, moth_io::gamut::SIDE)?;
     if decoded.format != moth_io::ImageFormat::Rgba8 {
         return Err(error("Unexpected preview encoding"));
     }
@@ -240,13 +279,18 @@ pub(super) fn pixel_info(
 ) -> io::Result<PixelInfo> {
     let item = item(scene, id)?;
     let bytes = original(storage, sources, item)?;
-    let size = moth_io::tiles::dimensions(&bytes).map_err(error)?;
+    let size = if item.pdf_index().is_some() {
+        pdf_preview(storage, sources, item, 1)?.original
+    } else {
+        moth_io::tiles::dimensions(&bytes).map_err(error)?
+    };
     let uv = item
         .source_uv(point, size)
         .ok_or_else(|| error("No image pixel at this position"))?;
     let pixel =
         |axis: usize| ((uv[axis] * size[axis] as f32).floor().max(0.) as u32).min(size[axis] - 1);
     let format = match extension(&bytes) {
+        "pdf" => "PDF",
         "png" => "PNG",
         "jpg" => "JPEG",
         "gif" => "GIF",
@@ -292,7 +336,7 @@ fn viewer_image(
             std::fs::remove_file(entry.path())?;
         }
     }
-    if let Err(error) = copy_original(storage, sources, item, &path) {
+    if let Err(error) = copy_original(storage, sources, item, &path, false) {
         let _ = std::fs::remove_file(&path);
         return Err(error);
     }
@@ -349,11 +393,61 @@ fn original(
     }
     Ok(bytes)
 }
+fn raster(
+    storage: &DesktopStorage,
+    sources: &HashMap<BlobId, Handle>,
+    item: &Item,
+    side: u32,
+) -> io::Result<moth_io::Decoded> {
+    if item.pdf_index().is_some() {
+        return pdf_preview(storage, sources, item, side);
+    }
+    moth_io::decode(&original(storage, sources, item)?, side).map_err(error)
+}
+
+pub(super) fn pdf_preview(
+    storage: &DesktopStorage,
+    sources: &HashMap<BlobId, Handle>,
+    item: &Item,
+    side: u32,
+) -> io::Result<moth_io::Decoded> {
+    let handle = item
+        .blob()
+        .and_then(|blob| sources.get(&blob))
+        .copied()
+        .ok_or_else(|| error("PDF source unavailable"))?;
+    let hash = item
+        .render_key()
+        .ok_or_else(|| error("PDF page unavailable"))?;
+    let format = moth_io::ImageFormat::Rgba8;
+    let (bitmap, original) = super::pdf::decode(
+        storage,
+        moth_io::Request {
+            pdf_page: item.pdf_index(),
+            tile: None,
+            handle,
+            side,
+            format,
+            blob: Some(hash),
+        },
+        None,
+    )?;
+    Ok(moth_io::Decoded {
+        pdf_page: true,
+        hash,
+        tile: None,
+        original,
+        mips: vec![bitmap],
+        format,
+    })
+}
+
 fn copy_original(
     storage: &DesktopStorage,
     sources: &HashMap<BlobId, Handle>,
     item: &Item,
     path: &Path,
+    overwrite: bool,
 ) -> io::Result<()> {
     let hash = item.blob().ok_or_else(|| error("Select an image"))?;
     let handle = sources
@@ -364,29 +458,50 @@ fn copy_original(
         return Err(error("Original exceeds export budget"));
     }
     source.seek(SeekFrom::Start(0))?;
-    let mut output = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
-    let mut buffer = [0u8; 64 * 1024];
-    let mut hash_check = blake3::Hasher::new();
-    let mut total = 0u64;
-    loop {
-        let count = source.read(&mut buffer)?;
-        if count == 0 {
-            break;
+    write_export(path, overwrite, |output| {
+        let mut buffer = [0u8; 64 * 1024];
+        let mut hash_check = blake3::Hasher::new();
+        let mut total = 0u64;
+        loop {
+            let count = source.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            total += count as u64;
+            if total > moth_format::board::MAX_RECORD {
+                return Err(error("Original exceeds export budget"));
+            }
+            hash_check.update(&buffer[..count]);
+            output.write_all(&buffer[..count])?;
         }
-        total += count as u64;
-        if total > moth_format::board::MAX_RECORD {
-            return Err(error("Original exceeds export budget"));
+        if hash_check.finalize() != hash {
+            return Err(error("Image source changed"));
         }
-        hash_check.update(&buffer[..count]);
-        output.write_all(&buffer[..count])?;
-    }
-    if hash_check.finalize() != hash {
-        return Err(error("Image source changed"));
-    }
-    output.sync_all()
+        Ok(())
+    })
+}
+/// Expand selected groups without rendering their backdrops as part of the selection.
+fn picture_items<'a>(scene: &'a Scene, ids: &[Uuid]) -> io::Result<Vec<&'a Item>> {
+    let mut items: Vec<_> = if ids.is_empty() {
+        scene.items().collect()
+    } else {
+        let mut pending = ids.to_vec();
+        let mut visited = std::collections::HashSet::new();
+        let mut items = Vec::new();
+        while let Some(id) = pending.pop() {
+            if visited.insert(id) {
+                let item = item(scene, id)?;
+                if item.is_group() {
+                    pending.extend(scene.children(id).map(|child| child.id));
+                } else {
+                    items.push(item);
+                }
+            }
+        }
+        items
+    };
+    items.sort_unstable_by(|a, b| a.z.cmp(&b.z).then(a.id.cmp(&b.id)));
+    Ok(items)
 }
 /// The images to export: the chosen items (a group brings every image inside it), or
 /// the whole board when none are chosen. One entry per original, in stacking order, so
@@ -453,14 +568,33 @@ fn file_name(
     }
     candidate
 }
-fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
+fn write_export(
+    path: &Path,
+    overwrite: bool,
+    write: impl FnOnce(&mut std::fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    if overwrite
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("moth"))
+    {
+        return Err(error("Export cannot replace a MothRef board"));
+    }
+    let directory = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
+    write(temporary.as_file_mut())?;
+    temporary.as_file().sync_all()?;
+    if overwrite {
+        temporary.persist(path)?;
+    } else {
+        temporary.persist_noclobber(path)?;
+    }
+    Ok(())
 }
+
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -549,19 +683,30 @@ pub(super) fn image_geometry(
             }
             continue;
         }
-        let bytes = original(storage, sources, item)?;
-        let dimensions = std::panic::catch_unwind(|| moth_io::decode(&bytes, 1))
-            .map_err(|_| error("Image decoder panicked"))?
-            .map_err(error)?
-            .original;
+        let dimensions = if let Some(page) = item.pdf_index() {
+            let handle = item
+                .blob()
+                .and_then(|blob| sources.get(&blob))
+                .copied()
+                .ok_or_else(|| error("PDF source unavailable"))?;
+            let original = super::pdf::open_stored(storage, handle, None)?;
+            *original
+                .pages()
+                .get(page as usize)
+                .ok_or_else(|| error("Invalid PDF page"))?
+        } else {
+            raster(storage, sources, item, 1)?
+                .original
+                .map(|side| side as f32)
+        };
         let factor = match mode {
-            Geometry::Normalize => *scale.get_or_insert(item.rect.width / dimensions[0] as f32),
-            Geometry::Crop => item.rect.width / dimensions[0] as f32,
+            Geometry::Normalize => *scale.get_or_insert(item.rect.width / dimensions[0]),
+            Geometry::Crop => item.rect.width / dimensions[0],
             _ => 1.,
         };
         let rect = Rect {
-            width: dimensions[0] as f32 * factor,
-            height: dimensions[1] as f32 * factor,
+            width: dimensions[0] * factor,
+            height: dimensions[1] * factor,
             ..item.rect
         };
         if !rect.valid() {
@@ -604,58 +749,65 @@ pub(super) fn run(
             crate::Desktop.open_image(&path)?;
             return Ok("Image opened in system viewer".into());
         }
-        Target::Archive { path, ids } => {
-            let file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)?;
-            let mut zip = zip::ZipWriter::new(file);
-            let mut taken = std::collections::HashSet::new();
-            for (item, hash) in originals(scene, &ids) {
-                let handle = sources
-                    .get(&hash)
-                    .ok_or_else(|| error("Image source unavailable"))?;
-                let mut source = storage.open(*handle)?;
-                let length = source.seek(SeekFrom::End(0))?;
-                if length > moth_format::board::MAX_RECORD {
-                    return Err(error("Original exceeds export budget"));
-                }
-                source.seek(SeekFrom::Start(0))?;
-                let mut header = [0u8; 16];
-                let count = source.read(&mut header)?;
-                source.seek(SeekFrom::Start(0))?;
-                zip.start_file(
-                    file_name(&item.name, hash, extension(&header[..count]), &mut taken),
-                    zip::write::SimpleFileOptions::default()
-                        .compression_method(zip::CompressionMethod::Stored),
-                )
-                .map_err(error)?;
-                let mut hasher = blake3::Hasher::new();
-                let mut buffer = [0u8; 64 * 1024];
-                let mut total = 0;
-                loop {
-                    let n = source.read(&mut buffer)?;
-                    if n == 0 {
-                        break;
-                    }
-                    total += n as u64;
-                    if total > moth_format::board::MAX_RECORD {
+        Target::Archive {
+            path,
+            ids,
+            overwrite,
+        } => {
+            write_export(&path, overwrite, |file| {
+                let mut zip = zip::ZipWriter::new(file);
+                let mut taken = std::collections::HashSet::new();
+                for (item, hash) in originals(scene, &ids) {
+                    let handle = sources
+                        .get(&hash)
+                        .ok_or_else(|| error("Image source unavailable"))?;
+                    let mut source = storage.open(*handle)?;
+                    let length = source.seek(SeekFrom::End(0))?;
+                    if length > moth_format::board::MAX_RECORD {
                         return Err(error("Original exceeds export budget"));
                     }
-                    hasher.update(&buffer[..n]);
-                    zip.write_all(&buffer[..n])?;
+                    source.seek(SeekFrom::Start(0))?;
+                    let mut header = [0u8; 16];
+                    let count = source.read(&mut header)?;
+                    source.seek(SeekFrom::Start(0))?;
+                    zip.start_file(
+                        file_name(&item.name, hash, extension(&header[..count]), &mut taken),
+                        zip::write::SimpleFileOptions::default()
+                            .compression_method(zip::CompressionMethod::Stored),
+                    )
+                    .map_err(error)?;
+                    let mut hasher = blake3::Hasher::new();
+                    let mut buffer = [0u8; 64 * 1024];
+                    let mut total = 0;
+                    loop {
+                        let n = source.read(&mut buffer)?;
+                        if n == 0 {
+                            break;
+                        }
+                        total += n as u64;
+                        if total > moth_format::board::MAX_RECORD {
+                            return Err(error("Original exceeds export budget"));
+                        }
+                        hasher.update(&buffer[..n]);
+                        zip.write_all(&buffer[..n])?;
+                    }
+                    if hasher.finalize() != hash {
+                        return Err(error("Image source changed"));
+                    }
                 }
-                if hasher.finalize() != hash {
-                    return Err(error("Image source changed"));
-                }
-            }
-            zip.finish().map_err(error)?.sync_all()?;
+                zip.finish().map_err(error)?;
+                Ok(())
+            })?;
         }
         Target::Info { id, point } => {
             return pixel_info(storage, scene, sources, id, point).map(|info| info.summary());
         }
-        Target::Original { path, id } => {
-            copy_original(storage, sources, item(scene, id)?, &path)?;
+        Target::Original {
+            path,
+            id,
+            overwrite,
+        } => {
+            copy_original(storage, sources, item(scene, id)?, &path, overwrite)?;
         }
         Target::Originals { directory, ids } => {
             // A fresh directory makes collisions and partial exports visible without replacing files.
@@ -668,7 +820,7 @@ pub(super) fn run(
                 let mut header = [0u8; 16];
                 let count = storage.open(*handle)?.read(&mut header)?;
                 let name = file_name(&item.name, hash, extension(&header[..count]), &mut taken);
-                copy_original(storage, sources, item, &directory.join(name))?;
+                copy_original(storage, sources, item, &directory.join(name), false)?;
             }
         }
         Target::GifClipboard(id, index) | Target::GifFrame { id, index, .. } => {
@@ -692,14 +844,13 @@ pub(super) fn run(
                     image::ExtendedColorType::Rgba8,
                 )
                 .map_err(error)?;
-                write_new(&path, &bytes)?;
+                write_export(&path, false, |file| file.write_all(&bytes))?;
             } else {
                 copy_pixels(clipboard, frame.width(), frame.height(), frame.as_raw())?;
             }
         }
         Target::Clipboard(id) | Target::Sample { id, .. } | Target::InspectSample { id, .. } => {
-            let bytes = original(storage, sources, item(scene, id)?)?;
-            let decoded = moth_io::decode(&bytes, moth_io::MAX_SIDE).map_err(error)?;
+            let decoded = raster(storage, sources, item(scene, id)?, moth_io::MAX_SIDE)?;
             let mip = decoded
                 .mips
                 .first()
@@ -742,58 +893,106 @@ pub(super) fn run(
             ids,
             region,
             side,
+            with_overlays,
+            overwrite,
         } => {
-            let mut items: Vec<_> = if ids.is_empty() {
-                scene.items().collect()
-            } else {
-                ids.iter()
-                    .map(|id| item(scene, *id))
-                    .collect::<io::Result<_>>()?
-            };
-            items.sort_unstable_by(|a, b| a.z.cmp(&b.z).then(a.id.cmp(&b.id)));
+            let items = picture_items(scene, &ids)?;
             let bounds = bounds(&items, region)?;
-            let svg = svg(storage, sources, &items, bounds, side)?;
-            if path
-                .extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case("svg"))
-            {
-                write_new(&path, svg.as_bytes())?;
-            } else if path
-                .extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case("png") || s.eq_ignore_ascii_case("pdf"))
-            {
-                let mut options = resvg::usvg::Options::default();
-                load_note_fonts(&mut options);
-                let tree = resvg::usvg::Tree::from_str(&svg, &options).map_err(error)?;
-                let size = tree.size().to_int_size();
-                let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height())
-                    .ok_or_else(|| error("Export allocation failed"))?;
-                resvg::render(
-                    &tree,
-                    resvg::tiny_skia::Transform::identity(),
-                    &mut pixmap.as_mut(),
-                );
-                if path
-                    .extension()
-                    .is_some_and(|s| s.eq_ignore_ascii_case("pdf"))
-                {
-                    pdf(&path, &pixmap)?;
-                } else {
-                    write_new(&path, &pixmap.encode_png().map_err(error)?)?;
-                }
-            } else {
-                return Err(error("Choose a .png, .svg or .pdf filename"));
+            let svg = svg(storage, sources, &items, bounds, side, with_overlays)?;
+            write_picture(&path, &svg, overwrite)?;
+        }
+        Target::EditedImages {
+            directory,
+            ids,
+            side,
+            with_overlays,
+            format,
+        } => {
+            let items = picture_items(scene, &ids)?;
+            let mut images = items
+                .into_iter()
+                .filter_map(|item| Some((item, item.blob()?)))
+                .peekable();
+            if images.peek().is_none() {
+                return Err(error("No images to export"));
+            }
+            std::fs::create_dir(&directory)?;
+            let mut taken = std::collections::HashSet::new();
+            for (item, hash) in images {
+                let name = file_name(&item.name, hash, format.extension(), &mut taken);
+                let items = [item];
+                let svg = svg(
+                    storage,
+                    sources,
+                    &items,
+                    bounds(&items, None)?,
+                    side,
+                    with_overlays,
+                )?;
+                write_picture(&directory.join(name), &svg, false)?;
             }
         }
     }
     Ok(String::new())
 }
+
+fn write_picture(path: &Path, svg: &str, overwrite: bool) -> io::Result<()> {
+    let ext = path
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or_default();
+    if ext.eq_ignore_ascii_case("svg") {
+        return write_export(path, overwrite, |file| file.write_all(svg.as_bytes()));
+    }
+    let is_pdf = ext.eq_ignore_ascii_case("pdf");
+    let is_jpeg = ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg");
+    if !is_pdf && !is_jpeg && !ext.eq_ignore_ascii_case("png") {
+        return Err(error("Choose a .png, .jpg, .jpeg, .svg or .pdf filename"));
+    }
+    let mut options = resvg::usvg::Options::default();
+    load_note_fonts(&mut options);
+    let tree = resvg::usvg::Tree::from_str(svg, &options).map_err(error)?;
+    let size = tree.size().to_int_size();
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height())
+        .ok_or_else(|| error("Export allocation failed"))?;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::identity(),
+        &mut pixmap.as_mut(),
+    );
+    if is_pdf {
+        write_export(path, overwrite, |file| pdf(file, &pixmap))
+    } else if is_jpeg {
+        let rgb: Vec<u8> = pixmap
+            .data()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(rgb_on_white)
+            .collect();
+        write_export(path, overwrite, |file| {
+            image::codecs::jpeg::JpegEncoder::new_with_quality(file, 92)
+                .encode(
+                    &rgb,
+                    pixmap.width(),
+                    pixmap.height(),
+                    image::ExtendedColorType::Rgb8,
+                )
+                .map_err(error)
+        })
+    } else {
+        let bytes = pixmap.encode_png().map_err(error)?;
+        write_export(path, overwrite, |file| file.write_all(&bytes))
+    }
+}
+
+// tiny-skia already premultiplied the color by alpha.
+fn rgb_on_white([r, g, b, alpha]: &[u8; 4]) -> [u8; 3] {
+    [*r, *g, *b].map(|channel| channel.saturating_add(255 - alpha))
+}
+
 // A single raster page shares the PNG/SVG bounds and raster budget.
-fn pdf(path: &Path, pixmap: &resvg::tiny_skia::Pixmap) -> io::Result<()> {
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
+fn pdf(file: &mut std::fs::File, pixmap: &resvg::tiny_skia::Pixmap) -> io::Result<()> {
     file.write_all(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n")?;
     let (w, h) = (pixmap.width(), pixmap.height());
     let draw = format!("q {w} 0 0 {h} 0 0 cm /Im0 Do Q\n");
@@ -820,9 +1019,7 @@ fn pdf(path: &Path, pixmap: &resvg::tiny_skia::Pixmap) -> io::Result<()> {
     for pixels in pixmap.data().chunks_exact(w as usize * 4) {
         row.clear();
         for p in pixels.as_chunks::<4>().0 {
-            for channel in &p[..3] {
-                row.push(channel.saturating_add(255 - p[3]));
-            }
+            row.extend(rgb_on_white(p));
         }
         file.write_all(&row)?;
     }
@@ -835,11 +1032,12 @@ fn pdf(path: &Path, pixmap: &resvg::tiny_skia::Pixmap) -> io::Result<()> {
     write!(
         file,
         "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
-    )?;
-    file.sync_all()
+    )
 }
 fn extension(bytes: &[u8]) -> &'static str {
-    if bytes.starts_with(b"\x89PNG") {
+    if bytes.starts_with(b"%PDF-") {
+        "pdf"
+    } else if bytes.starts_with(b"\x89PNG") {
         "png"
     } else if bytes.starts_with(b"\xff\xd8") {
         "jpg"
@@ -994,12 +1192,16 @@ fn note_svg(
     text: &str,
     options: &resvg::usvg::Options,
 ) -> io::Result<()> {
-    use moth_scene::{NoteLine, note_padding};
+    use moth_scene::NoteLine;
     use std::fmt::Write as _;
 
     let r = item.rect;
     let size = item.note_font_size();
-    let padding = note_padding(size).min(r.width.min(r.height) / 4.);
+    let padding = item
+        .transform
+        .note_kind
+        .padding(size, item.transform.note_wrap)
+        .min(r.width.min(r.height) / 4.);
     let width = (r.width - 2. * padding).max(f32::EPSILON);
     let height = (r.height - 2. * padding).max(f32::EPSILON);
     let mut rows = Vec::new();
@@ -1080,6 +1282,7 @@ fn svg(
     items: &[&Item],
     bounds: Rect,
     side: u32,
+    with_overlays: bool,
 ) -> io::Result<String> {
     let scale = side.clamp(1, 4096) as f32 / bounds.width.max(bounds.height);
     let width = (bounds.width * scale).ceil().max(1.) as u32;
@@ -1092,6 +1295,7 @@ fn svg(
     if items.iter().any(|item| item.note().is_some()) {
         load_note_fonts(&mut note_options);
     }
+    let mut pdf = None::<(BlobId, super::pdf::Document)>;
     // Backdrops go first, outer groups before inner ones, so no tint covers an image.
     let mut groups: Vec<_> = items.iter().filter(|item| item.is_group()).collect();
     groups
@@ -1123,8 +1327,35 @@ fn svg(
         let (cx, cy) = (r.x + r.width / 2., r.y + r.height / 2.);
         svg.push_str(&format!(r#"<g opacity="{}" transform="translate({cx} {cy}) rotate({})"><defs><clipPath id="c{index}"><rect x="{}" y="{}" width="{}" height="{}"/></clipPath></defs><g clip-path="url(#c{index})">"#,t.opacity,t.rotation.to_degrees(),-r.width/2.,-r.height/2.,r.width,r.height));
         if item.blob().is_some() {
-            let bytes = original(storage, sources, item)?;
-            let decoded = moth_io::decode(&bytes, moth_io::MAX_SIDE).map_err(error)?;
+            let decoded = if let Some(page) = item.pdf_index() {
+                let blob = item.blob().ok_or_else(|| error("PDF source unavailable"))?;
+                if pdf.as_ref().is_none_or(|(current, _)| *current != blob) {
+                    drop(pdf.take());
+                    let handle = *sources
+                        .get(&blob)
+                        .ok_or_else(|| error("PDF source unavailable"))?;
+                    pdf = Some((blob, super::pdf::open_stored(storage, handle, None)?));
+                }
+                let (_, document) = pdf.as_mut().expect("PDF has been opened for this page");
+                let dimensions = *document
+                    .pages()
+                    .get(page as usize)
+                    .ok_or_else(|| error("Invalid PDF page"))?;
+                let side = (r.width.max(r.height) * scale * t.content_scale)
+                    .ceil()
+                    .clamp(1., moth_io::MAX_SIDE as f32) as u16;
+                let bitmap = document.render(page, side)?;
+                moth_io::Decoded {
+                    pdf_page: true,
+                    hash: blob,
+                    tile: None,
+                    original: super::pdf::virtual_size(dimensions),
+                    mips: vec![bitmap],
+                    format: moth_io::ImageFormat::Rgba8,
+                }
+            } else {
+                raster(storage, sources, item, moth_io::MAX_SIDE)?
+            };
             let mip = decoded
                 .mips
                 .first()
@@ -1139,6 +1370,30 @@ fn svg(
                 decoded.original[1] as f32 * fit,
             );
             svg.push_str(&format!(r#"<g transform="rotate({}) translate({} {}) scale({} {})"><image x="{}" y="{}" width="{w}" height="{h}" image-rendering="{}" {} xlink:href="data:image/png;base64,{}"/></g>"#,t.content_rotation.to_degrees(),t.content_offset[0]*r.width,t.content_offset[1]*r.height,if t.flip[0]{-1}else{1},if t.flip[1]{-1}else{1},-w/2.,-h/2.,if t.sampling.nearest(moth_scene::Sampling::Smooth, fit * scale){"optimizeSpeed"}else{"optimizeQuality"},if t.grayscale{r#"filter="url(#gray)""#}else{""},STANDARD.encode(png)));
+            let composition = t.composition;
+            if with_overlays && composition.enabled && composition.opacity > 0 {
+                use std::fmt::Write as _;
+                let [red, green, blue] = composition.color;
+                let mut path = String::new();
+                composition.segments(r, t, decoded.original, |[[ax, ay], [bx, by]]| {
+                    let _ = write!(
+                        path,
+                        "M{} {}L{} {}",
+                        (ax - 0.5) * r.width,
+                        (ay - 0.5) * r.height,
+                        (bx - 0.5) * r.width,
+                        (by - 0.5) * r.height
+                    );
+                });
+                if !path.is_empty() {
+                    let _ = write!(
+                        svg,
+                        r##"<path d="{path}" fill="none" stroke="#{red:02x}{green:02x}{blue:02x}" stroke-opacity="{}" stroke-width="{}"/>"##,
+                        f32::from(composition.opacity) / 100.,
+                        1.5 / scale
+                    );
+                }
+            }
         } else if let Some(stroke) = item.stroke() {
             use std::fmt::Write as _;
             let [red, green, blue] = stroke.color;
@@ -1282,6 +1537,7 @@ mod tests {
                 height: 100.,
             },
             120,
+            false,
         )
         .unwrap();
         assert!(content.contains(">Study</tspan>"));
@@ -1419,10 +1675,12 @@ mod tests {
             &scene,
             &sources,
             Target::Scene {
+                overwrite: false,
                 path: path.clone(),
                 ids: vec![id],
                 region: None,
                 side: 2,
+                with_overlays: false,
             },
             &mut None,
         )
@@ -1457,10 +1715,12 @@ mod tests {
                 &scene,
                 &sources,
                 Target::Scene {
+                    overwrite: false,
                     path: path.clone(),
                     ids: vec![],
                     region: None,
-                    side: 2
+                    side: 2,
+                    with_overlays: false,
                 },
                 &mut None
             )
@@ -1472,6 +1732,7 @@ mod tests {
             &scene,
             &sources,
             Target::Archive {
+                overwrite: false,
                 path: path.clone(),
                 ids: vec![id],
             },
@@ -1536,10 +1797,12 @@ mod tests {
             &scene,
             &sources,
             Target::Scene {
+                overwrite: false,
                 path: png.clone(),
                 ids: vec![id],
                 region: None,
                 side: 2,
+                with_overlays: false,
             },
             &mut clipboard,
         )
@@ -1553,6 +1816,7 @@ mod tests {
             &scene,
             &sources,
             Target::Scene {
+                overwrite: false,
                 path: crop.clone(),
                 ids: vec![],
                 region: Some(Rect {
@@ -1562,6 +1826,7 @@ mod tests {
                     height: 1.,
                 }),
                 side: 1,
+                with_overlays: false,
             },
             &mut clipboard,
         )
@@ -1574,10 +1839,12 @@ mod tests {
             &scene,
             &sources,
             Target::Scene {
+                overwrite: false,
                 path: svg_path.clone(),
                 ids: vec![],
                 region: None,
                 side: 2,
+                with_overlays: false,
             },
             &mut clipboard,
         )
@@ -1591,6 +1858,7 @@ mod tests {
             &scene,
             &sources,
             Target::Original {
+                overwrite: false,
                 path: original_path.clone(),
                 id,
             },
@@ -1652,10 +1920,12 @@ mod tests {
             &notes,
             &HashMap::new(),
             Target::Scene {
+                overwrite: false,
                 path: note_svg.clone(),
                 ids: vec![],
                 region: None,
                 side: 160,
+                with_overlays: false,
             },
             &mut clipboard,
         )
@@ -1671,10 +1941,12 @@ mod tests {
             &notes,
             &HashMap::new(),
             Target::Scene {
+                overwrite: false,
                 path: note_png.clone(),
                 ids: vec![],
                 region: None,
                 side: 160,
+                with_overlays: false,
             },
             &mut clipboard,
         )
@@ -1691,12 +1963,48 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn jpeg_export_composites_transparency_over_white() {
+        let directory = tempfile::tempdir().unwrap();
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><rect width="16" height="16" fill="#ff0000" fill-opacity="0.5"/></svg>"##;
+        for extension in ["jpg", "JPEG"] {
+            let path = directory.path().join(format!("picture.{extension}"));
+            write_picture(&path, svg, false).unwrap();
+            let bytes = std::fs::read(path).unwrap();
+            let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
+                .unwrap()
+                .to_rgb8();
+            assert_eq!(image.dimensions(), (32, 16));
+            for (pixel, expected) in [
+                (image.get_pixel(4, 8), [255, 127, 127]),
+                (image.get_pixel(28, 8), [255; 3]),
+            ] {
+                assert!(
+                    pixel
+                        .0
+                        .into_iter()
+                        .zip(expected)
+                        .all(|(value, expected)| value.abs_diff(expected) <= 4)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn escaped_notes_and_exclusive_writes() {
         assert_eq!(escape("<&\""), "&lt;&amp;&quot;");
         let path = std::env::temp_dir().join(format!("moth-export-{}", Uuid::now_v7()));
-        write_new(&path, b"original").unwrap();
-        assert!(write_new(&path, b"replacement").is_err());
+        write_export(&path, false, |file| file.write_all(b"original")).unwrap();
+        assert!(write_export(&path, false, |file| file.write_all(b"replacement")).is_err());
+        assert!(
+            write_export(&path, true, |file| {
+                file.write_all(b"incomplete")?;
+                Err(error("export failed"))
+            })
+            .is_err()
+        );
         assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        write_export(&path, true, |file| file.write_all(b"replacement")).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
         std::fs::remove_file(path).unwrap();
     }
 }

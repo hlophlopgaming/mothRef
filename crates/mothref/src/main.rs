@@ -6,6 +6,9 @@ mod app;
 mod gpu;
 fn main() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args_os().collect();
+    if let Some(result) = moth_platform::pdf::run_helper(&args) {
+        return result.map_err(Into::into);
+    }
     if let Some(result) = moth_platform::update::run_helper(&args) {
         return result.map_err(Into::into);
     }

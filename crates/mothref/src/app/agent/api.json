@@ -23,9 +23,13 @@
     "description": "Add a local image or explicitly download an HTTP(S) image.",
     "parameters": "path OR url, at?=[x,y]; omitted at places right of board bounds with a 24-unit gap. Explicit URLs use native bounded HTTP/TLS download. group_origin?=false groups this image with its source folder. The item keeps its source (absolute path or URL) in `source`."
   },
+  "import-pdf": {
+    "description": "Import PDF pages as separate references with one stored original and one undo step.",
+    "parameters": "path, pages?=* (1-based ranges, e.g. 1-3,7; * means every page)"
+  },
   "note": {
     "description": "Add a formatted text note sized to its content.",
-    "parameters": "text, kind?=note|label|list, at?=[x,y], note_color?=0..7; omitted at places right of board bounds with 24 board-unit gap"
+    "parameters": "text, kind?=note|label|list (note wraps at its initial width), at?=[x,y], note_color?=0..7; omitted at places right of board bounds with 24 board-unit gap"
   },
   "stroke": {
     "description": "Draw a vector pen stroke, marker stroke or arrow.",
@@ -33,7 +37,7 @@
   },
   "edit": {
     "description": "Edit a frame, note, label or content transform.",
-    "parameters": "id, rect?=[x,y,width,height], text?, name?, transform?={rotation,opacity,grayscale,sampling,note_font_size,note_wrap,note_markup,note_color,image_mark,flip,content_offset,content_scale,content_rotation}; angles in radians, sampling 0..3 for still images and GIF playback, note_color 0..7, image_mark none|star|diamond|yellow|blue|green (images only)"
+    "parameters": "id, rect?=[x,y,width,height], text?, name?, transform?={rotation,opacity,grayscale,sampling,note_font_size,note_wrap,note_markup,note_color,image_mark,flip,content_offset,content_scale,content_rotation}; angles in radians, sampling 0..3 for still images and GIF playback, note_color 0..7, image_mark none|star|diamond|yellow|blue|green (images only); transform also accepts overlay (one or more comma-separated presets)=thirds|grid|squares|cross|phi|spiral|triangles|diagonals|baroque|sinister|armature|3:4|4:3|1:1|16:9|custom|off|toggle|cycle, overlay_columns/overlay_rows/overlay_square_count=1..64, overlay_turn=0..3, overlay_mirror and overlay_inscribed (booleans), overlay_ratio=0.01..100, overlay_color (integer sRGB), overlay_opacity=0..100"
   },
   "layout": {
     "description": "Arrange images and notes with the GUI layout algorithms.",
@@ -109,8 +113,8 @@
     "parameters": "id, frame (1-based), path? (new .png file); omit path to add the image at at?=[x,y] or auto-place it"
   },
   "export": {
-    "description": "Export using the real native renderer; destination must be new.",
-    "parameters": "kind=scene|original|originals|archive, path, ids?=[], side?=2048 (scene longest side), region?=[x,y,width,height]; scene path .png/.svg/.pdf"
+    "description": "Export using the native renderer with optional file replacement.",
+    "parameters": "kind=scene|edited-images|original|originals|archive, path, ids?=[], side?=2048 (scene longest side), region?=[x,y,width,height], with_overlays?=false (scene or edited-images), overwrite?=false (single export files); scene path .png/.jpg/.jpeg/.svg/.pdf, edited-images creates a directory of independent images with image_format?=png|jpg|jpeg; group IDs include their members"
   },
   "pixel-info": {
     "description": "Read original pixel coordinates and image metadata.",

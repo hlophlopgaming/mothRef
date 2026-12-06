@@ -85,6 +85,7 @@ pub fn run(code: &str, input: Option<&std::path::Path>) -> anyhow::Result<()> {
         cache.clone(),
     )?;
     let base = Request {
+        pdf_page: None,
         handle: Handle(0),
         blob: Some(hash),
         tile: None,
