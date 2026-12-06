@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.3.0-alpha.5 — 2026-12-06
+## 0.3.0-alpha.6 — 2026-12-06
+
+- Fix PDF import and export failing at startup on macOS while retaining the PDF worker's allocation budget.
 
 - Fix a Windows command-line startup crash when running a subcommand directly, including `mothref add --help`.
 

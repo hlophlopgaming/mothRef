@@ -126,7 +126,10 @@ fn subcommand_help_works_without_a_leading_flag() {
         String::from_utf8_lossy(&output.stderr)
     );
     let help = String::from_utf8_lossy(&output.stdout);
-    assert!(help.contains("Usage:") && help.contains(" add [OPTIONS]"), "{help}");
+    assert!(
+        help.contains("Usage:") && help.contains(" add [OPTIONS]"),
+        "{help}"
+    );
 }
 
 #[test]
