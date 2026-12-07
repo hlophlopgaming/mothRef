@@ -80,13 +80,18 @@ pub(super) enum Operation {
         #[arg(long)]
         note_color: Option<u8>,
     },
-    #[command(about = "Draw a vector pen stroke, marker stroke or arrow.")]
+    #[command(about = "Draw a vector stroke or connect two canvas items with an arrow.")]
     Stroke {
         #[arg(long, default_value = "pen", value_parser = ["pen", "marker", "arrow"])]
         #[serde(default = "pen_style")]
         style: String,
-        #[arg(long = "point", required = true, value_parser = super::cli::pair, allow_hyphen_values = true)]
+        #[arg(long = "point", required_unless_present = "from", value_parser = super::cli::pair, allow_hyphen_values = true)]
+        #[serde(default)]
         points: Vec<[f32; 2]>,
+        #[arg(long, requires = "to", conflicts_with = "points")]
+        from: Option<String>,
+        #[arg(long, requires = "from", conflicts_with = "points")]
+        to: Option<String>,
         #[arg(long)]
         width: Option<f32>,
         #[arg(long, value_parser = super::cli::color)]
@@ -722,6 +727,8 @@ impl Session {
             Stroke {
                 style,
                 points,
+                from,
+                to,
                 width,
                 color,
             } => {
@@ -732,10 +739,6 @@ impl Session {
                     "arrow" => StrokeStyle::Arrow,
                     _ => bail!("style must be pen, marker or arrow"),
                 };
-                ensure!(
-                    style != StrokeStyle::Arrow || points.len() == 2,
-                    "an arrow needs two endpoints"
-                );
                 let color = match color {
                     Some(color) => {
                         ensure!(color <= 0xff_ffff, "color must be RGB (0xRRGGBB)");
@@ -744,14 +747,35 @@ impl Session {
                     }
                     None => moth_ui::theme::annotation_color(style == StrokeStyle::Marker),
                 };
-                let item = moth_scene::Stroke::item(
-                    points,
-                    style,
-                    width.unwrap_or_else(|| style.width()),
-                    color,
-                    self.top().as_ref(),
-                )
-                .context("invalid or empty stroke")?;
+                let width = width.unwrap_or_else(|| style.width());
+                let top = self.top();
+                let item = match (from, to) {
+                    (Some(from), Some(to)) => {
+                        ensure!(
+                            style == StrokeStyle::Arrow && points.is_empty(),
+                            "connected arrows require style arrow and two item IDs"
+                        );
+                        let from = self
+                            .scene
+                            .get(Uuid::parse_str(&from)?)
+                            .context("unknown source item")?;
+                        let to = self
+                            .scene
+                            .get(Uuid::parse_str(&to)?)
+                            .context("unknown destination item")?;
+                        moth_scene::Stroke::connector(from, to, width, color, top.as_ref())
+                            .context("invalid connector endpoints or width")?
+                    }
+                    (None, None) => {
+                        ensure!(
+                            style != StrokeStyle::Arrow || points.len() == 2,
+                            "an arrow needs two endpoints"
+                        );
+                        moth_scene::Stroke::item(points, style, width, color, top.as_ref())
+                            .context("invalid or empty stroke")?
+                    }
+                    _ => bail!("a connector needs both a source and a destination item"),
+                };
                 let identity = item.id.to_string();
                 let geometry = item_json(&item);
                 self.apply(vec![Command::Insert(item)])?;

@@ -1,4 +1,4 @@
-# MothRef format, schema 16
+# MothRef format, schema 17
 
 All integers and IEEE-754 f32 coordinates are little-endian. Core readers accept
 seekable byte streams and never open a path. From schema 9 an image may carry its
@@ -10,12 +10,12 @@ filenames; schema 5 adds image sampling and fixed-width note metrics; schema 6 a
 nested groups; schema 7 adds the board preview record; schema 8 adds custom RGB
 group colors; schema 9 adds image sources and color gamut cards. Schema 10 adds
 automatic group origins. Schema 11 adds vector annotations and formatted notes.
-Schema 12 adds note card colors. Schema 13 adds image marks. Schema 14 adds composition guides. Schema 15 allows several guides on an image. Schema 16 adds PDF pages. The reader keeps
+Schema 12 adds note card colors. Schema 13 adds image marks. Schema 14 adds composition guides. Schema 15 allows several guides on an image. Schema 16 adds PDF pages. Schema 17 adds attached arrows. The reader keeps
 the older record layouts, so older boards and journals still open. A schema 1
 insert carries no transform and migrates to the identity transform. Future
 schemas must retain those readers and provide explicit migrations.
 
-The 16-byte header is `MOTH`, u32 schema version `16`, then eight zero bytes.
+The 16-byte header is `MOTH`, u32 schema version `17`, then eight zero bytes.
 Readers accept versions 1 through 16 and reject every other version. Every record
 consists of a payload followed by a 96-byte footer:
 
@@ -379,3 +379,19 @@ Record kind `5` stores a group of new PDF page inserts using the checkpoint
 payload layout. Its footer commits the entire import. The preceding original
 blob must already exist, and replay adds the pages to the current scene without
 replacing existing items. A torn record commits no pages.
+
+### Schema 17 — attached arrows
+
+Insert tag `28` wraps a tag-`24` stroke insert. Before the stroke record it
+stores the source and destination UUIDv7s (16 bytes each), their fallback
+world-space edge coordinates (four little-endian f32s in source x/y,
+destination x/y order), and the width in board units (little-endian f32).
+The stroke's frame and path are derived from the current target frames where
+available. If a target is missing, its fallback edge position is used until
+the target returns. The checkpoint orders attached arrows after any targets
+it contains. A schema-16 board migrates on its next compaction, keeping its
+PDF pages and all existing stroke records.
+
+Notes store in-board item links as ordinary UTF-8 text. The desktop canvas
+recognizes `mothref://item/UUID` and `[label](mothref://item/UUID)` on their
+own lines. Targets are resolved by UUID on the currently open board.

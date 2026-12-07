@@ -184,6 +184,9 @@ As in PureRef: when nothing is selected, arrange/align/normalize actions apply t
 
 ### Drawing (M4)
 - [x] Freehand pen, translucent marker and arrows, with a configurable color and thickness
+- [x] Attached arrows follow item edges as the board changes
+- [x] Eraser removes whole vector strokes with undo
+- [x] Notes can link to an item on the same board
 - [ ] Line color, thickness and style for all tools (PR)
 - [ ] Shift snaps lines to 0/45/90°, makes perfect circles and squares (PR)
 - [ ] Double-click a drawing (or its hierarchy entry) to edit it again (PR)

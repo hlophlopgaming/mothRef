@@ -148,6 +148,13 @@ Create a vector annotation with
 translucent strokes, use `--style pen` or `--style marker` and pass the path with
 repeated `--point`. Set `--color 0xRRGGBB` and `--width N` in board units.
 JSON uses `{"op":"stroke","style":"arrow","points":[[40,40],[160,90]]}`.
+Attach an arrow to two canvas frames with
+`mothref stroke BOARD --style arrow --from SOURCE_UUID --to TARGET_UUID` or
+`{"op":"stroke","style":"arrow","from":"SOURCE_UUID","to":"TARGET_UUID"}`.
+Use `info` for item IDs and `content.targets`. A note can point to an item on
+the same board with `mothref://item/UUID` or `[Detail](mothref://item/UUID)`
+on its own line.
+
 
 
 For animated references, use `mothref gif-info BOARD --id UUID` to read frame delays.

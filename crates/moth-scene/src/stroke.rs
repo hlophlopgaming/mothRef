@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::{Content, FractionalIndex, Item, Rect};
+use super::{Content, FractionalIndex, Item, Rect, Uuid};
 
 /// Bound both pointer capture and the encoded size of one annotation.
 pub const MAX_STROKE_POINTS: usize = 2048;
@@ -22,6 +22,56 @@ impl StrokeStyle {
             Self::Pen | Self::Arrow => 4.,
             Self::Marker => 18.,
         }
+    }
+}
+
+/// Endpoints of an arrow attached to two items. Missing items use the original
+/// edge points, allowing a deleted target to reconnect when restored.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArrowAttachment {
+    /// Source and destination item IDs.
+    pub targets: [Uuid; 2],
+    /// Board-space edge positions at creation.
+    pub fallback: [[f32; 2]; 2],
+    /// Stroke width in board units, independent of the distance between targets.
+    pub width: f32,
+}
+
+impl ArrowAttachment {
+    /// Reject malformed records before adding their targets to the scene index.
+    pub fn valid(self) -> bool {
+        self.targets.iter().all(|id| id.get_version_num() == 7)
+            && self.targets[0] != self.targets[1]
+            && self.width > 0.
+            && self.width <= 1e9
+            && self
+                .fallback
+                .iter()
+                .flatten()
+                .all(|v| v.is_finite() && v.abs() <= 1e9)
+    }
+}
+
+/// A stored connector and its derived stroke. Keeping this separate leaves
+/// ordinary annotations and other items at their existing size.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConnectedStroke {
+    /// Path within the current connector frame.
+    pub stroke: Stroke,
+    /// Stable endpoint references and fallback positions.
+    pub attachment: ArrowAttachment,
+}
+
+impl ConnectedStroke {
+    /// Reprojects attached geometry using current or preview endpoint frames.
+    pub fn resolved(&self, frame: impl Fn(Uuid) -> Option<(Rect, f32)>) -> Option<(Rect, Stroke)> {
+        let points = edge_points(self.attachment.targets.map(frame), self.attachment.fallback);
+        self.geometry(points)
+            .or_else(|| self.geometry(self.attachment.fallback))
+    }
+
+    fn geometry(&self, points: [[f32; 2]; 2]) -> Option<(Rect, Stroke)> {
+        Stroke::attached_geometry(self.attachment.width, points, self.stroke.color)
     }
 }
 
@@ -58,6 +108,80 @@ impl Stroke {
         color: [u8; 3],
         above: Option<&FractionalIndex>,
     ) -> Option<Item> {
+        let (rect, stroke) = Self::geometry(input, style, width, color)?;
+        let mut item = Item::text("", rect, above);
+        item.content = Content::Stroke(stroke);
+        if style == StrokeStyle::Marker {
+            item.transform.opacity = 0.35;
+        }
+        Some(item)
+    }
+
+    /// Attaches an arrow to the facing edges of two item frames.
+    pub fn connector(
+        from: &Item,
+        to: &Item,
+        width: f32,
+        color: [u8; 3],
+        above: Option<&FractionalIndex>,
+    ) -> Option<Item> {
+        let frames = [from.connector_frame()?, to.connector_frame()?];
+        let fallback = edge_points(frames.map(Some), frames.map(|(rect, _)| center(rect)));
+        let attachment = ArrowAttachment {
+            targets: [from.id, to.id],
+            fallback,
+            width,
+        };
+        if !attachment.valid() {
+            return None;
+        }
+        let (rect, stroke) = Self::attached_geometry(width, fallback, color)?;
+        let mut item = Item::text("", rect, above);
+        item.content = Content::ConnectedStroke(Box::new(ConnectedStroke { attachment, stroke }));
+        Some(item)
+    }
+
+    fn attached_geometry(
+        width: f32,
+        points: [[f32; 2]; 2],
+        color: [u8; 3],
+    ) -> Option<(Rect, Self)> {
+        let length = (points[1][0] - points[0][0]).hypot(points[1][1] - points[0][1]);
+        if length == 0. {
+            // The facing edges meet; leave a point until they separate.
+            let half = width / 2.;
+            let rect = Rect {
+                x: points[0][0] - half,
+                y: points[0][1] - half,
+                width,
+                height: width,
+            };
+            rect.valid().then(|| {
+                (
+                    rect,
+                    Self {
+                        points: vec![[0.5, 0.5]; 2],
+                        width: 1.,
+                        color,
+                    },
+                )
+            })
+        } else {
+            Self::geometry(
+                points.to_vec(),
+                StrokeStyle::Arrow,
+                width.min(length),
+                color,
+            )
+        }
+    }
+
+    fn geometry(
+        input: Vec<[f32; 2]>,
+        style: StrokeStyle,
+        width: f32,
+        color: [u8; 3],
+    ) -> Option<(Rect, Self)> {
         if !(2..=MAX_STROKE_POINTS).contains(&input.len())
             || !width.is_finite()
             || width <= 0.
@@ -112,15 +236,7 @@ impl Stroke {
             width: width / rect.width.min(rect.height),
             color,
         };
-        if !stroke.valid() {
-            return None;
-        }
-        let mut item = Item::text("", rect, above);
-        item.content = Content::Stroke(stroke);
-        if style == StrokeStyle::Marker {
-            item.transform.opacity = 0.35;
-        }
-        Some(item)
+        stroke.valid().then_some((rect, stroke))
     }
 
     /// Tests the actual path with some picking tolerance, leaving empty corners clickable.
@@ -157,12 +273,74 @@ impl Stroke {
     }
 }
 
+fn center(rect: Rect) -> [f32; 2] {
+    [rect.x + rect.width / 2., rect.y + rect.height / 2.]
+}
+
+fn edge_points(frames: [Option<(Rect, f32)>; 2], fallback: [[f32; 2]; 2]) -> [[f32; 2]; 2] {
+    let centers = [0, 1].map(|i| frames[i].map_or(fallback[i], |(rect, _)| center(rect)));
+    [0, 1].map(|i| {
+        let Some((rect, angle)) = frames[i] else {
+            return fallback[i];
+        };
+        let [x, y] = centers[i];
+        let [tx, ty] = centers[1 - i];
+        let (sin, cos) = angle.sin_cos();
+        let delta = if [x, y] == [tx, ty] {
+            [if i == 0 { 1. } else { -1. }, 0.]
+        } else {
+            [tx - x, ty - y]
+        };
+        let [dx, dy] = [
+            delta[0] * cos + delta[1] * sin,
+            -delta[0] * sin + delta[1] * cos,
+        ];
+        let scale = (dx.abs() / rect.width).max(dy.abs() / rect.height);
+        let [dx, dy] = [dx / (2. * scale), dy / (2. * scale)];
+        [x + dx * cos - dy * sin, y + dx * sin + dy * cos]
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
 
     proptest! {
+        #[test]
+        fn attached_arrow_tracks_indexed_geometry_and_undo(
+            x in -1000f32..1000.,
+            y in -1000f32..1000.,
+            change in 10f32..300.,
+        ) {
+            use crate::{Command, Scene};
+
+            let from = Item::text("From", Rect { x, y, width: 20., height: 20. }, None);
+            let to = Item::text("To", Rect { x: x + 250., y, ..from.rect }, None);
+            let arrow = Stroke::connector(&from, &to, 4., [7; 3], None).unwrap();
+            let id = arrow.id;
+            let mut scene = Scene::default();
+            for item in [from.clone(), to.clone(), arrow.clone()] {
+                scene.apply(Command::Insert(item)).unwrap();
+            }
+            prop_assert_eq!(scene.get(id), Some(&arrow));
+            let original = scene.get(id).unwrap().rect;
+            let undo = scene.apply(Command::SetRect {
+                id: to.id,
+                rect: Rect { y: y + change, height: 35., ..to.rect },
+            }).unwrap();
+            let moved = scene.get(id).unwrap();
+            prop_assert!(moved.rect.height > original.height);
+            prop_assert!(scene.query(moved.rect).iter().any(|item| item.id == id));
+            let moved = moved.clone();
+            let restore = scene.apply(Command::Remove(to.id)).unwrap();
+            prop_assert_ne!(scene.get(id), Some(&moved));
+            scene.apply(restore).unwrap();
+            prop_assert_eq!(scene.get(id), Some(&moved));
+            scene.apply(undo).unwrap();
+            prop_assert_eq!(scene.get(id), Some(&arrow));
+        }
+
         #[test]
         fn stroke_is_reversible(x in -1000f32..1000., y in -1000f32..1000.) {
             use crate::{Command, Scene};

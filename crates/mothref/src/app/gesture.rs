@@ -21,8 +21,17 @@ pub(super) enum Tool {
     PickInfo,
     /// Draws a vector annotation without changing the image.
     Draw(StrokeStyle),
+    /// Draws an arrow between the frames under the press and release.
+    Connect,
+    /// Removes entire vector annotations without touching other items.
+    Erase,
 }
 impl Tool {
+    /// Tools that use the pointer to edit annotations instead of selecting items.
+    pub(super) fn annotates(self) -> bool {
+        matches!(self, Self::Draw(_) | Self::Connect | Self::Erase)
+    }
+
     /// One-shot tools fall back to selection after their click.
     pub(super) fn picks(self) -> bool {
         matches!(self, Tool::PickColor | Tool::PickInfo)
@@ -43,6 +52,7 @@ pub(super) struct Press {
 pub(super) struct Drawing {
     pub owner: (Kind, u64),
     pub style: StrokeStyle,
+    pub from: Option<Uuid>,
     pub width: f32,
     pub color: [u8; 3],
     pub points: Vec<[f32; 2]>,
@@ -75,14 +85,91 @@ impl Drawing {
         }
     }
 
-    pub fn preview(&self) -> Option<moth_scene::Item> {
+    pub fn item(&self, board: &super::Document, preview: bool) -> Option<moth_scene::Item> {
+        if let Some(from) = self.from {
+            let arrow = board.scene.get(from).and_then(|item| {
+                let to = connector_target(board, *self.points.last()?, Some(from))?;
+                Stroke::connector(item, to, self.width, self.color, board.scene.top())
+            });
+            if arrow.is_some() || !preview {
+                return arrow;
+            }
+        }
         Stroke::item(
             self.points.clone(),
             self.style,
             self.width,
             self.color,
-            None,
+            board.scene.top(),
         )
+    }
+}
+
+/// Picks an eligible canvas item from the actual (possibly rotated) frame.
+pub(super) fn connector_target(
+    board: &super::Document,
+    point: [f32; 2],
+    exclude: Option<Uuid>,
+) -> Option<&moth_scene::Item> {
+    let radius = 3. / board.view.camera.zoom;
+    board
+        .scene
+        .query(Rect {
+            x: point[0] - radius,
+            y: point[1] - radius,
+            width: radius * 2.,
+            height: radius * 2.,
+        })
+        .into_iter()
+        .rev()
+        .find(|item| {
+            Some(item.id) != exclude
+                && item.connector_frame().is_some()
+                && board.presented(item)
+                && item.hits(point, 0.)
+        })
+}
+
+pub(super) struct Erasing {
+    pub owner: (Kind, u64),
+    pub last: [f32; 2],
+    pub strokes: std::collections::BTreeSet<Uuid>,
+}
+
+impl Erasing {
+    pub(super) fn sample(&mut self, board: &super::Document, position: [f32; 2]) {
+        let camera = board.view.camera;
+        let delta = [position[0] - self.last[0], position[1] - self.last[1]];
+        let steps = (delta[0].hypot(delta[1]) / 4.).ceil().clamp(1., 512.) as u32;
+        let radius = 6. / camera.zoom;
+        for index in 1..=steps {
+            let t = index as f32 / steps as f32;
+            let screen = [self.last[0] + t * delta[0], self.last[1] + t * delta[1]];
+            if !board
+                .view
+                .viewport
+                .contains(egui::pos2(screen[0], screen[1]))
+            {
+                continue;
+            }
+            let point = camera.world(screen);
+            let region = Rect {
+                x: point[0] - radius,
+                y: point[1] - radius,
+                width: 2. * radius,
+                height: 2. * radius,
+            };
+            self.strokes
+                .extend(board.scene.query(region).into_iter().filter_map(|item| {
+                    (item.stroke().is_some()
+                        && board.presented(item)
+                        && super::selection::target(&board.scene, board.entered, item.id)
+                            == item.id
+                        && item.hits(point, radius))
+                    .then_some(item.id)
+                }));
+        }
+        self.last = position;
     }
 }
 
@@ -92,6 +179,8 @@ pub(super) enum Gesture {
     Idle,
     /// An annotation being drawn by a single pointer.
     Draw(Drawing),
+    /// Strokes touched by the eraser, committed together on release.
+    Erase(Erasing),
     /// The camera follows the pointer.
     Pan(Press),
     /// A selection rectangle from the press point.
@@ -121,6 +210,7 @@ impl Gesture {
         match self {
             Gesture::Idle => None,
             Gesture::Draw(drawing) => Some(drawing.owner),
+            Gesture::Erase(erase) => Some(erase.owner),
             Gesture::Pan(press) | Gesture::Marquee(press) | Gesture::Move { press, .. } => {
                 Some(press.owner)
             }

@@ -2,8 +2,8 @@
 //! Versioned append-only records. A checksummed footer commits one record.
 use crate::ReadSeek;
 use moth_scene::{
-    BlobId, Command, Content, Gamut, Group, ImageMark, Item, NoteKind, Rect, Scene, Source, Stroke,
-    Transform, Uuid,
+    ArrowAttachment, BlobId, Command, ConnectedStroke, Content, Gamut, Group, ImageMark, Item,
+    NoteKind, Rect, Scene, Source, Stroke, Transform, Uuid,
 };
 use std::{
     collections::HashMap,
@@ -12,8 +12,9 @@ use std::{
 
 /// Schema the writer produces. Boards with an older header are compacted to it before
 /// a checkpoint is appended, so a file never mixes record layouts across headers.
-pub const SCHEMA: u8 = 16;
-const HEADER: &[u8; 16] = b"MOTH\x10\0\0\0\0\0\0\0\0\0\0\0";
+pub const SCHEMA: u8 = 17;
+const HEADER: &[u8; 16] = b"MOTH\x11\0\0\0\0\0\0\0\0\0\0\0";
+const HEADER_V16: &[u8; 16] = b"MOTH\x10\0\0\0\0\0\0\0\0\0\0\0";
 const HEADER_V15: &[u8; 16] = b"MOTH\x0f\0\0\0\0\0\0\0\0\0\0\0";
 const HEADER_V14: &[u8; 16] = b"MOTH\x0e\0\0\0\0\0\0\0\0\0\0\0";
 const HEADER_V13: &[u8; 16] = b"MOTH\x0d\0\0\0\0\0\0\0\0\0\0\0";
@@ -203,6 +204,7 @@ pub fn peek_preview(reader: &mut dyn ReadSeek) -> Result<Option<Preview>, Error>
     let mut header = [0; 16];
     reader.read_exact(&mut header)?;
     if &header != HEADER
+        && &header != HEADER_V16
         && &header != HEADER_V15
         && &header != HEADER_V14
         && &header != HEADER_V13
@@ -384,23 +386,22 @@ pub fn encode(command: &Command) -> Vec<u8> {
                 gamut_bytes(&mut bytes, gamut);
                 bytes.extend_from_slice(item.z.as_bytes());
             }
-            Content::Stroke(stroke) => {
-                bytes.push(24);
-                bytes.extend_from_slice(item.id.as_bytes());
-                rect_bytes(&mut bytes, item.rect);
-                transform_bytes(&mut bytes, item.transform);
-                bytes.extend_from_slice(parent_bytes(item.parent).as_bytes());
-                bytes.extend_from_slice(&stroke.color);
-                bytes.extend_from_slice(&stroke.width.to_le_bytes());
-                bytes.extend_from_slice(&(stroke.points.len() as u16).to_le_bytes());
-                for point in &stroke.points {
-                    for v in point {
-                        bytes.extend_from_slice(&v.to_le_bytes());
-                    }
+            Content::Stroke(stroke) => stroke_bytes(&mut bytes, item, stroke),
+            Content::ConnectedStroke(arrow) => {
+                let attachment = arrow.attachment;
+                bytes.push(28);
+                for id in attachment.targets {
+                    bytes.extend_from_slice(id.as_bytes());
                 }
-                bytes.extend_from_slice(&(item.name.len() as u16).to_le_bytes());
-                bytes.extend_from_slice(item.name.as_bytes());
-                bytes.extend_from_slice(item.z.as_bytes());
+                for value in attachment
+                    .fallback
+                    .into_iter()
+                    .flatten()
+                    .chain([attachment.width])
+                {
+                    bytes.extend_from_slice(&value.to_le_bytes());
+                }
+                stroke_bytes(&mut bytes, item, &arrow.stroke);
             }
             Content::Group(group) => {
                 bytes.push(if group.rgb().is_some() { 19 } else { 16 });
@@ -592,6 +593,25 @@ fn transform_bytes(bytes: &mut Vec<u8>, t: Transform) {
     bytes.extend_from_slice(&t.note_font_size.to_le_bytes());
     bytes.push(t.note_wrap as u8 | (t.image_mark as u8) << 1);
 }
+fn stroke_bytes(bytes: &mut Vec<u8>, item: &Item, stroke: &Stroke) {
+    bytes.push(24);
+    bytes.extend_from_slice(item.id.as_bytes());
+    rect_bytes(bytes, item.rect);
+    transform_bytes(bytes, item.transform);
+    bytes.extend_from_slice(parent_bytes(item.parent).as_bytes());
+    bytes.extend_from_slice(&stroke.color);
+    bytes.extend_from_slice(&stroke.width.to_le_bytes());
+    bytes.extend_from_slice(&(stroke.points.len() as u16).to_le_bytes());
+    for point in &stroke.points {
+        for value in point {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes.extend_from_slice(&(item.name.len() as u16).to_le_bytes());
+    bytes.extend_from_slice(item.name.as_bytes());
+    bytes.extend_from_slice(item.z.as_bytes());
+}
+
 fn decode(bytes: &[u8]) -> Result<Command, Error> {
     if let Some(tag @ (25 | 26)) = bytes.first().copied() {
         let (guides, start) = if tag == 25 {
@@ -638,6 +658,38 @@ fn decode(bytes: &[u8]) -> Result<Command, Error> {
             _ => return Err(Error::Invalid),
         }
         return Ok(command);
+    }
+
+    if bytes.first() == Some(&28) {
+        let header = bytes.get(1..53).ok_or(Error::Invalid)?;
+        let inner = bytes
+            .get(53..)
+            .filter(|inner| inner.first() == Some(&24))
+            .ok_or(Error::Invalid)?;
+        let uuid =
+            |start: usize| Uuid::from_slice(&header[start..start + 16]).map_err(|_| Error::Invalid);
+        let float = |start: usize| {
+            header[start..start + 4]
+                .try_into()
+                .map(f32::from_le_bytes)
+                .map_err(|_| Error::Invalid)
+        };
+        let attachment = ArrowAttachment {
+            targets: [uuid(0)?, uuid(16)?],
+            fallback: [[float(32)?, float(36)?], [float(40)?, float(44)?]],
+            width: float(48)?,
+        };
+        if !attachment.valid() {
+            return Err(Error::Invalid);
+        }
+        let Command::Insert(mut item) = decode(inner)? else {
+            return Err(Error::Invalid);
+        };
+        let Content::Stroke(stroke) = item.content else {
+            return Err(Error::Invalid);
+        };
+        item.content = Content::ConnectedStroke(Box::new(ConnectedStroke { attachment, stroke }));
+        return Ok(Command::Insert(item));
     }
 
     if bytes.first() == Some(&27) {
@@ -1143,6 +1195,7 @@ pub fn read(reader: &mut dyn ReadSeek) -> Result<Board, Error> {
     let mut header = [0; 16];
     reader.read_exact(&mut header)?;
     if &header != HEADER
+        && &header != HEADER_V16
         && &header != HEADER_V15
         && &header != HEADER_V14
         && &header != HEADER_V13
@@ -1260,7 +1313,7 @@ pub fn read(reader: &mut dyn ReadSeek) -> Result<Board, Error> {
                     reader.read_exact(&mut bytes)?;
                     board.scene = restore(&bytes, &board.blobs)?;
                 }
-                PDF_IMPORT if &header == HEADER => {
+                PDF_IMPORT if &header == HEADER || &header == HEADER_V16 => {
                     if size > 32 * 1024 * 1024 {
                         return Err(Error::Budget);
                     }
@@ -1286,6 +1339,7 @@ pub fn read(reader: &mut dyn ReadSeek) -> Result<Board, Error> {
                 // Previews are derived data for the library: the scene never reads them.
                 PREVIEW
                     if &header == HEADER
+                        || &header == HEADER_V16
                         || &header == HEADER_V15
                         || &header == HEADER_V14
                         || &header == HEADER_V13
@@ -1789,6 +1843,62 @@ mod tests {
         let mut invalid = encoded;
         invalid[90..94].copy_from_slice(&f32::NAN.to_le_bytes());
         assert!(decode(&invalid).is_err());
+    }
+
+    #[test]
+    fn attached_arrow_survives_checkpoint_and_truncation() {
+        let (mut bytes, previous) = base();
+        let mut scene = read(&mut Cursor::new(&bytes)).unwrap().scene;
+        let from = Item::text(
+            "A",
+            Rect {
+                x: 10.,
+                y: 0.,
+                width: 20.,
+                height: 20.,
+            },
+            None,
+        );
+        let to = Item::text(
+            "B",
+            Rect {
+                x: 150.,
+                ..from.rect
+            },
+            None,
+        );
+        let arrow = Stroke::connector(&from, &to, 4., [23, 45, 67], None).unwrap();
+        let encoded = encode(&Command::Insert(arrow.clone()));
+        assert_eq!(encoded[0], 28);
+        for length in 0..53 {
+            assert!(decode(&encoded[..length]).is_err());
+        }
+        let mut corrupt = encoded.clone();
+        corrupt[49..53].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(decode(&corrupt).is_err());
+        scene.apply(Command::Insert(from)).unwrap();
+        let target = to.id;
+        let rect = to.rect;
+        scene.apply(Command::Insert(to)).unwrap();
+        scene.apply(decode(&encoded).unwrap()).unwrap();
+        scene
+            .apply(Command::SetRect {
+                id: target,
+                rect: Rect { y: 80., ..rect },
+            })
+            .unwrap();
+        let offset = bytes.len() as u64;
+        append(&mut bytes, offset, 3, &snapshot(&scene).unwrap()).unwrap();
+        for cut in offset as usize..bytes.len() {
+            let loaded = read(&mut Cursor::new(&bytes[..cut])).unwrap();
+            assert!(loaded.scene.get(previous.id).is_some());
+            assert!(loaded.scene.get(arrow.id).is_none());
+        }
+        let loaded = read(&mut Cursor::new(&bytes)).unwrap();
+        assert_eq!(loaded.scene.len(), scene.len());
+        for item in scene.items() {
+            assert_eq!(loaded.scene.get(item.id), Some(item));
+        }
     }
 
     #[test]

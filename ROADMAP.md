@@ -298,7 +298,7 @@ Nothing open: every M3 feature is built. Their checks on real Windows, macOS, Pl
 - [x] Hotkey to jump between images (BeeRef #116)
 - [x] In-app shortcut cheat sheet: all actions and their current bindings (including custom bindings), grouped by category and searchable; open with `/` or from Help
 - [x] Command Palette (Omnibar / Quick Search): search and run application actions, show their current shortcuts; open with Ctrl/⌘+K or a visible menu button, navigate with arrows, Enter to run, Esc to close
-- [x] Navigation without pressing the middle mouse button: Space + left-drag and rebindable pan gestures; middle-click remains optional. Select stays active; the separate Hand/Pan mode was removed by maintainer request.
+- [x] Navigation without pressing the middle mouse button: Space + left-drag, right-drag and rebindable pan gestures. A short right-click opens the context menu. Select stays active.
 - [x] Pan the canvas with WASD as an alternative to middle-button dragging; allow rebinding and disable canvas shortcuts while typing in text fields; configurable flying speed or fixed screen-pixel steps in Settings › Canvas
 - [x] Navigation without a working wheel: visible and keyboard zoom controls, fit board / fit selection, keyboard panning, trackpad two-finger pan and pinch zoom; keep touch and pen paths available (native pinch where supplied by the backend, Control + continuous scroll otherwise)
 - [x] Open `.bee` / `.pur` boards for editing in MothRef, keeping the source file untouched; `.moth` is the only working-board save format
@@ -382,12 +382,20 @@ A first slice shipped early ([decision 0004](docs/decisions/0004-reference-works
 
 ### M6 — Milanote-style elements
 
-- [ ] Arrow connectors that stick to item edges
 - [ ] Columns (auto-stacking containers), nested boards with breadcrumbs
 - [ ] Color swatch cards and palette extraction from an image; link cards; comment pins
 - [ ] Palettes: a palette element holding several swatches; export to `.gpl` (Krita, GIMP, Inkscape) and `.ase` (Adobe); import of both
 - [ ] Create elements from the "Insert ▾" menu of the bottom toolbar, with an icon per element (replaces the planned collapsible left toolbar; maintainer, 2026-10-24)
 - [ ] All Milanote-checklist items tagged M6 (unsorted tray, item labels, synced notes, card colors, captions, to-do cards, board shortcuts, back/forward navigation, Markdown export)
+
+<details>
+<summary>Done</summary>
+
+- [x] Arrow connectors that stick to item edges
+- [x] Links from notes to items on the active board
+- [x] Annotation eraser in the bottom toolbar
+
+</details>
 
 ### M7 — Full import compatibility and release qualification
 

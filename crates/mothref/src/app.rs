@@ -397,6 +397,7 @@ impl App {
         self.input.held.clear();
         self.input.pan_time = None;
         self.input.pointer_action = None;
+        self.input.right_pan = false;
         self.input.gestures.cancel();
     }
     fn tab_change(&mut self, change: workspace::TabChange) {
@@ -1295,7 +1296,8 @@ impl App {
             | Intent::ResetCamera
             | Intent::Focus(..)
             | Intent::FitSelection
-            | Intent::FocusItem(..)) => self.apply_camera(intent, event_loop),
+            | Intent::FocusItem(..)
+            | Intent::JumpToItem(..)) => self.apply_camera(intent, event_loop),
             intent @ (Intent::Paste
             | Intent::Undo
             | Intent::Redo
@@ -1520,24 +1522,34 @@ impl App {
                 // Smooth zoom and inertia move the camera between pointer events.
                 self.rebase_drag();
                 if p.phase == Phase::Down {
-                    let action = self.shortcuts.registry.pointer(
-                        p.button,
-                        self.input.mods(),
-                        &self.input.held,
-                    );
+                    let mods = self.input.mods();
+                    let action = self
+                        .shortcuts
+                        .registry
+                        .pointer(p.button, mods, &self.input.held);
                     self.input.pointer_action = action;
-                    if action.is_none() {
+                    self.input.right_pan = input::plain_right_press(p, mods, &self.input.held)
+                        && matches!(
+                            action,
+                            None | Some(
+                                bindings::Action::PanDrag
+                                    | bindings::Action::PanSpaceDrag
+                                    | bindings::Action::PanAltDrag
+                            )
+                        );
+                    if action.is_none() && !self.input.right_pan {
                         return;
                     }
                 }
-                p.pan = matches!(
-                    self.input.pointer_action,
-                    Some(
-                        bindings::Action::PanDrag
-                            | bindings::Action::PanSpaceDrag
-                            | bindings::Action::PanAltDrag
-                    )
-                );
+                p.pan = self.input.right_pan
+                    || matches!(
+                        self.input.pointer_action,
+                        Some(
+                            bindings::Action::PanDrag
+                                | bindings::Action::PanSpaceDrag
+                                | bindings::Action::PanAltDrag
+                        )
+                    );
                 self.input.hover = p.kind == moth_platform::input::Kind::Mouse
                     || (p.kind == moth_platform::input::Kind::Pen && p.pressure == 0.);
                 if p.phase == Phase::Down
@@ -1562,6 +1574,7 @@ impl App {
                 // The color picker answers on release: over an image it samples the
                 // original, outside the window (where the system allows) the screen.
                 if self.tool == gesture::Tool::PickColor
+                    && !p.pan
                     && p.phase == Phase::Down
                     && self.workspace.board.idle()
                 {
@@ -1581,7 +1594,11 @@ impl App {
                     }
                     return;
                 }
-                if self.tool.picks() && p.phase == Phase::Down && self.workspace.board.idle() {
+                if self.tool.picks()
+                    && !p.pan
+                    && p.phase == Phase::Down
+                    && self.workspace.board.idle()
+                {
                     self.pick(p.position);
                     return;
                 }
@@ -1639,8 +1656,17 @@ impl App {
                     self.zoom_drag(p);
                     return;
                 }
+                if matches!(self.gesture, gesture::Gesture::Erase(_))
+                    || (self.tool == gesture::Tool::Erase
+                        && p.phase == Phase::Down
+                        && p.button == 1
+                        && !p.pan)
+                {
+                    self.erase_pointer(p);
+                    return;
+                }
                 if matches!(self.gesture, gesture::Gesture::Draw(_))
-                    || (matches!(self.tool, gesture::Tool::Draw(_))
+                    || (matches!(self.tool, gesture::Tool::Draw(_) | gesture::Tool::Connect)
                         && p.phase == Phase::Down
                         && p.button == 1
                         && !p.pan)
@@ -1657,15 +1683,81 @@ impl App {
             }
         }
     }
+    fn erase_pointer(&mut self, p: moth_platform::input::Pointer) {
+        use gesture::{Erasing, Gesture};
+        let board = &self.workspace.board;
+        match p.phase {
+            Phase::Down => {
+                if !board.idle()
+                    || board.locked
+                    || board.intake.loading
+                    || self.tools.blocked()
+                    || self.settings_window.open
+                    || self.window.overlay.is_some()
+                    || !matches!(self.gesture, Gesture::Idle)
+                {
+                    return;
+                }
+                self.camera_motion.stop();
+                let mut erase = Erasing {
+                    owner: (p.kind, p.id),
+                    last: p.position,
+                    strokes: Default::default(),
+                };
+                erase.sample(board, p.position);
+                self.gesture = Gesture::Erase(erase);
+            }
+            Phase::Move => {
+                if let Gesture::Erase(erase) = &mut self.gesture {
+                    erase.sample(board, p.position);
+                }
+            }
+            Phase::Up => {
+                if let Gesture::Erase(mut erase) = std::mem::take(&mut self.gesture)
+                    && board.idle()
+                    && !board.locked
+                {
+                    erase.sample(board, p.position);
+                    if !erase.strokes.is_empty() {
+                        self.workspace.persist_batch(
+                            erase
+                                .strokes
+                                .into_iter()
+                                .map(|id| (Command::Remove(id), None))
+                                .collect(),
+                        );
+                    }
+                }
+            }
+            Phase::Cancel => self.cancel_drag(),
+        }
+    }
+
     fn draw_pointer(&mut self, p: moth_platform::input::Pointer) {
         use gesture::{Drawing, Gesture, Tool};
-        use moth_platform::input::Phase;
+        let drop_on_canvas = p.phase != Phase::Up
+            || (self
+                .workspace
+                .board
+                .view
+                .viewport
+                .contains(egui::pos2(p.position[0], p.position[1]))
+                && !self.over_panel(p.position));
         let board = &self.workspace.board;
         let zoom = board.view.camera.zoom;
         let point = board.view.camera.world(p.position);
         match p.phase {
             Phase::Down => {
-                let Tool::Draw(style) = self.tool else { return };
+                let (style, from) = match self.tool {
+                    Tool::Draw(style) => (style, None),
+                    Tool::Connect => {
+                        let Some(item) = gesture::connector_target(board, point, None) else {
+                            return;
+                        };
+                        (moth_scene::StrokeStyle::Arrow, Some(item.id))
+                    }
+                    _ => return,
+                };
                 if !board.idle()
                     || board.locked
                     || board.intake.loading
@@ -1684,6 +1776,7 @@ impl App {
                 self.gesture = Gesture::Draw(Drawing {
                     owner: (p.kind, p.id),
                     style,
+                    from,
                     width: style.width() * self.settings.annotation_size / (100. * zoom),
                     color,
                     points: vec![point],
@@ -1699,15 +1792,10 @@ impl App {
                 if let Gesture::Draw(mut drawing) = std::mem::take(&mut self.gesture)
                     && board.idle()
                     && !board.locked
+                    && (drawing.from.is_none() || drop_on_canvas)
                 {
                     drawing.sample(point, true);
-                    if let Some(mut item) = moth_scene::Stroke::item(
-                        drawing.points,
-                        drawing.style,
-                        drawing.width,
-                        drawing.color,
-                        board.scene.top(),
-                    ) {
+                    if let Some(mut item) = drawing.item(board, false) {
                         item.parent = board.entered;
                         self.workspace
                             .persist_batch(vec![(Command::Insert(item), None)]);
@@ -1930,6 +2018,13 @@ impl App {
     /// A press on the canvas: grabs the item under it (moving the selection),
     /// starts a selection rectangle on empty canvas, or pans with a pan binding.
     fn press(&mut self, p: moth_platform::input::Pointer) {
+        if self.tool == gesture::Tool::Select
+            && !p.pan
+            && self.input.pointer_action == Some(bindings::Action::MoveDrag)
+            && canvas::hits_note_link(self.shell.context(), &self.workspace.board, p.position)
+        {
+            return;
+        }
         self.camera_motion.stop();
         self.camera_motion.clear_samples();
         let mut grabbed = None;
@@ -2026,7 +2121,7 @@ impl App {
             },
             None => gesture::Gesture::Marquee(press),
         };
-        self.input.engaged = p.kind == moth_platform::input::Kind::Mouse;
+        self.input.engaged = p.kind == moth_platform::input::Kind::Mouse && !self.input.right_pan;
     }
     /// The owning pointer moved during a press.
     fn drag_to(&mut self, p: moth_platform::input::Pointer) {
@@ -2037,7 +2132,17 @@ impl App {
             return;
         }
         if !self.input.engaged {
-            if (p.position[0] - start[0]).hypot(p.position[1] - start[1]) < input::TAP_SLOP {
+            let distance = (p.position[0] - start[0]).hypot(p.position[1] - start[1]);
+            if self.input.right_pan {
+                // Use the same threshold as egui's secondary click.
+                let click_slop = self
+                    .shell
+                    .context()
+                    .options(|o| o.input_options.max_click_dist);
+                if distance <= click_slop {
+                    return;
+                }
+            } else if distance < input::TAP_SLOP {
                 return;
             }
             self.input.engaged = true;
@@ -2329,7 +2434,10 @@ impl App {
     /// keyboard panning and window-edge resizing wait for it.
     fn dragging(&self) -> bool {
         self.gesture.press().is_some()
-            || matches!(self.gesture, gesture::Gesture::Draw(_))
+            || matches!(
+                self.gesture,
+                gesture::Gesture::Draw(_) | gesture::Gesture::Erase(_)
+            )
             || self.gesture.resize().is_some()
             || self.settling.resize.is_some()
     }
@@ -2371,6 +2479,7 @@ impl App {
         self.input.held.clear();
         self.input.pan_time = None;
         self.input.pointer_action = None;
+        self.input.right_pan = false;
         self.camera_motion.stop();
         self.redraw_main();
     }
@@ -2662,19 +2771,24 @@ impl App {
                                 gesture::Gesture::Draw(drawing) => Some(drawing),
                                 _ => None,
                             },
+                            erasing: match &self.gesture {
+                                gesture::Gesture::Erase(erase) => Some(erase),
+                                _ => None,
+                            },
                             motion: &self.motion,
                             duplicate: self.settling.copies,
                             gpu,
                             compact: compact_mode,
                             overlay: self.window.overlay.is_some(),
                             activate: !dragging,
-                            secondary_gesture: self
-                                .input
-                                .pointer_action
-                                .and_then(|a| self.shortcuts.registry.get(a))
-                                .is_some_and(|c| {
-                                    matches!(c.trigger, bindings::Trigger::Drag(2, _))
-                                }),
+                            secondary_gesture: !self.input.right_pan
+                                && self
+                                    .input
+                                    .pointer_action
+                                    .and_then(|a| self.shortcuts.registry.get(a))
+                                    .is_some_and(|c| {
+                                        matches!(c.trigger, bindings::Trigger::Drag(2, _))
+                                    }),
                         },
                     ));
                 }

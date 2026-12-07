@@ -65,6 +65,19 @@ impl App {
                     self.fit_selection();
                 }
             }
+            Intent::JumpToItem(id) => {
+                let board = &mut self.workspace.board;
+                if let Some(item) = board.scene.get(id) {
+                    self.camera_motion.stop();
+                    board.view.focus_return = None;
+                    board.entered = item.parent;
+                    focus_selection(&mut board.selection, id);
+                    self.fit_selection();
+                } else {
+                    board.notices.message = moth_ui::Text::ItemLinkMissing.into();
+                    self.redraw();
+                }
+            }
             Intent::FocusItem(id) => {
                 if self
                     .workspace

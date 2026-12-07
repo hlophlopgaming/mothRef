@@ -20,6 +20,7 @@ pub(super) struct Canvas<'a> {
     pub resizing: Option<&'a super::resize::Resize>,
     pub pointer: Option<[f32; 2]>,
     pub drawing: Option<&'a super::gesture::Drawing>,
+    pub erasing: Option<&'a super::gesture::Erasing>,
     pub motion: &'a super::motion::DragMotion,
     pub duplicate: bool,
     pub gpu: &'a Gpu,
@@ -48,14 +49,14 @@ pub(super) fn canvas(ui: &mut egui::Ui, mut c: Canvas<'_>) -> Vec<Intent> {
             let (hover_id, fade, hot) = hover(ui, &c, &view);
             layout(ui, &c, &mut view, &mut actions, &mut intents);
             let returning = items(ui, &c, &view, hover_id, fade, hot, &mut intents);
-            if let Some(item) = c.drawing.and_then(super::gesture::Drawing::preview) {
+            if let Some(item) = c.drawing.and_then(|drawing| drawing.item(c.board, true)) {
                 draw_stroke(ui, &view.camera, &item);
             }
             if c.moving.is_some() {
                 guides(ui, &view.camera, &c.tools.guides);
             }
             if !c.overlay {
-                if c.editing.is_none() && !matches!(*c.tool, super::gesture::Tool::Draw(_)) {
+                if c.editing.is_none() && !c.tool.annotates() {
                     selection(ui, &mut c, &view, &returning, hot, &mut intents);
                 }
                 input(ui, &mut c, &view, &mut intents);
@@ -130,6 +131,12 @@ fn hover(ui: &mut egui::Ui, c: &Canvas<'_>, view: &View) -> (Option<Uuid>, f32, 
             egui::CursorIcon::Crosshair
         } else if drag.is_some_and(|(_, _, pan)| pan) || moving.is_some() {
             egui::CursorIcon::Grabbing
+        } else if let Some(item) = hover.and_then(|id| board.scene.get(id))
+            && let Some([x, y]) = pointer
+            && c.editing.is_none()
+            && note_link_at(ui.ctx(), item, &view.camera, egui::pos2(x, y)).is_some()
+        {
+            egui::CursorIcon::PointingHand
         } else if hover.is_some_and(|id| board.selection.contains(&id)) {
             egui::CursorIcon::Move
         } else if hover.is_some() {
@@ -228,7 +235,7 @@ fn layout(
     if view.needs_fit && board.intake.in_flight == 0 {
         view.fit(&board.scene);
     }
-    if board.scene.is_empty() && !matches!(*c.tool, super::gesture::Tool::Draw(_)) {
+    if board.scene.is_empty() && !c.tool.annotates() {
         let empty = moth_ui::empty_board(ui);
         actions.paste |= empty.paste;
         if empty.open {
@@ -280,31 +287,64 @@ fn items(
     });
 
     let transitions = board.motion.copies(motion.now());
+    let mut endpoint_previews = std::collections::HashMap::new();
     if moving.is_some() || !transitions.is_empty() || !returning.is_empty() {
         let mut ids: std::collections::HashSet<_> = visible.iter().map(|item| item.id).collect();
-        for id in board
+        let changed = board
             .selection
             .iter()
             .filter(|_| moving.is_some())
             .copied()
             .chain(transitions.iter().map(|item| item.id))
-            .chain(returning.keys().copied())
-        {
+            .chain(returning.keys().copied());
+        for id in changed {
             if ids.insert(id)
                 && let Some(item) = board.scene.get(id)
             {
                 visible.push(item);
             }
+            let mut arrows = board.scene.connectors_to(id).peekable();
+            if arrows.peek().is_none() {
+                continue;
+            }
+            endpoint_previews.entry(id).or_insert_with(|| {
+                let item = board.scene.get(id)?;
+                if moving.is_some() && !duplicate && board.selection.contains(&id) {
+                    motion
+                        .preview(item, drag, view.camera.zoom, settings.reduced_motion)
+                        .connector_frame()
+                } else if let Some(item) = returning.get(&id) {
+                    item.connector_frame()
+                } else if let Some(item) = board.motion.get(id, motion.now()) {
+                    item.connector_frame()
+                } else {
+                    item.connector_frame()
+                }
+            });
+            for arrow in arrows {
+                if ids.insert(arrow)
+                    && let Some(item) = board.scene.get(arrow)
+                {
+                    visible.push(item);
+                }
+            }
         }
     }
     let mut groups = Vec::new();
     for item in visible.into_iter().filter(|item| board.presented(item)) {
+        if c.erasing
+            .is_some_and(|erase| erase.strokes.contains(&item.id))
+        {
+            continue;
+        }
         let mut presented = board
             .motion
             .get(item.id, motion.now())
             .map(std::borrow::Cow::Owned)
             .unwrap_or(std::borrow::Cow::Borrowed(item));
-        if moving.is_some()
+        let attached = item.connected_stroke();
+        if attached.is_none()
+            && moving.is_some()
             && board.selection.contains(&item.id)
             && !board.locked
             && !board.intake.loading
@@ -323,6 +363,29 @@ fn items(
             && let Some(returning) = returning.get(&item.id).cloned()
         {
             presented = std::borrow::Cow::Owned(returning);
+        }
+        if let Some(arrow) = attached {
+            if arrow
+                .attachment
+                .targets
+                .iter()
+                .any(|id| endpoint_previews.contains_key(id))
+                && let Some((rect, stroke)) = arrow.resolved(|id| {
+                    endpoint_previews
+                        .get(&id)
+                        .copied()
+                        .unwrap_or_else(|| board.scene.get(id).and_then(Item::connector_frame))
+                })
+            {
+                let item = presented.to_mut();
+                if let moth_scene::Content::ConnectedStroke(arrow) = &mut item.content {
+                    item.rect = rect;
+                    arrow.stroke = stroke;
+                }
+            } else if presented.rect != item.rect {
+                // Keep the fade animation without shrinking away from the endpoints.
+                presented.to_mut().rect = item.rect;
+            }
         }
         let item = &presented;
         let selected = board.selection.len() == 1 && board.selection.contains(&item.id);
@@ -372,10 +435,7 @@ fn items(
             Some(_) => {}
         }
         draw_image_mark(ui, &view.camera, item);
-        if !overlay
-            && editing.as_ref().is_none_or(|e| e.id != item.id)
-            && !matches!(*c.tool, super::gesture::Tool::Draw(_))
-        {
+        if !overlay && editing.as_ref().is_none_or(|e| e.id != item.id) && !c.tool.annotates() {
             let hot = hot
                 .filter(|hot| hot.item.map_or(selected, |id| id == item.id))
                 .map(|hot| hot.corner);
@@ -571,6 +631,13 @@ fn hit_at<'a>(
         .find(|item| board.presented(item) && item.hits(world, tolerance / view.camera.zoom))
 }
 
+/// Link presses belong to the canvas text, so a short click cannot move the note.
+pub(super) fn hits_note_link(ctx: &egui::Context, board: &Document, pos: [f32; 2]) -> bool {
+    let point = egui::pos2(pos[0], pos[1]);
+    hit_at(board, &board.view, point, 0.)
+        .is_some_and(|item| note_link_at(ctx, item, &board.view.camera, point).is_some())
+}
+
 /// The context menu, double-click (edit a note, enter a group, focus an image,
 /// add a note) and the inline note editor.
 fn input(ui: &mut egui::Ui, c: &mut Canvas<'_>, view: &View, intents: &mut Vec<Intent>) {
@@ -595,11 +662,12 @@ fn input(ui: &mut egui::Ui, c: &mut Canvas<'_>, view: &View, intents: &mut Vec<I
                 && editing.is_none()
                 && let Some(pos) = response.interact_pointer_pos()
                 && let Some(item) = hit_at(board, view, pos, 0.)
-                && item.blob().is_some()
-                && !board.selection.contains(&item.id)
             {
-                intents.push(Intent::SelectItem(item.id));
-                ui.ctx().request_repaint();
+                let target = super::selection::target(&board.scene, board.entered, item.id);
+                if !board.selection.contains(&target) {
+                    intents.push(Intent::SelectItem(target));
+                    ui.ctx().request_repaint();
+                }
             }
             response.context_menu(|ui| {
                 super::surfaces::context(ui, c.settings, enabled, registry, intents)
@@ -641,13 +709,17 @@ fn input(ui: &mut egui::Ui, c: &mut Canvas<'_>, view: &View, intents: &mut Vec<I
             && *c.tool == super::gesture::Tool::Select
             && editing.is_none()
             && board.idle()
-            && !board.locked
             && let Some(pos) = response.interact_pointer_pos()
             && let Some(item) = hit_at(board, view, pos, 0.)
-            && super::selection::target(&board.scene, board.entered, item.id) == item.id
-            && let Some(at) = note_checkbox_at(ui.ctx(), item, &view.camera, pos)
         {
-            intents.push(Intent::ToggleNoteCheck(item.id, at));
+            if let Some(target) = note_link_at(ui.ctx(), item, &view.camera, pos) {
+                intents.push(Intent::JumpToItem(target));
+            } else if !board.locked
+                && super::selection::target(&board.scene, board.entered, item.id) == item.id
+                && let Some(at) = note_checkbox_at(ui.ctx(), item, &view.camera, pos)
+            {
+                intents.push(Intent::ToggleNoteCheck(item.id, at));
+            }
         }
         if let Some(editing) = editing {
             let anchor = view.camera.screen(editing.anchor);
@@ -1560,7 +1632,7 @@ fn formatted_note(
     markup: bool,
     kind: NoteKind,
 ) -> std::sync::Arc<egui::Galley> {
-    if !markup {
+    if !markup && !text.contains(ITEM_LINK_PREFIX) {
         return note_galley(ctx, text, size, width, color);
     }
     let highlight = if kind == NoteKind::Label {
@@ -1573,6 +1645,8 @@ fn formatted_note(
         width: width.unwrap_or(f32::INFINITY).to_bits(),
         color,
         highlight,
+        markup,
+        link_label: moth_ui::text(moth_ui::Text::JumpToItem),
     };
     // Keep parsed jobs across frames. Egui still owns the galleys and can replace
     // them when the font atlas or screen scale changes.
@@ -1590,6 +1664,8 @@ struct NoteLayout {
     width: u32,
     color: egui::Color32,
     highlight: egui::Color32,
+    markup: bool,
+    link_label: &'static str,
 }
 
 #[derive(Default)]
@@ -1647,7 +1723,7 @@ fn note_layout_job(text: &str, style: NoteLayout) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = f32::from_bits(style.width);
     for line in text.split_inclusive('\n') {
-        let (indent, line_style, body) = NoteLine::parse(line);
+        let (indent, line_style, body) = note_line(line, style.markup);
         let font = size * line_style.scale();
         let base = egui::TextFormat {
             font_id: egui::FontId::proportional(font),
@@ -1657,12 +1733,25 @@ fn note_layout_job(text: &str, style: NoteLayout) -> egui::text::LayoutJob {
         };
         job.append(indent, 0., base.clone());
         job.append(&line_style.marker(), 0., base.clone());
-        for run in moth_scene::inline_spans(body) {
+        if let Some((_, label)) = parse_item_link(body, style.link_label) {
             job.append(
-                run.text,
+                label,
                 0.,
-                span_format(run.style, font, color, style.highlight),
+                span_format(moth_scene::span::UNDERLINE, font, color, style.highlight),
             );
+            if body.ends_with('\n') {
+                job.append("\n", 0., base);
+            }
+        } else if !style.markup {
+            job.append(body, 0., base);
+        } else {
+            for run in moth_scene::inline_spans(body) {
+                job.append(
+                    run.text,
+                    0.,
+                    span_format(run.style, font, color, style.highlight),
+                );
+            }
         }
     }
     job
@@ -1812,19 +1901,52 @@ fn fitted_note(
     (galley, inset, scale)
 }
 
-fn note_checkbox_at(
+const ITEM_LINK_PREFIX: &str = "mothref://item/";
+
+pub(super) fn item_link(id: Uuid) -> String {
+    format!("{ITEM_LINK_PREFIX}{id}")
+}
+
+fn parse_item_link<'a>(body: &'a str, default_label: &'a str) -> Option<(Uuid, &'a str)> {
+    let body = body.trim();
+    let (destination, label) = if let Some(link) = body.strip_prefix('[') {
+        let (label, destination) = link.strip_suffix(')')?.split_once("](")?;
+        (destination, label)
+    } else {
+        (body, default_label)
+    };
+    let id = Uuid::try_parse(destination.strip_prefix(ITEM_LINK_PREFIX)?).ok()?;
+    (id.get_version_num() == 7 && !label.is_empty()).then_some((id, label))
+}
+
+fn note_line(line: &str, markup: bool) -> (&str, NoteLine, &str) {
+    if markup {
+        NoteLine::parse(line)
+    } else {
+        ("", NoteLine::Plain, line)
+    }
+}
+
+fn note_body_chars(body: &str, markup: bool) -> usize {
+    if let Some((_, label)) = parse_item_link(body, moth_ui::text(moth_ui::Text::JumpToItem)) {
+        label.chars().count() + usize::from(body.ends_with('\n'))
+    } else if markup {
+        moth_scene::inline_spans(body)
+            .iter()
+            .map(|run| run.text.chars().count())
+            .sum()
+    } else {
+        body.chars().count()
+    }
+}
+
+fn note_position(
     ctx: &egui::Context,
     item: &Item,
     camera: &Camera,
+    text: &str,
     pos: egui::Pos2,
-) -> Option<usize> {
-    let text = item.note()?;
-    if !item.transform.note_markup
-        || !note_text_visible(item, camera.zoom, ctx.pixels_per_point())
-        || !text.contains(['[', '□', '▣'])
-    {
-        return None;
-    }
+) -> (std::sync::Arc<egui::Galley>, egui::Pos2) {
     let [x, y] = camera.screen(item.rect.corners(item.transform.rotation)[0]);
     let (sin, cos) = item.transform.rotation.sin_cos();
     let (galley, inset, scale) = fitted_note(
@@ -1840,6 +1962,68 @@ fn note_checkbox_at(
         (dx * cos + dy * sin) / scale - inset,
         (-dx * sin + dy * cos) / scale - inset,
     );
+    (galley, local)
+}
+
+fn note_link_at(
+    ctx: &egui::Context,
+    item: &Item,
+    camera: &Camera,
+    pos: egui::Pos2,
+) -> Option<Uuid> {
+    let text = item.note()?;
+    if item.transform.opacity <= 0.
+        || !text.contains(ITEM_LINK_PREFIX)
+        || !note_text_visible(item, camera.zoom, ctx.pixels_per_point())
+    {
+        return None;
+    }
+    let (galley, point) = note_position(ctx, item, camera, text, pos);
+    let mut offset = 0;
+    let mut character = None;
+    for row in &galley.rows {
+        if row.rect().contains(point) {
+            let x = point.x - row.pos.x;
+            character = row
+                .glyphs
+                .iter()
+                .position(|glyph| x >= glyph.pos.x && x < glyph.max_x())
+                .map(|column| offset + column);
+            break;
+        }
+        offset += row.glyphs.len() + usize::from(row.ends_with_newline);
+    }
+    let character = character?;
+    let markup = item.transform.note_markup;
+    let label = moth_ui::text(moth_ui::Text::JumpToItem);
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        let (indent, style, body) = note_line(line, markup);
+        start += indent.chars().count() + style.marker().chars().count();
+        if let Some((id, label)) = parse_item_link(body, label)
+            && (start..start + label.chars().count()).contains(&character)
+        {
+            return Some(id);
+        }
+        start += note_body_chars(body, markup);
+    }
+    None
+}
+
+fn note_checkbox_at(
+    ctx: &egui::Context,
+    item: &Item,
+    camera: &Camera,
+    pos: egui::Pos2,
+) -> Option<usize> {
+    let text = item.note()?;
+    if !item.transform.note_markup
+        || !note_text_visible(item, camera.zoom, ctx.pixels_per_point())
+        || !text.contains(['[', '□', '▣'])
+    {
+        return None;
+    }
+    let (galley, local) = note_position(ctx, item, camera, text, pos);
     let mut raw_offset = 0;
     let mut display_offset = 0;
     for line in text.split_inclusive('\n') {
@@ -1861,11 +2045,8 @@ fn note_checkbox_at(
             }
         }
         raw_offset += line.len();
-        let body_chars = moth_scene::inline_spans(body)
-            .iter()
-            .map(|run| run.text.chars().count())
-            .sum::<usize>();
-        display_offset += indent.len() + style.marker().chars().count() + body_chars;
+        display_offset +=
+            indent.chars().count() + style.marker().chars().count() + note_body_chars(body, true);
     }
     None
 }
@@ -1962,6 +2143,69 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn board_link_is_clickable_after_formatted_text_and_survives_zoom() {
+        let ctx = egui::Context::default();
+        let target = Uuid::now_v7();
+        let text = format!("**Строка**\n[Next]({})\n- [ ] Continue", item_link(target));
+        let mut item = Item::text(
+            &text,
+            Rect {
+                x: 40.,
+                y: 20.,
+                width: 400.,
+                height: 180.,
+            },
+            None,
+        );
+        item.transform.note_font_size = 24.;
+        item.transform.note_markup = true;
+        item.transform.note_wrap = true;
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            for zoom in [0.5, 1., 3.] {
+                let camera = Camera {
+                    zoom,
+                    ..Default::default()
+                };
+                let (galley, inset, scale) = fitted_note(
+                    ui.ctx(),
+                    &item,
+                    &text,
+                    zoom,
+                    note_ink(moth_ui::tokens(ui.ctx()), NoteKind::Card),
+                );
+                let row = galley.rows.iter().find(|row| row.text() == "Next").unwrap();
+                let [x, y] = camera.screen([item.rect.x, item.rect.y]);
+                let origin = egui::pos2(x + inset * scale, y + inset * scale);
+                let on_link = origin + row.rect().center().to_vec2() * scale;
+                assert_eq!(
+                    note_link_at(ui.ctx(), &item, &camera, on_link),
+                    Some(target)
+                );
+                let checkbox = galley
+                    .rows
+                    .iter()
+                    .find(|row| row.text().starts_with('□'))
+                    .unwrap();
+                let on_check = origin
+                    + (checkbox.pos.to_vec2()
+                        + checkbox.glyphs[0].logical_rect().center().to_vec2())
+                        * scale;
+                assert_eq!(note_link_at(ui.ctx(), &item, &camera, on_check), None);
+                assert_eq!(
+                    note_checkbox_at(ui.ctx(), &item, &camera, on_check),
+                    text.find("- [ ]")
+                );
+            }
+        });
+        output.textures_delta.clear();
+        assert_eq!(
+            parse_item_link(&item_link(target), "Jump"),
+            Some((target, "Jump"))
+        );
+        assert!(parse_item_link("[External](https://example.com)", "Jump").is_none());
+    }
+
     #[test]
     fn draft_and_saved_sticky_note_use_the_same_paper_and_soft_shadow() {
         let ctx = egui::Context::default();

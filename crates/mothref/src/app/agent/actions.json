@@ -686,5 +686,14 @@
   },
   "DrawArrow": {
     "operation": "stroke"
+  },
+  "DrawConnector": {
+    "operation": "stroke"
+  },
+  "EraseStroke": {
+    "operation": "delete"
+  },
+  "CopyItemLink": {
+    "gui_only": "Copies a selected item UUID as an in-board link to the clipboard. The CLI exposes UUIDs through info."
   }
 }

@@ -142,6 +142,8 @@ pub(super) enum Intent {
     DismissArrangePrompt,
     /// Toggle the focus-return camera for an item, fitting to it on first focus.
     FocusItem(Uuid),
+    /// Navigate to a linked item on the active board.
+    JumpToItem(Uuid),
     /// Dismiss the recovery browser without opening a board.
     DismissRecovery,
     /// Restore the selected recovery entry through its storage worker.

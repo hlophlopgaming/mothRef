@@ -1024,6 +1024,30 @@ fn annotation_commands_persist_strokes_and_reflow_scaled_cards() {
 }
 
 #[test]
+fn connector_cli_preserves_links_when_boards_are_reopened() {
+    let cli = Native::new();
+    cli.op("create", &[]);
+    let from = cli.op("note", &["First", "--at", "0,0"]);
+    let to = cli.op("note", &["Second", "--at", "700,0"]);
+    let from = from["results"][0]["id"].as_str().unwrap();
+    let to = to["results"][0]["id"].as_str().unwrap();
+    let stroke = cli.op("stroke", &["--style", "arrow", "--from", from, "--to", to]);
+    let stroke = &stroke["results"][0]["item"];
+    assert_eq!(stroke["content"]["targets"], json!([from, to]));
+
+    cli.op("move", &["--id", to, "--delta", "0,300"]);
+    let info = cli.info();
+    let arrow = info["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == stroke["id"])
+        .unwrap();
+    assert_eq!(arrow["content"]["targets"], json!([from, to]));
+    assert!(arrow["rect"][3].as_f64().unwrap() > stroke["rect"][3].as_f64().unwrap());
+}
+
+#[test]
 fn coordinate_limit_errors_leave_saved_bytes_unchanged() {
     let cli = Native::new();
     cli.op("create", &[]);

@@ -200,6 +200,10 @@ impl Session {
             "offset":offset,"items":items.into_iter().skip(offset).take(limit.min(1000)).map(item_json).collect::<Vec<_>>()})
     }
 }
+fn stroke_json(stroke: &moth_scene::Stroke, rect: moth_scene::Rect) -> Value {
+    json!({"points":stroke.points, "width":stroke.world_width(rect), "color":stroke.color})
+}
+
 fn item_json(item: &Item) -> Value {
     let r = item.rect;
     let t = item.transform;
@@ -213,10 +217,12 @@ fn item_json(item: &Item) -> Value {
         moth_scene::Content::Group(group) => {
             ("group", json!({"title":group.title,"color":group.color}))
         }
-        moth_scene::Content::Stroke(stroke) => (
-            "stroke",
-            json!({"points":stroke.points, "width":stroke.world_width(r), "color":stroke.color}),
-        ),
+        moth_scene::Content::Stroke(stroke) => ("stroke", stroke_json(stroke, r)),
+        moth_scene::Content::ConnectedStroke(arrow) => {
+            let mut value = stroke_json(&arrow.stroke, r);
+            value["targets"] = json!(arrow.attachment.targets.map(|id| id.to_string()));
+            ("stroke", value)
+        }
         moth_scene::Content::Gamut(gamut) => (
             "gamut",
             json!({"image":gamut.image.map(|id|id.to_string()),"view":gamut.view,"sort":gamut.sort,

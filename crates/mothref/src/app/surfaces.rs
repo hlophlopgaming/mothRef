@@ -137,6 +137,7 @@ pub(super) const CONTEXT_MENU: &[Slot] = &[
     S,
     A(Duplicate),
     A(CopyImage),
+    A(CopyItemLink),
     A(OpenOriginal),
     A(OpenSource),
     A(ColorGamut),
@@ -183,6 +184,8 @@ const TOOLBAR: &[Slot] = &[
     A(DrawPen),
     A(DrawMarker),
     A(DrawArrow),
+    A(DrawConnector),
+    A(EraseStroke),
     S,
     G(Text::Insert, INSERT),
     S,
@@ -661,6 +664,7 @@ pub(super) fn menu_bar(
         G(Text::Composition, COMPOSITION),
         S,
         A(CopyImage),
+        A(CopyItemLink),
         A(OpenOriginal),
         A(ExportEditedImage),
         A(OpenSource),
@@ -749,6 +753,8 @@ pub(super) fn toolbar(
         Tool::Draw(StrokeStyle::Pen) => Some(DrawPen),
         Tool::Draw(StrokeStyle::Marker) => Some(DrawMarker),
         Tool::Draw(StrokeStyle::Arrow) => Some(DrawArrow),
+        Tool::Connect => Some(DrawConnector),
+        Tool::Erase => Some(EraseStroke),
         _ => None,
     };
     let mut intents = Vec::new();
