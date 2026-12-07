@@ -1,0 +1,85 @@
+name: Web viewer
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/web-pages.yml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/moth-format/**
+      - crates/moth-scene/**
+      - crates/moth-web/**
+      - corpus/moth/v17.moth
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/web-pages.yml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/moth-format/**
+      - crates/moth-scene/**
+      - crates/moth-web/**
+      - corpus/moth/v17.moth
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install wasm-bindgen CLI
+        shell: bash
+        run: |
+          version=$(python3 - <<'PY'
+          import tomllib
+
+          with open("Cargo.lock", "rb") as lockfile:
+              packages = tomllib.load(lockfile)["package"]
+          print(next(package["version"] for package in packages if package["name"] == "wasm-bindgen"))
+          PY
+          )
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          archive="wasm-bindgen-${version}-x86_64-unknown-linux-musl.tar.gz"
+          release="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version"
+          tool_dir=$(mktemp -d)
+          cd "$tool_dir"
+          curl --fail --silent --show-error --location --retry 3 "$release/$archive" --output "$archive"
+          curl --fail --silent --show-error --location --retry 3 "$release/$archive.sha256sum" --output "$archive.sha256sum"
+          checksum=$(cut -d ' ' -f1 "$archive.sha256sum")
+          [[ "$checksum" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check
+          tar -xzf "$archive" --strip-components=1
+          ./wasm-bindgen --version
+          echo "$tool_dir" >> "$GITHUB_PATH"
+      - name: Build web viewer
+        run: bash crates/moth-web/build.sh
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: dist/moth-web
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

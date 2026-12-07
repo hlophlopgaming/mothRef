@@ -26,3 +26,10 @@ Open the served page and choose **Example board**, or open a local board.
 Drag the canvas to pan. Use the wheel or zoom controls to zoom, and
 **Fit board** to reset the view. With the canvas focused, arrow keys pan,
 plus and minus zoom, and zero fits the board.
+
+## GitHub Pages
+
+In the repository's **Settings → Pages**, set the source to **GitHub Actions**.
+The **Web viewer** workflow checks the WebAssembly build on pull requests and
+publishes `dist/moth-web` after relevant changes land in `main`. It can also
+be run manually from `main`.
