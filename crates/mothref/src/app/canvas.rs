@@ -47,10 +47,21 @@ pub(super) fn canvas(ui: &mut egui::Ui, mut c: Canvas<'_>) -> Vec<Intent> {
         .frame(egui::Frame::NONE)
         .show(ui, |ui| {
             let (hover_id, fade, hot) = hover(ui, &c, &view);
-            layout(ui, &c, &mut view, &mut actions, &mut intents);
+            layout(ui, &mut c, &mut view, &mut actions, &mut intents);
             let returning = items(ui, &c, &view, hover_id, fade, hot, &mut intents);
-            if let Some(item) = c.drawing.and_then(|drawing| drawing.item(c.board, true)) {
-                draw_stroke(ui, &view.camera, &item);
+            if let Some(item) = &c.board.intake.annotation_preview
+                && c.board.scene.get(item.id).is_none()
+            {
+                draw_stroke(ui, &view.camera, item);
+            }
+            if let Some(drawing) = c.drawing {
+                if drawing.style == moth_scene::StrokeStyle::Arrow {
+                    if let Some(item) = drawing.item(c.board, true) {
+                        draw_stroke(ui, &view.camera, &item);
+                    }
+                } else {
+                    draw_live_ink(ui, &view.camera, drawing);
+                }
             }
             if c.moving.is_some() {
                 guides(ui, &view.camera, &c.tools.guides);
@@ -63,6 +74,7 @@ pub(super) fn canvas(ui: &mut egui::Ui, mut c: Canvas<'_>) -> Vec<Intent> {
             }
             minimap(ui, &mut c, &mut view, &mut intents);
             marquee(ui, &c);
+            annotation_cursor(ui, &c, &view);
         });
     intents.insert(0, Intent::View(view));
     intents.extend(super::intent::intents_from_actions(actions));
@@ -94,7 +106,7 @@ fn hover(ui: &mut egui::Ui, c: &Canvas<'_>, view: &View) -> (Option<Uuid>, f32, 
     let resizing = c.resizing.and_then(super::resize::Resize::corner);
     let (pointer, tool) = (c.pointer, *c.tool);
     let hover = pointer
-        .filter(|p| view.viewport.contains(egui::pos2(p[0], p[1])))
+        .filter(|p| !tool.annotates() && view.viewport.contains(egui::pos2(p[0], p[1])))
         .and_then(|[x, y]| hit_at(board, view, egui::pos2(x, y), 3.))
         .map(|item| item.id);
     let over_canvas = pointer.is_some_and(|p| view.viewport.contains(egui::pos2(p[0], p[1])));
@@ -127,10 +139,10 @@ fn hover(ui: &mut egui::Ui, c: &Canvas<'_>, view: &View) -> (Option<Uuid>, f32, 
             resize_cursor(corner)
         } else if let Some(hot) = hot {
             resize_cursor(hot.corner)
-        } else if tool != super::gesture::Tool::Select {
-            egui::CursorIcon::Crosshair
         } else if drag.is_some_and(|(_, _, pan)| pan) || moving.is_some() {
             egui::CursorIcon::Grabbing
+        } else if tool != super::gesture::Tool::Select {
+            egui::CursorIcon::Crosshair
         } else if let Some(item) = hover.and_then(|id| board.scene.get(id))
             && let Some([x, y]) = pointer
             && c.editing.is_none()
@@ -158,7 +170,9 @@ fn hover(ui: &mut egui::Ui, c: &Canvas<'_>, view: &View) -> (Option<Uuid>, f32, 
             0.09
         },
     );
-    let hover_id = ui.ctx().data(|data| data.get_temp::<Uuid>(hover_key));
+    let hover_id = (!tool.annotates())
+        .then(|| ui.ctx().data(|data| data.get_temp::<Uuid>(hover_key)))
+        .flatten();
     (hover_id, fade, hot)
 }
 
@@ -166,13 +180,12 @@ fn hover(ui: &mut egui::Ui, c: &Canvas<'_>, view: &View) -> (Option<Uuid>, f32, 
 /// the window, the first fit after loading, and the empty-board prompt.
 fn layout(
     ui: &mut egui::Ui,
-    c: &Canvas<'_>,
+    c: &mut Canvas<'_>,
     view: &mut View,
     actions: &mut Actions,
     intents: &mut Vec<Intent>,
 ) {
     let board = c.board;
-    let settings = &*c.settings;
     let enabled = c.enabled;
     let registry = c.registry;
     let compact = c.compact;
@@ -184,15 +197,19 @@ fn layout(
             view.viewport,
             enabled,
             registry,
-            view.camera.zoom,
-            *c.tool,
-            board.intake.in_flight != 0
-                && !board.intake.loading
-                && !board.locked
-                && c.editing.is_none()
-                && board.session.is_none(),
+            super::surfaces::ToolbarView {
+                zoom: view.camera.zoom,
+                tool: *c.tool,
+                writing: board.intake.in_flight != 0
+                    && !board.intake.loading
+                    && !board.locked
+                    && c.editing.is_none()
+                    && board.session.is_none(),
+            },
+            c.settings,
         ));
     }
+    let settings = &*c.settings;
     view.safe_area = view.viewport;
     view.selection_bar_visible = !compact && c.editing.is_none() && !board.selection.is_empty();
     view.selection_bar_height = 0.;
@@ -1358,24 +1375,107 @@ fn draw_stroke(ui: &egui::Ui, camera: &Camera, item: &Item) {
     let Some(stroke) = item.stroke() else { return };
     let r = item.rect;
     let (sin, cos) = item.transform.rotation.sin_cos();
-    let points = stroke
-        .points
-        .iter()
-        .map(|&[x, y]| {
-            let dx = (x - 0.5) * r.width * if item.transform.flip[0] { -1. } else { 1. };
-            let dy = (y - 0.5) * r.height * if item.transform.flip[1] { -1. } else { 1. };
-            let [x, y] = camera.screen([
-                r.x + r.width / 2. + dx * cos - dy * sin,
-                r.y + r.height / 2. + dx * sin + dy * cos,
-            ]);
+    let screen = |[x, y]: [f32; 2]| {
+        let dx = (x - 0.5) * r.width * if item.transform.flip[0] { -1. } else { 1. };
+        let dy = (y - 0.5) * r.height * if item.transform.flip[1] { -1. } else { 1. };
+        let [x, y] = camera.screen([
+            r.x + r.width / 2. + dx * cos - dy * sin,
+            r.y + r.height / 2. + dx * sin + dy * cos,
+        ]);
+        egui::pos2(x, y)
+    };
+    let points = match stroke.dot_center() {
+        Some(center) => vec![screen(center)],
+        None => stroke.points.iter().copied().map(screen).collect(),
+    };
+    paint_ink(
+        ui,
+        points,
+        stroke.world_width(r) * camera.zoom,
+        stroke.color,
+        item.transform.opacity,
+    );
+}
+
+// Paint directly from the gesture. A frame should never build a scene item or
+// wait for the journal to show a freehand mark under the pointer.
+fn draw_live_ink(ui: &egui::Ui, camera: &Camera, drawing: &super::gesture::Drawing) {
+    let points = drawing
+        .freehand_path()
+        .into_iter()
+        .map(|world| {
+            let [x, y] = camera.screen(world);
             egui::pos2(x, y)
         })
         .collect();
-    let [r, g, b] = stroke.color;
-    let color = egui::Color32::from_rgb(r, g, b).gamma_multiply(item.transform.opacity);
-    let width = stroke.world_width(item.rect) * camera.zoom;
-    ui.painter()
-        .add(egui::Shape::line(points, egui::Stroke::new(width, color)));
+    paint_ink(
+        ui,
+        points,
+        drawing.width * camera.zoom,
+        drawing.color,
+        drawing.style.opacity(),
+    );
+}
+
+fn paint_ink(ui: &egui::Ui, points: Vec<egui::Pos2>, width: f32, [r, g, b]: [u8; 3], opacity: f32) {
+    let color = egui::Color32::from_rgb(r, g, b).gamma_multiply(opacity);
+    if let [point] = points.as_slice() {
+        ui.painter().circle_filled(*point, width / 2., color);
+    } else {
+        ui.painter()
+            .add(egui::Shape::line(points, egui::Stroke::new(width, color)));
+    }
+}
+
+fn annotation_cursor(ui: &egui::Ui, c: &Canvas<'_>, view: &View) {
+    use super::gesture::{ERASER_RADIUS, Tool, connector_target};
+    let Some([x, y]) = c.pointer else { return };
+    let point = egui::pos2(x, y);
+    let ctx = ui.ctx();
+    if c.overlay
+        || c.board.locked
+        || c.board.intake.loading
+        || c.tools.blocked()
+        || c.drag.is_some()
+        || !view.viewport.contains(point)
+        || ctx
+            .layer_id_at(point)
+            .is_some_and(|layer| layer.order != egui::Order::Background)
+    {
+        return;
+    }
+    let tokens = moth_ui::tokens(ctx);
+    match *c.tool {
+        Tool::Draw(style) if c.drawing.is_none() && style != moth_scene::StrokeStyle::Arrow => {
+            let radius = c.settings.annotation_width(style) / 2.;
+            let [r, g, b] = c.settings.annotation_rgb(style);
+            let ink = egui::Color32::from_rgb(r, g, b).gamma_multiply(style.opacity());
+            ui.painter()
+                .circle(point, radius, ink, egui::Stroke::new(1., tokens.text));
+        }
+        Tool::Erase => {
+            ui.painter()
+                .circle_stroke(point, ERASER_RADIUS, egui::Stroke::new(3., tokens.canvas));
+            ui.painter()
+                .circle_stroke(point, ERASER_RADIUS, egui::Stroke::new(1., tokens.text));
+        }
+        Tool::Connect => {
+            let from = c.drawing.and_then(|drawing| drawing.from);
+            let world = view.camera.world([x, y]);
+            if let Some(item) = connector_target(c.board, world, from) {
+                let corners = item.rect.corners(item.transform.rotation);
+                let path = [0, 1, 3, 2, 0].map(|index| {
+                    let [x, y] = view.camera.screen(corners[index]);
+                    egui::pos2(x, y)
+                });
+                ui.painter().add(egui::Shape::line(
+                    path.to_vec(),
+                    egui::Stroke::new(2., tokens.accent),
+                ));
+            }
+        }
+        _ => {}
+    }
 }
 
 // Below this physical size glyph contours collapse; draw only the note's silhouette.

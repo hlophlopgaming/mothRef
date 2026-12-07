@@ -1399,20 +1399,30 @@ fn svg(
             let [red, green, blue] = stroke.color;
             let fx = if t.flip[0] { -1. } else { 1. };
             let fy = if t.flip[1] { -1. } else { 1. };
-            let _ = write!(
-                svg,
-                r##"<polyline fill="none" stroke="#{red:02X}{green:02X}{blue:02X}" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round" points=""##,
-                stroke.world_width(r)
-            );
-            for [x, y] in &stroke.points {
+            if let Some([x, y]) = stroke.dot_center() {
                 let _ = write!(
                     svg,
-                    "{},{} ",
+                    r##"<circle cx="{}" cy="{}" r="{}" fill="#{red:02X}{green:02X}{blue:02X}"/>"##,
                     (x - 0.5) * r.width * fx,
-                    (y - 0.5) * r.height * fy
+                    (y - 0.5) * r.height * fy,
+                    stroke.world_width(r) / 2.
                 );
+            } else {
+                let _ = write!(
+                    svg,
+                    r##"<polyline fill="none" stroke="#{red:02X}{green:02X}{blue:02X}" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round" points=""##,
+                    stroke.world_width(r)
+                );
+                for [x, y] in &stroke.points {
+                    let _ = write!(
+                        svg,
+                        "{},{} ",
+                        (x - 0.5) * r.width * fx,
+                        (y - 0.5) * r.height * fy
+                    );
+                }
+                svg.push_str(r#""/>"#);
             }
-            svg.push_str(r#""/>"#);
         } else if let Some(text) = item.note() {
             note_svg(&mut svg, item, text, &note_options)?;
         }

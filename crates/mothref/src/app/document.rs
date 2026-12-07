@@ -101,6 +101,8 @@ pub(super) struct Document {
 #[derive(Default)]
 pub(super) struct Intake {
     pub(super) in_flight: usize,
+    /// Ink stays visible between release and the durable journal acknowledgement.
+    pub(super) annotation_preview: Option<Item>,
     /// Fit this layout only after its journal batch is acknowledged.
     pub(super) layout_fit: Option<HashSet<Uuid>>,
     pub(super) loading: bool,

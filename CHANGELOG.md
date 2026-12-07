@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Pen and marker strokes follow the pointer while drawing, preserve deliberate corners, and leave a round mark on a tap. The bottom toolbar shows the current ink color and thickness. The eraser shows its reach, and attached arrows highlight their target.
 - Drag with the right mouse button to pan. A short right-click still opens the canvas context menu.
 - Choose **Connect items** in the bottom toolbar and drag between two images, PDF pages, notes or color gamut cards. The arrow follows the target frames when they move, resize or rotate. Boards save as schema 17.
 - Choose **Copy link to item** from an item's context menu, then paste the link on its own line in a note. Click the link on the saved note to jump to the item on the same board.

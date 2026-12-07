@@ -737,18 +737,72 @@ struct Toolbar {
     keep_ink: bool,
 }
 
+pub(super) struct ToolbarView {
+    pub zoom: f32,
+    pub tool: super::gesture::Tool,
+    pub writing: bool,
+}
+
+fn annotation_controls(
+    ui: &mut egui::Ui,
+    settings: &mut super::settings::Settings,
+    style: moth_scene::StrokeStyle,
+    intents: &mut Vec<Intent>,
+) {
+    let custom = settings.annotation_color;
+    let mut color = settings.annotation_rgb(style);
+    let mut width = settings.annotation_width(style);
+    let base = style.width();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(text(Text::AnnotationColor));
+        if ui.color_edit_button_srgb(&mut color).changed() {
+            settings.annotation_color = Some(color);
+        }
+        for swatch in moth_ui::theme::ACCENTS {
+            if moth_ui::icons::swatch(ui, swatch, color == swatch).clicked() {
+                settings.annotation_color = Some(swatch);
+            }
+        }
+        if ui
+            .add_enabled(
+                custom.is_some(),
+                egui::Button::new(text(Text::ResetColor)).small(),
+            )
+            .clicked()
+        {
+            settings.annotation_color = None;
+        }
+        ui.separator();
+        ui.label(text(Text::Width));
+        if ui
+            .add(
+                egui::DragValue::new(&mut width)
+                    .range(base / 4. ..=base * 4.)
+                    .max_decimals(1)
+                    .suffix(" pt"),
+            )
+            .changed()
+        {
+            settings.annotation_size = width * 100. / base;
+            intents.push(Intent::PreferencesDirty);
+        }
+    });
+    if custom != settings.annotation_color {
+        intents.push(Intent::PreferencesDirty);
+    }
+}
+
 pub(super) fn toolbar(
     ctx: &egui::Context,
     viewport: egui::Rect,
     enabled: &[bool],
     registry: &Registry,
-    zoom: f32,
-    tool: super::gesture::Tool,
-    writing: bool,
+    view: ToolbarView,
+    settings: &mut super::settings::Settings,
 ) -> Vec<Intent> {
     use super::gesture::Tool;
     use moth_scene::StrokeStyle;
-    let active = match tool {
+    let active = match view.tool {
         Tool::Select => Some(Select),
         Tool::Draw(StrokeStyle::Pen) => Some(DrawPen),
         Tool::Draw(StrokeStyle::Marker) => Some(DrawMarker),
@@ -763,7 +817,7 @@ pub(super) fn toolbar(
     // for a short write while the actual action gate still blocks input.
     let now = ctx.input(|input| input.time);
     let busy_id = id.with("writing");
-    let keep_ink = if writing {
+    let keep_ink = if view.writing {
         let started = ctx.data_mut(|data| *data.get_temp_mut_or(busy_id, now));
         let remaining = 0.15 - (now - started);
         if remaining > 0. {
@@ -781,6 +835,10 @@ pub(super) fn toolbar(
         .show(ctx, |ui| {
             ui.set_max_width((viewport.width() - 24.).max(1.));
             egui::Frame::popup(ui.style()).show(ui, |ui| {
+                if let Some(style) = view.tool.annotation_style() {
+                    annotation_controls(ui, settings, style, &mut intents);
+                    ui.add_space(f32::from(moth_ui::tokens(ui.ctx()).space_xs));
+                }
                 ui.horizontal_wrapped(|ui| {
                     row(
                         ui,
@@ -788,7 +846,7 @@ pub(super) fn toolbar(
                         enabled,
                         registry,
                         &mut intents,
-                        zoom,
+                        view.zoom,
                         Some(Toolbar { active, keep_ink }),
                     );
                 });
@@ -1202,9 +1260,14 @@ mod tests {
                             viewport,
                             &enabled,
                             &registry,
-                            1.,
-                            super::super::gesture::Tool::Select,
-                            false,
+                            ToolbarView {
+                                zoom: 1.,
+                                tool: super::super::gesture::Tool::Draw(
+                                    moth_scene::StrokeStyle::Pen,
+                                ),
+                                writing: false,
+                            },
+                            &mut super::super::settings::Settings::default(),
                         );
                     },
                 )
@@ -1243,9 +1306,12 @@ mod tests {
                             viewport,
                             enabled,
                             &registry,
-                            0.04,
-                            super::super::gesture::Tool::Select,
-                            writing,
+                            ToolbarView {
+                                zoom: 0.04,
+                                tool: super::super::gesture::Tool::Select,
+                                writing,
+                            },
+                            &mut super::super::settings::Settings::default(),
                         )
                         .is_empty()
                     );
@@ -1293,9 +1359,12 @@ mod tests {
                         viewport,
                         &enabled,
                         &registry,
-                        1.,
-                        super::super::gesture::Tool::Select,
-                        false,
+                        ToolbarView {
+                            zoom: 1.,
+                            tool: super::super::gesture::Tool::Select,
+                            writing: false,
+                        },
+                        &mut super::super::settings::Settings::default(),
                     );
                 },
             );

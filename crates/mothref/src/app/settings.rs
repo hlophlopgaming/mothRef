@@ -262,6 +262,17 @@ schema! {
             .unwrap_or(0);
 }
 impl Settings {
+    pub(super) fn annotation_rgb(&self, style: moth_scene::StrokeStyle) -> [u8; 3] {
+        self.annotation_color.unwrap_or_else(|| {
+            moth_ui::theme::annotation_color(style == moth_scene::StrokeStyle::Marker)
+        })
+    }
+
+    /// Brush width in screen points, captured when drawing begins.
+    pub(super) fn annotation_width(&self, style: moth_scene::StrokeStyle) -> f32 {
+        style.width() * self.annotation_size / 100.
+    }
+
     /// How long a board may stay unsaved before it saves itself; `None` is off.
     /// Longest side of added images, or 0 to keep them as they are (the default).
     pub fn reduce_side(&self) -> u32 {
