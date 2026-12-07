@@ -14,6 +14,8 @@ pub(super) struct InputState {
     pub pan_time: Option<std::time::Instant>,
     pub pending_focus: Option<egui::Key>,
     pub pointer_action: Option<super::bindings::Action>,
+    /// An unbound secondary press can still become a canvas pan.
+    pub right_pan: bool,
     pub native_pressed: Option<(Kind, u64)>,
     /// A pen is near the screen: touches meanwhile are a resting palm.
     pub pen_near: Option<std::time::Instant>,
@@ -21,6 +23,18 @@ pub(super) struct InputState {
     pub rejected: std::collections::HashSet<u64>,
     /// A pen or touch press moved past [`TAP_SLOP`] and became a drag.
     pub engaged: bool,
+}
+
+/// Short right clicks are left to egui. Only a plain mouse press can pan by default.
+pub(super) fn plain_right_press(
+    pointer: moth_platform::input::Pointer,
+    mods: super::bindings::Mods,
+    held: &std::collections::HashSet<egui::Key>,
+) -> bool {
+    pointer.kind == Kind::Mouse
+        && pointer.button == 2
+        && mods == super::bindings::Mods::default()
+        && held.is_empty()
 }
 
 /// A pen tip or finger always wobbles a little on a tap; below this distance in
@@ -296,6 +310,42 @@ mod tests {
     use super::super::bindings::{Action, Registry};
     use super::*;
     use egui::Key;
+    #[test]
+    fn only_a_plain_mouse_right_press_claims_default_pan() {
+        use moth_platform::input::{Phase, Pointer};
+
+        let mut pointer = Pointer {
+            id: 0,
+            kind: Kind::Mouse,
+            position: [10., 10.],
+            pressure: 1.,
+            phase: Phase::Down,
+            pan: false,
+            button: 2,
+        };
+        let mods = super::super::bindings::Mods::default();
+        let held = std::collections::HashSet::new();
+        assert!(plain_right_press(pointer, mods, &held));
+        assert!(!plain_right_press(
+            pointer,
+            mods,
+            &std::collections::HashSet::from([egui::Key::A])
+        ));
+        assert!(!plain_right_press(
+            pointer,
+            super::super::bindings::Mods {
+                shift: true,
+                ..mods
+            },
+            &held
+        ));
+        pointer.kind = Kind::Pen;
+        assert!(!plain_right_press(pointer, mods, &held));
+        pointer.kind = Kind::Mouse;
+        pointer.button = 3;
+        assert!(!plain_right_press(pointer, mods, &held));
+    }
+
     #[test]
     fn touches_that_start_while_a_pen_is_near_are_rejected_until_they_end() {
         use moth_platform::input::{Phase, Pointer};

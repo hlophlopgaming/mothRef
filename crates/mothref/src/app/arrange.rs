@@ -625,24 +625,36 @@ pub fn translate(
         }
     }
     if duplicate {
-        adopt_copies(items, &mut out);
+        adopt_copies(items, &mut out, delta);
     }
     out
 }
 /// Copies of grouped items join the copy of their group; a copied member whose group
 /// stayed behind joins the original group. Inserts are reordered so a group always
 /// exists before its members.
-fn adopt_copies(items: &[&Item], out: &mut Vec<Command>) {
+fn adopt_copies(items: &[&Item], out: &mut Vec<Command>, delta: [f32; 2]) {
     let ids: std::collections::HashMap<_, _> = items
         .iter()
         .zip(out.iter())
         .map(|(item, copy)| (item.id, copy.id()))
         .collect();
     for command in out.iter_mut() {
-        if let Command::Insert(copy) = command
-            && let Some(parent) = copy.parent
-        {
-            copy.parent = Some(ids.get(&parent).copied().unwrap_or(parent));
+        if let Command::Insert(copy) = command {
+            if let Some(parent) = copy.parent {
+                copy.parent = Some(ids.get(&parent).copied().unwrap_or(parent));
+            }
+            if let moth_scene::Content::ConnectedStroke(arrow) = &mut copy.content {
+                let attachment = &mut arrow.attachment;
+                for (target, point) in attachment.targets.iter_mut().zip(&mut attachment.fallback) {
+                    if let Some(id) = ids.get(target) {
+                        *target = *id;
+                        let translated = [point[0] + delta[0], point[1] + delta[1]];
+                        if translated.iter().all(|coordinate| coordinate.abs() <= 1e9) {
+                            *point = translated;
+                        }
+                    }
+                }
+            }
         }
     }
     // Duplicating emits inserts only.
@@ -836,7 +848,7 @@ mod tests {
     /// insert after what it references, and undoing the delete restores it exactly.
     #[test]
     fn duplicate_and_delete_keep_every_item_kind() {
-        let bytes = include_bytes!("../../../../corpus/moth/v16.moth");
+        let bytes = include_bytes!("../../../../corpus/moth/v17.moth");
         let mut scene = moth_format::board::read(&mut std::io::Cursor::new(&bytes[..]))
             .unwrap()
             .scene;

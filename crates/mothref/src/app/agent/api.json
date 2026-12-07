@@ -32,8 +32,8 @@
     "parameters": "text, kind?=note|label|list (note wraps at its initial width), at?=[x,y], note_color?=0..7; omitted at places right of board bounds with 24 board-unit gap"
   },
   "stroke": {
-    "description": "Draw a vector pen stroke, marker stroke or arrow.",
-    "parameters": "style?=pen|marker|arrow, points=[[x,y],...], width? (board units), color? (0xRRGGBB); CLI uses repeated --point x,y"
+    "description": "Draw a vector stroke or connect two canvas items with an arrow.",
+    "parameters": "style?=pen|marker|arrow, points?=[[x,y],...], from? and to? (item UUIDs, both required for a connected arrow), width? (board units), color? (0xRRGGBB); CLI uses repeated --point x,y or --style arrow --from UUID --to UUID"
   },
   "edit": {
     "description": "Edit a frame, note, label or content transform.",

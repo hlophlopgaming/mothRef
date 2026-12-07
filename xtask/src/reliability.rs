@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use anyhow::Context;
 use moth_format::board;
 use moth_scene::{Command, Item, Rect};
 use std::{
@@ -200,7 +201,7 @@ fn killtest_impl(count: usize, loading: bool) -> anyhow::Result<()> {
 }
 pub fn fixture() -> anyhow::Result<()> {
     std::fs::create_dir_all("corpus/moth")?;
-    // corpus/moth/v1.moth through v15.moth are frozen migration fixtures;
+    // corpus/moth/v1.moth through v16.moth are frozen migration fixtures;
     // regenerating them with the current writer would erase that coverage.
     let mut bytes = Vec::new();
     board::initialize(&mut bytes)?;
@@ -297,6 +298,8 @@ pub fn fixture() -> anyhow::Result<()> {
         Default::default(),
     );
     let group_parent = inner.id;
+    let arrow_from = item.id;
+    let arrow_to = downloaded.id;
     scene.apply(Command::Insert(outer))?;
     scene.apply(Command::Insert(inner))?;
     scene.apply(Command::Insert(item))?;
@@ -354,6 +357,15 @@ pub fn fixture() -> anyhow::Result<()> {
         note.transform.note_font_size = 16.;
         scene.apply(Command::Insert(note))?;
     }
+    let arrow = moth_scene::Stroke::connector(
+        scene.get(arrow_from).context("fixture image")?,
+        scene.get(arrow_to).context("fixture linked image")?,
+        4.,
+        [23, 123, 223],
+        scene.top(),
+    )
+    .context("invalid fixture connector")?;
+    scene.apply(Command::Insert(arrow))?;
     let pdf = include_bytes!("../../corpus/pdf/rotated-vector.pdf");
     let offset = bytes.len() as u64;
     board::append(&mut bytes, offset, 1, pdf)?;
@@ -397,7 +409,7 @@ pub fn fixture() -> anyhow::Result<()> {
         board::PREVIEW,
         &board::encode_preview(&preview)?,
     )?;
-    std::fs::write("corpus/moth/v16.moth", bytes)?;
+    std::fs::write("corpus/moth/v17.moth", bytes)?;
     Ok(())
 }
 pub fn roundtrip(path: &Path) -> anyhow::Result<()> {

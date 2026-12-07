@@ -68,6 +68,10 @@ pub enum Icon {
     Marker,
     /// Straight annotation with an arrowhead.
     Arrow,
+    /// A link between two canvas items.
+    Connector,
+    /// Erase annotations.
+    Eraser,
 
     /// Return to the board catalog.
     Home,
@@ -362,6 +366,23 @@ pub fn paint(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
                 (3., 13.),
             ]);
             line(&[(2., 16.), (9., 16.)]);
+        }
+        Icon::Connector => {
+            line(&[(2., 12.), (6., 12.), (6., 16.), (2., 16.), (2., 12.)]);
+            line(&[(12., 2.), (16., 2.), (16., 6.), (12., 6.), (12., 2.)]);
+            line(&[(6., 14.), (9., 14.), (9., 4.), (12., 4.)]);
+        }
+        Icon::Eraser => {
+            line(&[
+                (2., 11.),
+                (10., 3.),
+                (16., 9.),
+                (10., 15.),
+                (6., 15.),
+                (2., 11.),
+            ]);
+            line(&[(6., 7.), (12., 13.)]);
+            line(&[(10., 15.), (16., 15.)]);
         }
         Icon::Arrow => {
             line(&[(3., 15.), (15., 3.), (15., 10.)]);

@@ -10,7 +10,7 @@ pub use composition::{Composition, Guide};
 mod note;
 pub use note::{NoteKind, NoteLine, NoteSpan, inline_spans, span};
 mod stroke;
-pub use stroke::{MAX_STROKE_POINTS, Stroke, StrokeStyle};
+pub use stroke::{ArrowAttachment, ConnectedStroke, MAX_STROKE_POINTS, Stroke, StrokeStyle};
 
 /// Identifies original bytes independently of a storage backend or GPU format.
 pub type BlobId = blake3::Hash;
@@ -40,6 +40,8 @@ pub enum Content {
     Gamut(Box<Gamut>),
     /// Vector annotation whose coordinates are local to its frame.
     Stroke(Stroke),
+    /// A stroke whose endpoints track two canvas items.
+    ConnectedStroke(Box<ConnectedStroke>),
 }
 /// Hue sectors of a [`Gamut`] coverage grid.
 pub const GAMUT_HUES: usize = 72;
@@ -580,14 +582,26 @@ impl Item {
     pub fn is_group(&self) -> bool {
         matches!(self.content, Content::Group(_))
     }
-    /// Other items this one points at, which must exist before it is inserted.
+    /// Other items this one points at, ordered before it when rebuilding a board.
     ///
     /// Every path that rebuilds a board (open, checkpoints, duplicate, import)
     /// orders inserts with [`insertion_order`], which reads this. A new kind that
     /// links items (connectors, attachments) adds its targets here and nowhere else.
     pub fn references(&self) -> impl Iterator<Item = Uuid> + '_ {
-        self.parent.into_iter()
+        self.parent.into_iter().chain(
+            self.connected_stroke()
+                .into_iter()
+                .flat_map(|arrow| arrow.attachment.targets),
+        )
     }
+
+    /// The frame available to an attached arrow. Containers and strokes are
+    /// excluded so derived frames cannot create dependency cycles.
+    pub fn connector_frame(&self) -> Option<(Rect, f32)> {
+        (self.blob().is_some() || self.note().is_some() || self.gamut().is_some())
+            .then_some((self.rect, self.transform.rotation))
+    }
+
     /// Maps a world point back to original image coordinates, rejecting clipped or empty space.
     pub fn source_uv(&self, point: [f32; 2], dimensions: [u32; 2]) -> Option<[f32; 2]> {
         if dimensions.contains(&0) || !self.rect.contains_rotated(self.transform.rotation, point) {
@@ -683,6 +697,15 @@ impl Item {
     pub fn stroke(&self) -> Option<&Stroke> {
         match &self.content {
             Content::Stroke(stroke) => Some(stroke),
+            Content::ConnectedStroke(arrow) => Some(&arrow.stroke),
+            _ => None,
+        }
+    }
+
+    /// The endpoint metadata of an attached arrow, if the item is one.
+    pub fn connected_stroke(&self) -> Option<&ConnectedStroke> {
+        match &self.content {
+            Content::ConnectedStroke(arrow) => Some(arrow),
             _ => None,
         }
     }
@@ -811,11 +834,13 @@ pub struct Scene {
     rests: HashMap<Uuid, Rect>,
     /// Union of the members' footprints, without padding; absent for empty groups.
     hulls: HashMap<Uuid, Hull>,
+    /// Live arrows indexed by each target, even while a deleted target is absent.
+    connectors: HashMap<Uuid, BTreeSet<Uuid>>,
 }
 /// Orders items so each comes after the items it [references](Item::references)
 /// within the set, keeping the given order otherwise: callers pre-sort by file
 /// offset or stacking and only dependents move later. References outside the set
-/// are left to the scene, which rejects an insert whose target is missing.
+/// are resolved by the scene on insertion.
 pub fn insertion_order<T>(items: Vec<T>, item: impl Fn(&T) -> &Item) -> Vec<T> {
     let index: HashMap<Uuid, usize> = items
         .iter()
@@ -923,7 +948,7 @@ impl Scene {
     /// The only mutable entry point for board content.
     pub fn apply(&mut self, command: Command) -> Result<Command, SceneError> {
         match command {
-            Command::Insert(item) => {
+            Command::Insert(mut item) => {
                 if !item.rect.valid()
                     || !item.transform.valid()
                     || ((item.transform.image_mark != ImageMark::None
@@ -963,6 +988,21 @@ impl Scene {
                 {
                     return Err(SceneError::Invalid);
                 }
+                if let Content::ConnectedStroke(arrow) = &mut item.content {
+                    let attachment = arrow.attachment;
+                    if !attachment.valid() || attachment.targets.contains(&item.id) {
+                        return Err(SceneError::Invalid);
+                    }
+                    let (rect, stroke) =
+                        self.resolve_connector(arrow).ok_or(SceneError::Invalid)?;
+                    item.rect = rect;
+                    arrow.stroke = stroke;
+                    item.transform.rotation = 0.;
+                    item.transform.flip = [false; 2];
+                    for target in attachment.targets {
+                        self.connectors.entry(target).or_default().insert(item.id);
+                    }
+                }
                 let inverse = Command::Remove(item.id);
                 let (id, parent) = (item.id, item.parent);
                 if item.is_group() {
@@ -976,6 +1016,7 @@ impl Scene {
                 if let Some(parent) = parent {
                     self.join(id, parent, footprint);
                 }
+                self.refresh_connectors(id);
                 Ok(inverse)
             }
             Command::Remove(id) => {
@@ -995,6 +1036,17 @@ impl Scene {
                 if let Some(rest) = self.rests.remove(&id) {
                     item.rect = rest;
                 }
+                if let Some(arrow) = item.connected_stroke() {
+                    for target in arrow.attachment.targets {
+                        if let Some(arrows) = self.connectors.get_mut(&target) {
+                            arrows.remove(&id);
+                            if arrows.is_empty() {
+                                self.connectors.remove(&target);
+                            }
+                        }
+                    }
+                }
+                self.refresh_connectors(id);
                 Ok(Command::Insert(item))
             }
             Command::SetRect { id, rect } => {
@@ -1014,10 +1066,13 @@ impl Scene {
                     return Ok(Command::SetRect { id, rect: old });
                 }
                 let old = item.rect;
-                self.edit(id, |item| item.rect = rect);
+                if item.connected_stroke().is_none() {
+                    self.edit(id, |item| item.rect = rect);
+                    self.refresh_connectors(id);
+                }
                 Ok(Command::SetRect { id, rect: old })
             }
-            Command::SetTransform { id, transform } => {
+            Command::SetTransform { id, mut transform } => {
                 if !transform.valid() {
                     return Err(SceneError::Invalid);
                 }
@@ -1030,9 +1085,14 @@ impl Scene {
                     return Err(SceneError::Invalid);
                 }
                 let old = item.transform;
+                if item.connected_stroke().is_some() {
+                    transform.rotation = 0.;
+                    transform.flip = [false; 2];
+                }
                 // Only rotation changes the indexed footprint; content gestures skip the tree.
                 if old.rotation != transform.rotation {
                     self.edit(id, |item| item.transform = transform);
+                    self.refresh_connectors(id);
                 } else if let Some(item) = self.items.get_mut(&id) {
                     item.transform = transform;
                 }
@@ -1094,6 +1154,36 @@ impl Scene {
             }
         }
     }
+    fn resolve_connector(&self, arrow: &ConnectedStroke) -> Option<(Rect, Stroke)> {
+        arrow.resolved(|id| self.get(id)?.connector_frame())
+    }
+
+    fn refresh_connectors(&mut self, target: Uuid) {
+        let Some(arrows) = self.connectors.get(&target) else {
+            return;
+        };
+        let arrows: Vec<_> = arrows.iter().copied().collect();
+        for id in arrows {
+            if let Some((rect, stroke)) = self
+                .get(id)
+                .and_then(Item::connected_stroke)
+                .and_then(|arrow| self.resolve_connector(arrow))
+            {
+                self.edit(id, |item| {
+                    if let Content::ConnectedStroke(arrow) = &mut item.content {
+                        item.rect = rect;
+                        arrow.stroke = stroke;
+                    }
+                });
+            }
+        }
+    }
+
+    /// The attached arrows that may change when a target moves or is resized.
+    pub fn connectors_to(&self, target: Uuid) -> impl Iterator<Item = Uuid> + '_ {
+        self.connectors.get(&target).into_iter().flatten().copied()
+    }
+
     /// Nesting level of a group counted from the board (a top-level group is 1).
     /// Fails when `group` is missing or not a group.
     fn depth(&self, group: Uuid) -> Result<usize, SceneError> {

@@ -2,6 +2,16 @@
 //! Changing items: clipboard and history, notes, delete and duplicate,
 //! transforms, crop, stacking order, nudging and image smoothing.
 use super::*;
+fn selected_link_target(board: &Document) -> Option<Uuid> {
+    super::super::selection::single_group(&board.scene, &board.selection).or_else(|| {
+        if board.selection.len() != 1 {
+            return None;
+        }
+        let id = *board.selection.iter().next()?;
+        board.scene.get(id).map(|item| item.id)
+    })
+}
+
 impl App {
     /// Whether an action of this area is available once its [`Gate`] is passed.
     pub(super) fn edit_enabled(&self, action: Action) -> bool {
@@ -29,6 +39,7 @@ impl App {
                             .is_some_and(|item| item.blob().is_some())
                     })
             }
+            CopyItemLink => selected_link_target(&self.workspace.board).is_some(),
             EditNote => {
                 self.workspace.board.idle()
                     && !self.workspace.board.locked
@@ -136,6 +147,13 @@ impl App {
             SaveNoteDraft => Intent::CommitNote,
             CancelNoteDraft => {
                 self.editing = None;
+                return None;
+            }
+            CopyItemLink => {
+                let id = selected_link_target(&self.workspace.board)?;
+                self.shell
+                    .context()
+                    .copy_text(super::super::canvas::item_link(id));
                 return None;
             }
             EditNote => {

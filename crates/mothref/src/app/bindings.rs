@@ -248,6 +248,9 @@ actions! {
     DrawPen, DrawPen, "", Some(moth_ui::icons::Icon::Pen);
     DrawMarker, DrawMarker, "", Some(moth_ui::icons::Icon::Marker);
     DrawArrow, DrawArrow, "", Some(moth_ui::icons::Icon::Arrow);
+    DrawConnector, DrawConnector, "", Some(Icon::Connector);
+    EraseStroke, EraseStroke, "", Some(Icon::Eraser);
+    CopyItemLink, CopyItemLink, "", None;
     NoteClearFormatting, NoteClearFormatting, "", None;
 
 }

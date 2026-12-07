@@ -53,7 +53,7 @@ explicit ids. Angles are radians; points/rectangles use comma-separated numbers.
 | `add BOARD [IMAGE ...]` | Add local images; `--at x,y` is available for one image; `--group-origin` groups them by source folder |
 | `add BOARD --url URL` | Explicit HTTP(S) image download; optional `--at x,y` |
 | `note BOARD TEXT` | Add a note, borderless label or list with `--kind note\|label\|list` and `--note-color 0..7`. Optional `--at x,y` |
-| `stroke BOARD` | Draw a vector stroke from repeated `--point x,y`. Optional `--style pen\|marker\|arrow`, `--width N`, `--color 0xRRGGBB` |
+| `stroke BOARD` | Draw a vector stroke from repeated `--point x,y`, or attach an arrow with `--style arrow --from UUID --to UUID`. Optional `--width N` and `--color 0xRRGGBB` |
 | `info BOARD` | Inspect state; `--offset 0 --limit 1000` (page size capped at 1000) |
 | `check BOARD` | Read native integrity/recovery status; recovered/torn files fail; saving the board, in place or to a new file, removes a torn tail after its originals |
 | `arrange BOARD` | `--mode horizontal\|vertical\|grid\|optimal` (default grid), `--gap N`, `--order z\|name\|time\|path`, optional `--count N`, `--id ...`; alias `layout` |
@@ -313,3 +313,17 @@ For an explicit native edit use `snap-grid BOARD --id UUID --step 100` or JSON
 `{"op":"snap-grid","ids":["UUID"],"step":100}`. The first z-sorted selected
 item/group supplies the anchor; omitted ids operate on the whole board. The GUI
 toggle changes a local preference, so it is GUI-only in the action catalog.
+
+## Attached arrows and item links
+
+Use `mothref stroke BOARD --style arrow --from SOURCE_UUID --to TARGET_UUID`
+or `{"op":"stroke","style":"arrow","from":"SOURCE_UUID","to":"TARGET_UUID"}`
+to attach an arrow to two frames. Use `info` to find their IDs and read back
+the arrow's `content.targets`. The arrow follows the items as they move.
+Use `delete BOARD --id UUID` to remove a stroke by ID, as the GUI eraser
+does when it crosses an annotation.
+
+To link to an item from a note, include `mothref://item/UUID` on its own
+line in the note text. To provide a label, use
+`[Detail](mothref://item/UUID)`. The MothRef canvas opens the link on the
+current board when it is clicked.
