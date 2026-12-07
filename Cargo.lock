@@ -2378,6 +2378,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "moth-web"
+version = "0.3.0-alpha.6"
+dependencies = [
+ "moth-format",
+ "moth-scene",
+ "serde_json",
+ "uuid",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "mothref"
 version = "0.3.0-alpha.6"
 dependencies = [

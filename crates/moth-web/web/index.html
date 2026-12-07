@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>MothRef Web</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="toolbar">
+    <strong>MothRef <span>Web</span></strong>
+    <p id="file-name">No board open</p>
+    <div class="actions">
+      <button id="sample" type="button">Example board</button>
+      <button id="open" class="primary" type="button">Open .moth</button>
+      <input id="file" type="file" accept=".moth" hidden>
+    </div>
+  </header>
+  <main id="viewer">
+    <canvas id="board" aria-label="Reference board" tabindex="0"></canvas>
+    <div id="empty" class="empty">
+      <h1>Open a reference board</h1>
+      <p>Drop a .moth file here or choose one from your device.</p>
+    </div>
+    <div class="zoom" aria-label="Board view controls">
+      <button id="out" type="button" aria-label="Zoom out" disabled>−</button>
+      <output id="zoom">100%</output>
+      <button id="in" type="button" aria-label="Zoom in" disabled>+</button>
+      <button id="fit" type="button" disabled>Fit board</button>
+    </div>
+  </main>
+  <footer>
+    <p id="status" role="status">Read-only preview · Files stay on this device</p>
+    <span class="help">Drag to pan · Scroll to zoom</span>
+  </footer>
+</body>
+</html>
