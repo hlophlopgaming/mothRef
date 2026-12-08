@@ -1846,6 +1846,27 @@ mod tests {
     }
 
     #[test]
+    fn marker_tap_round_trips_as_a_round_stroke() {
+        let point = [10., -15.];
+        let dot = Stroke::dot(
+            point,
+            moth_scene::StrokeStyle::Marker,
+            12.,
+            [23, 45, 67],
+            None,
+        )
+        .unwrap();
+        let data = encode(&Command::Insert(dot.clone()));
+        let Command::Insert(decoded) = decode(&data).unwrap() else {
+            panic!("expected a stroke insert");
+        };
+        assert_eq!(decoded, dot);
+        assert_eq!(decoded.stroke().unwrap().dot_center(), Some([0.5; 2]));
+        assert!(decoded.hits(point, 0.));
+        assert!(!decoded.hits([17., -15.], 0.));
+    }
+
+    #[test]
     fn attached_arrow_survives_checkpoint_and_truncation() {
         let (mut bytes, previous) = base();
         let mut scene = read(&mut Cursor::new(&bytes)).unwrap().scene;

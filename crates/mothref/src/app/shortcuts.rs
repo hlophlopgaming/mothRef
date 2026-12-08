@@ -531,6 +531,7 @@ mod tests {
         let mut state = Shortcuts::default();
         let enabled = vec![true; ACTIONS.len()];
         state.feedback(Action::Next, std::time::Instant::now());
+        let mut settings = super::super::settings::Settings::default();
         for _ in 0..3 {
             ctx.run_ui(
                 egui::RawInput {
@@ -543,9 +544,12 @@ mod tests {
                         viewport,
                         &enabled,
                         &state.registry,
-                        1.,
-                        super::super::gesture::Tool::Select,
-                        false,
+                        super::super::surfaces::ToolbarView {
+                            zoom: 1.,
+                            tool: super::super::gesture::Tool::Select,
+                            writing: false,
+                        },
+                        &mut settings,
                     );
                     state.toast(ui.ctx(), true, true);
                 },

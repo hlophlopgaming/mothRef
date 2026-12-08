@@ -32,6 +32,15 @@ impl Tool {
         matches!(self, Self::Draw(_) | Self::Connect | Self::Erase)
     }
 
+    /// The brush whose size and ink the toolbar can adjust.
+    pub(super) fn annotation_style(self) -> Option<StrokeStyle> {
+        match self {
+            Self::Draw(style) => Some(style),
+            Self::Connect => Some(StrokeStyle::Arrow),
+            _ => None,
+        }
+    }
+
     /// One-shot tools fall back to selection after their click.
     pub(super) fn picks(self) -> bool {
         matches!(self, Tool::PickColor | Tool::PickInfo)
@@ -49,6 +58,12 @@ pub(super) struct Press {
     pub(super) anchor: [f32; 2],
 }
 
+/// Radius of the eraser's visible and hittable tip in screen points.
+pub(super) const ERASER_RADIUS: f32 = 6.;
+
+// Each rounded corner contributes at most three stored points.
+const MAX_FREEHAND_SAMPLES: usize = (MAX_STROKE_POINTS - 2) / 3 + 2;
+
 pub(super) struct Drawing {
     pub owner: (Kind, u64),
     pub style: StrokeStyle,
@@ -57,10 +72,12 @@ pub(super) struct Drawing {
     pub color: [u8; 3],
     pub points: Vec<[f32; 2]>,
     pub spacing: f32,
+    pub tip: [f32; 2],
 }
 
 impl Drawing {
     pub fn sample(&mut self, point: [f32; 2], final_point: bool) {
+        self.tip = point;
         let Some(last) = self.points.last().copied() else {
             return;
         };
@@ -71,7 +88,7 @@ impl Drawing {
         if self.style == StrokeStyle::Arrow && self.points.len() == 2 {
             self.points[1] = point;
         } else {
-            if self.points.len() == MAX_STROKE_POINTS {
+            if self.points.len() == MAX_FREEHAND_SAMPLES {
                 // Keep the whole gesture even when a high-rate pen exceeds the budget.
                 let mut i = 0;
                 self.points.retain(|_| {
@@ -88,21 +105,78 @@ impl Drawing {
     pub fn item(&self, board: &super::Document, preview: bool) -> Option<moth_scene::Item> {
         if let Some(from) = self.from {
             let arrow = board.scene.get(from).and_then(|item| {
-                let to = connector_target(board, *self.points.last()?, Some(from))?;
+                let to = connector_target(board, self.tip, Some(from))?;
                 Stroke::connector(item, to, self.width, self.color, board.scene.top())
             });
             if arrow.is_some() || !preview {
                 return arrow;
             }
         }
-        Stroke::item(
-            self.points.clone(),
-            self.style,
-            self.width,
-            self.color,
-            board.scene.top(),
-        )
+        let top = board.scene.top();
+        let start = *self.points.first()?;
+        if self.style == StrokeStyle::Arrow {
+            return Stroke::item(
+                vec![start, self.tip],
+                self.style,
+                self.width,
+                self.color,
+                top,
+            );
+        }
+        let path = self.freehand_path();
+        if path.len() == 1 {
+            Stroke::dot(start, self.style, self.width, self.color, top)
+        } else {
+            Stroke::item(path, self.style, self.width, self.color, top)
+        }
     }
+
+    /// Paint and commit the same curve. The live tip follows every motion event,
+    /// even when the movement is too small to keep as a permanent sample.
+    pub(super) fn freehand_path(&self) -> Vec<[f32; 2]> {
+        let mut points = self.points.clone();
+        if points.last() != Some(&self.tip) {
+            if points.len() == MAX_FREEHAND_SAMPLES {
+                points.pop();
+            }
+            points.push(self.tip);
+        }
+        smooth_freehand(points)
+    }
+}
+
+/// Soften gentle changes in direction while retaining deliberate corners and exact endpoints.
+fn smooth_freehand(points: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
+    if points.len() < 3 {
+        return points;
+    }
+    let mut path = Vec::with_capacity((points.len() - 2) * 3 + 2);
+    path.push(points[0]);
+    for triple in points.windows(3) {
+        let [a, b, c] = [triple[0], triple[1], triple[2]];
+        let incoming = [b[0] - a[0], b[1] - a[1]];
+        let outgoing = [c[0] - b[0], c[1] - b[1]];
+        let dot = incoming[0] * outgoing[0] + incoming[1] * outgoing[1];
+        let lengths = incoming[0].hypot(incoming[1]) * outgoing[0].hypot(outgoing[1]);
+        if dot > lengths * 0.6 {
+            // Trim only a quarter of each adjacent segment so two neighboring
+            // corners never overlap. The original turn is the quadratic control.
+            let start = [b[0] - incoming[0] * 0.25, b[1] - incoming[1] * 0.25];
+            let end = [b[0] + outgoing[0] * 0.25, b[1] + outgoing[1] * 0.25];
+            path.extend([
+                start,
+                [
+                    b[0] * 0.5 + (start[0] + end[0]) * 0.25,
+                    b[1] * 0.5 + (start[1] + end[1]) * 0.25,
+                ],
+                end,
+            ]);
+        } else {
+            path.push(b);
+        }
+    }
+    path.push(points[points.len() - 1]);
+    path
 }
 
 /// Picks an eligible canvas item from the actual (possibly rotated) frame.
@@ -141,7 +215,7 @@ impl Erasing {
         let camera = board.view.camera;
         let delta = [position[0] - self.last[0], position[1] - self.last[1]];
         let steps = (delta[0].hypot(delta[1]) / 4.).ceil().clamp(1., 512.) as u32;
-        let radius = 6. / camera.zoom;
+        let radius = ERASER_RADIUS / camera.zoom;
         for index in 1..=steps {
             let t = index as f32 / steps as f32;
             let screen = [self.last[0] + t * delta[0], self.last[1] + t * delta[1]];
@@ -275,6 +349,40 @@ pub(super) struct Settling {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn freehand_preview_tracks_subsample_motion_before_release() {
+        let start = [20., 30.];
+        let mut drawing = Drawing {
+            owner: (Kind::Mouse, 0),
+            style: StrokeStyle::Pen,
+            from: None,
+            width: 4.,
+            color: [30, 80, 140],
+            points: vec![start],
+            spacing: 1.5,
+            tip: start,
+        };
+        let tip = [20.5, 30.];
+        drawing.sample(tip, false);
+        assert_eq!(drawing.points, vec![start]);
+        let live = drawing.freehand_path();
+        assert_eq!(live, vec![start, tip]);
+        drawing.sample(tip, true);
+        assert_eq!(drawing.freehand_path(), live);
+    }
+
+    #[test]
+    fn freehand_softens_bends_without_rounding_a_sharp_corner() {
+        let path = vec![[0., 0.], [8., 1.], [16., 0.], [16., 8.]];
+        let smooth = smooth_freehand(path.clone());
+        assert_eq!(smooth.first(), path.first());
+        assert_eq!(smooth.last(), path.last());
+        assert!(smooth.contains(&path[2]));
+        assert!(!smooth.contains(&path[1]));
+        let samples = (0..MAX_FREEHAND_SAMPLES).map(|i| [i as f32, 0.]).collect();
+        assert!(smooth_freehand(samples).len() <= MAX_STROKE_POINTS);
+    }
 
     fn press() -> Press {
         Press {

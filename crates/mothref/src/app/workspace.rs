@@ -714,6 +714,9 @@ impl Workspace {
             );
             if finishes {
                 self.board.intake.in_flight = self.board.intake.in_flight.saturating_sub(1);
+                if self.board.intake.in_flight == 0 {
+                    self.board.intake.annotation_preview = None;
+                }
             }
             // A new board starts without the old one's motion; its own may begin now.
             let fresh = match &done {

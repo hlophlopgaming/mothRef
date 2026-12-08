@@ -1770,17 +1770,16 @@ impl App {
                     return;
                 }
                 self.camera_motion.stop();
-                let color = self.settings.annotation_color.unwrap_or_else(|| {
-                    moth_ui::theme::annotation_color(style == moth_scene::StrokeStyle::Marker)
-                });
+                let color = self.settings.annotation_rgb(style);
                 self.gesture = Gesture::Draw(Drawing {
                     owner: (p.kind, p.id),
                     style,
                     from,
-                    width: style.width() * self.settings.annotation_size / (100. * zoom),
+                    width: self.settings.annotation_width(style) / zoom,
                     color,
                     points: vec![point],
                     spacing: 1.5 / zoom,
+                    tip: point,
                 });
             }
             Phase::Move => {
@@ -1797,8 +1796,15 @@ impl App {
                     drawing.sample(point, true);
                     if let Some(mut item) = drawing.item(board, false) {
                         item.parent = board.entered;
-                        self.workspace
-                            .persist_batch(vec![(Command::Insert(item), None)]);
+                        if self
+                            .workspace
+                            .try_persist(moth_platform::boards::Request::ApplyBatch(vec![(
+                                Command::Insert(item.clone()),
+                                None,
+                            )]))
+                        {
+                            self.workspace.board.intake.annotation_preview = Some(item);
+                        }
                     }
                 }
             }

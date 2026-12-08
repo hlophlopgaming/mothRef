@@ -23,6 +23,11 @@ impl StrokeStyle {
             Self::Marker => 18.,
         }
     }
+
+    /// The marker lets the reference show through the ink.
+    pub fn opacity(self) -> f32 {
+        if self == Self::Marker { 0.35 } else { 1. }
+    }
 }
 
 /// Endpoints of an arrow attached to two items. Missing items use the original
@@ -109,12 +114,42 @@ impl Stroke {
         above: Option<&FractionalIndex>,
     ) -> Option<Item> {
         let (rect, stroke) = Self::geometry(input, style, width, color)?;
+        Some(Self::annotation(rect, stroke, style, above))
+    }
+
+    /// A tap with a pen or marker is a round mark, stored as a zero-length path.
+    pub fn dot(
+        point: [f32; 2],
+        style: StrokeStyle,
+        width: f32,
+        color: [u8; 3],
+        above: Option<&FractionalIndex>,
+    ) -> Option<Item> {
+        if style == StrokeStyle::Arrow {
+            return None;
+        }
+        let (rect, stroke) = Self::dot_geometry(point, width, color)?;
+        Some(Self::annotation(rect, stroke, style, above))
+    }
+
+    /// Where a zero-length stroke paints its round mark, in frame coordinates.
+    pub fn dot_center(&self) -> Option<[f32; 2]> {
+        self.points
+            .first()
+            .copied()
+            .filter(|first| self.points.iter().all(|point| point == first))
+    }
+
+    fn annotation(
+        rect: Rect,
+        stroke: Self,
+        style: StrokeStyle,
+        above: Option<&FractionalIndex>,
+    ) -> Item {
         let mut item = Item::text("", rect, above);
         item.content = Content::Stroke(stroke);
-        if style == StrokeStyle::Marker {
-            item.transform.opacity = 0.35;
-        }
-        Some(item)
+        item.transform.opacity = style.opacity();
+        item
     }
 
     /// Attaches an arrow to the facing edges of two item frames.
@@ -149,23 +184,7 @@ impl Stroke {
         let length = (points[1][0] - points[0][0]).hypot(points[1][1] - points[0][1]);
         if length == 0. {
             // The facing edges meet; leave a point until they separate.
-            let half = width / 2.;
-            let rect = Rect {
-                x: points[0][0] - half,
-                y: points[0][1] - half,
-                width,
-                height: width,
-            };
-            rect.valid().then(|| {
-                (
-                    rect,
-                    Self {
-                        points: vec![[0.5, 0.5]; 2],
-                        width: 1.,
-                        color,
-                    },
-                )
-            })
+            Self::dot_geometry(points[0], width, color)
         } else {
             Self::geometry(
                 points.to_vec(),
@@ -174,6 +193,26 @@ impl Stroke {
                 color,
             )
         }
+    }
+
+    fn dot_geometry(point: [f32; 2], width: f32, color: [u8; 3]) -> Option<(Rect, Self)> {
+        let half = width / 2.;
+        let rect = Rect {
+            x: point[0] - half,
+            y: point[1] - half,
+            width,
+            height: width,
+        };
+        rect.valid().then(|| {
+            (
+                rect,
+                Self {
+                    points: vec![[0.5, 0.5]; 2],
+                    width: 1.,
+                    color,
+                },
+            )
+        })
     }
 
     fn geometry(
