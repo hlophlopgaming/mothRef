@@ -102,7 +102,7 @@ pub(super) struct Document {
 pub(super) struct Intake {
     pub(super) in_flight: usize,
     /// Ink stays visible between release and the durable journal acknowledgement.
-    pub(super) annotation_preview: Option<Item>,
+    pub(super) pending_ink: std::collections::VecDeque<Item>,
     /// Fit this layout only after its journal batch is acknowledged.
     pub(super) layout_fit: Option<HashSet<Uuid>>,
     pub(super) loading: bool,
@@ -745,8 +745,18 @@ impl Document {
     }
 
     pub(super) fn idle(&self) -> bool {
+        self.intake.in_flight == 0 && self.intake_clear()
+    }
+
+    /// Another stroke may start while only previous strokes await the journal.
+    pub(super) fn accepts_ink(&self) -> bool {
+        !self.intake.loading
+            && self.intake.in_flight == self.intake.pending_ink.len()
+            && self.intake_clear()
+    }
+
+    fn intake_clear(&self) -> bool {
         self.intake.pasting == 0
-            && self.intake.in_flight == 0
             && self.intake.pending.is_empty()
             && self.intake.waiting.is_empty()
             && self.intake.reducing.is_empty()
@@ -1167,6 +1177,85 @@ mod tests {
             std::fs::remove_dir_all(root).unwrap();
         }
     }
+    #[test]
+    fn consecutive_strokes_remain_drawable_before_the_first_journal_reply() {
+        use moth_platform::boards::Completion;
+        let root = std::env::temp_dir().join(format!("mothref-pending-ink-{}", Uuid::now_v7()));
+        let board = Document::with_storage(
+            Arc::new(moth_platform::DesktopStorage::in_directory(root.clone())),
+            Arc::new(|| {}),
+            false,
+        )
+        .unwrap();
+        let mut workspace = workspace::Workspace::new(board, Arc::new(|| {}));
+        // Hold the replies so this exercises the slow-disk path on any machine.
+        let (send, _requests) = crossbeam_channel::bounded(2);
+        let (replies, receive) = crossbeam_channel::bounded(2);
+        workspace.board.boards.requests = send;
+        workspace.board.boards.results = receive;
+        let drawing = gesture::Drawing {
+            owner: (moth_platform::input::Kind::Mouse, 0),
+            style: moth_scene::StrokeStyle::Pen,
+            from: None,
+            width: 4.,
+            color: [0; 3],
+            points: vec![[0., 0.]],
+            spacing: 1.,
+            tip: [10., 0.],
+        };
+        let first = drawing.item(&workspace.board, false).unwrap();
+        workspace.persist_ink(first.clone());
+        assert!(!workspace.board.idle());
+        assert!(workspace.board.accepts_ink());
+        let second = drawing.item(&workspace.board, false).unwrap();
+        assert!(first.z < second.z);
+        workspace.persist_ink(second.clone());
+        // A full transport refuses an extra stroke without leaving a phantom preview.
+        workspace.persist_ink(drawing.item(&workspace.board, false).unwrap());
+        assert_eq!(workspace.board.intake.pending_ink.len(), 2);
+        assert!(workspace.board.scene.is_empty());
+
+        let pump = |workspace: &mut workspace::Workspace| {
+            workspace.pump(workspace::Pump {
+                format: moth_io::ImageFormat::default(),
+                cursor: None,
+                fallback: [0.; 2],
+                upload: &mut |_| {},
+                events: Vec::new(),
+            });
+        };
+        replies
+            .send(Completion::AppliedBatch(
+                vec![Command::Insert(first.clone())],
+                vec![],
+            ))
+            .unwrap();
+        pump(&mut workspace);
+        assert!(workspace.board.scene.get(first.id).is_some());
+        assert!(
+            workspace
+                .board
+                .motion
+                .get(first.id, Instant::now())
+                .is_none()
+        );
+        assert_eq!(
+            workspace.board.intake.pending_ink.front().unwrap().id,
+            second.id
+        );
+        replies
+            .send(Completion::Failed("disk full".into()))
+            .unwrap();
+        pump(&mut workspace);
+        assert!(workspace.board.idle());
+        assert!(workspace.board.intake.pending_ink.is_empty());
+        assert!(workspace.board.scene.get(second.id).is_none());
+        workspace.board.boards.finish().unwrap();
+        if root.exists() {
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
     #[test]
     fn refused_layout_and_batch_end_preserve_the_intake_for_retry() {
         use moth_platform::boards::Request;

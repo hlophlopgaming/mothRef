@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Draw consecutive strokes while earlier strokes are being written to disk. Released ink stays visible at its final size throughout.
+
 - Pen and marker strokes follow the pointer while drawing, preserve deliberate corners, and leave a round mark on a tap. The bottom toolbar shows the current ink color and thickness. The eraser shows its reach, and attached arrows highlight their target.
 - Drag with the right mouse button to pan. A short right-click still opens the canvas context menu.
 - Choose **Connect items** in the bottom toolbar and drag between two images, PDF pages, notes or color gamut cards. The arrow follows the target frames when they move, resize or rotate. Boards save as schema 17.

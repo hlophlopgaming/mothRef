@@ -1758,9 +1758,8 @@ impl App {
                     }
                     _ => return,
                 };
-                if !board.idle()
+                if !board.accepts_ink()
                     || board.locked
-                    || board.intake.loading
                     || self.editing.is_some()
                     || self.tools.blocked()
                     || self.settings_window.open
@@ -1789,22 +1788,14 @@ impl App {
             }
             Phase::Up => {
                 if let Gesture::Draw(mut drawing) = std::mem::take(&mut self.gesture)
-                    && board.idle()
+                    && board.accepts_ink()
                     && !board.locked
                     && (drawing.from.is_none() || drop_on_canvas)
                 {
                     drawing.sample(point, true);
                     if let Some(mut item) = drawing.item(board, false) {
                         item.parent = board.entered;
-                        if self
-                            .workspace
-                            .try_persist(moth_platform::boards::Request::ApplyBatch(vec![(
-                                Command::Insert(item.clone()),
-                                None,
-                            )]))
-                        {
-                            self.workspace.board.intake.annotation_preview = Some(item);
-                        }
+                        self.workspace.persist_ink(item);
                     }
                 }
             }
