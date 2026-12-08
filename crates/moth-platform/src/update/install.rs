@@ -339,8 +339,7 @@ fn apply(directory: &Path, state: &Path) -> io::Result<()> {
         }
         // A bundle exchange retains the original under the staged bundle's path.
         if plan.kind != Kind::MacBundle {
-            fs::copy(&plan.target, &previous)?;
-            File::open(&previous)?.sync_all()?;
+            backup_executable(&plan.target, &previous)?;
         }
         attempted = true;
         replace(&plan)?;
@@ -364,6 +363,17 @@ fn apply(directory: &Path, state: &Path) -> io::Result<()> {
     let result = fs::remove_dir_all(directory);
     drop(lock);
     result
+}
+
+fn backup_executable(target: &Path, previous: &Path) -> io::Result<()> {
+    fs::copy(target, previous)?;
+    // FlushFileBuffers requires a writable handle on Windows. On Unix the
+    // copied executable may have read/execute permissions only.
+    File::options()
+        .read(true)
+        .write(cfg!(windows))
+        .open(previous)?
+        .sync_all()
 }
 
 fn lock_file(path: &Path) -> io::Result<File> {
@@ -632,4 +642,15 @@ mod tests {
         assert!(monitor(&mut started, stage.path(), Some("2.0.0")).is_ok());
         started.wait().unwrap();
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn windows_updater_can_flush_the_rollback_copy() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("mothref.exe");
+    let previous = directory.path().join("previous");
+    fs::write(&target, b"installed version").unwrap();
+    backup_executable(&target, &previous).unwrap();
+    assert_eq!(fs::read(previous).unwrap(), b"installed version");
 }

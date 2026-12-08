@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix Windows updates failing while preparing the rollback copy of the installed executable.
+
 - Draw consecutive strokes while earlier strokes are being written to disk. Released ink stays visible at its final size throughout.
 
 - Pen and marker strokes follow the pointer while drawing, preserve deliberate corners, and leave a round mark on a tap. The bottom toolbar shows the current ink color and thickness. The eraser shows its reach, and attached arrows highlight their target.
