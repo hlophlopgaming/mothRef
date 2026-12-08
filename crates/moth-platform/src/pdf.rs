@@ -200,7 +200,7 @@ impl Document {
         if index as usize >= self.pages.len() || side == 0 || side > MAX_BITMAP_SIDE {
             return Err(invalid("Invalid PDF render request"));
         }
-        self.cancel.set(cancel);
+        self.cancel.set(cancel.clone());
         let mut request = [0; 18];
         request[..4].copy_from_slice(&index.to_le_bytes());
         request[4..6].copy_from_slice(&side.to_le_bytes());
@@ -228,6 +228,11 @@ impl Document {
         self.output.read_exact(&mut bytes)?;
         self.signal(Watch::Idle)?;
         self.cancel.set(None);
+        // A fast render can finish between two watchdog polls. Discard its
+        // result if the caller cancelled while the worker was rendering.
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         Ok(moth_io::Mip {
             width: u32::from(width),
             height: u32::from(height),
