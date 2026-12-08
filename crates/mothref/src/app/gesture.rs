@@ -103,16 +103,21 @@ impl Drawing {
     }
 
     pub fn item(&self, board: &super::Document, preview: bool) -> Option<moth_scene::Item> {
+        let top = board
+            .intake
+            .pending_ink
+            .back()
+            .map(|item| &item.z)
+            .or_else(|| board.scene.top());
         if let Some(from) = self.from {
             let arrow = board.scene.get(from).and_then(|item| {
                 let to = connector_target(board, self.tip, Some(from))?;
-                Stroke::connector(item, to, self.width, self.color, board.scene.top())
+                Stroke::connector(item, to, self.width, self.color, top)
             });
             if arrow.is_some() || !preview {
                 return arrow;
             }
         }
-        let top = board.scene.top();
         let start = *self.points.first()?;
         if self.style == StrokeStyle::Arrow {
             return Stroke::item(

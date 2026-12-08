@@ -318,6 +318,15 @@ impl Workspace {
     pub(super) fn persist(&mut self, request: moth_platform::boards::Request) {
         self.try_persist(request);
     }
+    /// Keep each accepted stroke visible until its own journal reply arrives.
+    pub(super) fn persist_ink(&mut self, item: Item) {
+        if self.try_persist(moth_platform::boards::Request::ApplyBatch(vec![(
+            Command::Insert(item.clone()),
+            None,
+        )])) {
+            self.board.intake.pending_ink.push_back(item);
+        }
+    }
     pub(super) fn try_persist(&mut self, request: moth_platform::boards::Request) -> bool {
         use moth_platform::boards::Request;
         if self.board.intake.loading
@@ -712,11 +721,17 @@ impl Workspace {
                     | Completion::Preferences(_)
                     | Completion::Settings(_)
             );
+            let mut confirmed_ink = None;
             if finishes {
                 self.board.intake.in_flight = self.board.intake.in_flight.saturating_sub(1);
-                if self.board.intake.in_flight == 0 {
-                    self.board.intake.annotation_preview = None;
-                }
+                // Ink can only be queued behind other ink, so its replies form a
+                // FIFO prefix. Progress messages above never consume a preview.
+                confirmed_ink = self
+                    .board
+                    .intake
+                    .pending_ink
+                    .pop_front()
+                    .map(|item| item.id);
             }
             // A new board starts without the old one's motion; its own may begin now.
             let fresh = match &done {
@@ -756,6 +771,9 @@ impl Workspace {
                     batch,
                     errors,
                 } => {
+                    if let Some(id) = confirmed_ink {
+                        self.board.motion.remove(id);
+                    }
                     self.board.notify_errors(errors);
                     if batch {
                         if !inserted.is_empty() {

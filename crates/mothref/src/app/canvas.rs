@@ -49,9 +49,7 @@ pub(super) fn canvas(ui: &mut egui::Ui, mut c: Canvas<'_>) -> Vec<Intent> {
             let (hover_id, fade, hot) = hover(ui, &c, &view);
             layout(ui, &mut c, &mut view, &mut actions, &mut intents);
             let returning = items(ui, &c, &view, hover_id, fade, hot, &mut intents);
-            if let Some(item) = &c.board.intake.annotation_preview
-                && c.board.scene.get(item.id).is_none()
-            {
+            for item in &c.board.intake.pending_ink {
                 draw_stroke(ui, &view.camera, item);
             }
             if let Some(drawing) = c.drawing {
