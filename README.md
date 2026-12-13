@@ -42,6 +42,14 @@ Drop images onto an infinite canvas, arrange them, keep them in view while you w
 
 Click a GIF for a closer look. The interface clips show a local Linux build. The OpenCode animation reconstructs a real run from its log using three local boards.
 
+### Find references online with Codex
+
+> Find four Hokusai prints online. Create Fuji.moth in MothRef with two groups, Fuji and Water. Arrange them in two columns, preserve the aspect ratios and check that each group has two prints. Include source links.
+
+[![Codex finds four prints online and adds them to two groups on a MothRef board](docs/showcase/web-en.gif)](docs/showcase/web-en.gif)
+
+This GIF replays the workflow. Codex searched the Art Institute of Chicago catalogue, downloaded images from Wikimedia Commons and ran MothRef’s `create`, `add`, `edit` and `group` commands. The final frame shows the exported board. To try it, give your agent access to the web, an empty directory and the [MothRef CLI](#agent-cli).
+
 ## Why MothRef
 
 Collect references for a project, compare details side by side and keep the board above your painting app. MothRef runs locally on Windows, macOS and Linux.
@@ -304,7 +312,9 @@ Third-party fonts and code are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 PureRef import is built on a fork of [`purcore`](https://github.com/achrllrogia45/LazyRef) from LazyRef (MIT).
 "BeeRef", "PureRef" and "Milanote" are named only to describe compatibility; MothRef is not affiliated with them.
 
-Artwork in the GIFs, screenshots and example files is by [David Revoy](https://www.davidrevoy.com):
+The Codex GIF features prints by Katsushika Hokusai — [The Great Wave](https://commons.wikimedia.org/wiki/File:Great_Wave_off_Kanagawa2.jpg), [Red Fuji](https://commons.wikimedia.org/wiki/File:Red_Fuji_southern_wind_clear_morning.jpg), [Thunderstorm Beneath the Summit](https://commons.wikimedia.org/wiki/File:Katsushika_Hokusai%2C_tempesta_sotto_la_vetta%2C_dalla_serie_delle_36_vedute_del_monte_fuji%2C_1831_ca.jpg), [Under Mannen Bridge at Fukagawa](https://commons.wikimedia.org/wiki/File:%E5%86%A8%E5%B6%BD%E4%B8%89%E5%8D%81%E5%85%AD%E6%99%AF_%E6%B7%B1%E5%B7%9D%E4%B8%87%E5%B9%B4%E6%A9%8B%E4%B8%8B-Under_the_Mannen_Bridge_at_Fukagawa_%28Fukagawa_Mannenbashi_shita%29%2C_from_the_series_Thirty-six_Views_of_Mount_Fuji_%28Fugaku_sanj%C5%ABrokkei%29_MET_DP141017.jpg). Photograph of Thunderstorm Beneath the Summit by [Sailko](https://commons.wikimedia.org/wiki/User:Sailko), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Images resized and colors reduced for GIF.
+
+Other artwork in the GIFs, screenshots and example files is by [David Revoy](https://www.davidrevoy.com):
 [Electron donor](https://www.peppercarrot.com/en/viewer/misc__2010-08-19-electron-donor_by-David-Revoy.html),
 [Peacock dragon](https://commons.wikimedia.org/wiki/File:2013-04-28_peacock-dragon_by-David-Revoy.jpg)
 and [Alice in Wonderland](https://www.davidrevoy.com/article36/alice-in-wonderland),
