@@ -523,8 +523,11 @@ fn row(
     registry: &Registry,
     intents: &mut Vec<Intent>,
     zoom: f32,
-    toolbar: Option<Toolbar>,
+    active: Option<Action>,
 ) {
+    let busy_id = moth_ui::layout::toolbar_id().with("writing");
+    let started = ui.ctx().data(|data| data.get_temp::<f64>(busy_id));
+    let keep_ink = started.is_some_and(|start| ui.input(|i| i.time) - start < WRITE_GRACE);
     for slot in slots {
         match slot {
             A(action) => {
@@ -534,9 +537,8 @@ fn row(
                     enabled,
                     registry,
                     true,
-                    toolbar.is_some_and(|bar| bar.active == Some(*action)),
-                    toolbar.is_some_and(|bar| bar.keep_ink)
-                        && super::actions::gate(*action) == super::actions::Gate::Ready,
+                    active == Some(*action),
+                    keep_ink && super::actions::gate(*action) == super::actions::Gate::Ready,
                 ) {
                     intents.push(Intent::Action(*action));
                 }
@@ -731,11 +733,7 @@ pub(super) fn window_menu(
     });
 }
 
-#[derive(Clone, Copy)]
-struct Toolbar {
-    active: Option<Action>,
-    keep_ink: bool,
-}
+const WRITE_GRACE: f64 = 0.15;
 
 pub(super) struct ToolbarView {
     pub zoom: f32,
@@ -817,17 +815,15 @@ pub(super) fn toolbar(
     // for a short write while the actual action gate still blocks input.
     let now = ctx.input(|input| input.time);
     let busy_id = id.with("writing");
-    let keep_ink = if view.writing {
+    if view.writing {
         let started = ctx.data_mut(|data| *data.get_temp_mut_or(busy_id, now));
-        let remaining = 0.15 - (now - started);
+        let remaining = WRITE_GRACE - (now - started);
         if remaining > 0. {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(remaining));
         }
-        remaining > 0.
     } else {
         ctx.data_mut(|data| data.remove::<f64>(busy_id));
-        false
-    };
+    }
     let inset = f32::from(moth_ui::tokens(ctx).space_m);
     let toolbar = egui::Area::new(id)
         .constrain_to(viewport)
@@ -848,7 +844,7 @@ pub(super) fn toolbar(
                         registry,
                         &mut intents,
                         view.zoom,
-                        Some(Toolbar { active, keep_ink }),
+                        active,
                     );
                 });
             });
@@ -1266,13 +1262,13 @@ mod tests {
         }
     }
     #[test]
-    fn bottom_toolbar_keeps_its_ink_during_short_board_writes() {
+    fn toolbars_keep_their_ink_during_short_board_writes() {
         let ctx = egui::Context::default();
         moth_ui::theme(&ctx, &moth_ui::Tokens::DARK);
         let registry = Registry::default();
         let ready = vec![true; super::super::bindings::ACTIONS.len()];
         let mut blocked = ready.clone();
-        for action in [DrawPen, DrawMarker, DrawArrow, Undo, Redo] {
+        for action in [DrawPen, DrawMarker, DrawArrow, Undo, Redo, RotateCw] {
             blocked[action as usize] = false;
         }
         let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440., 900.));
@@ -1299,6 +1295,21 @@ mod tests {
                         )
                         .is_empty()
                     );
+                    assert!(
+                        selection(
+                            ui.ctx(),
+                            egui::Rect::from_center_size(
+                                viewport.center(),
+                                egui::Vec2::splat(100.)
+                            ),
+                            viewport,
+                            SelectionKind::Image,
+                            &mut super::super::settings::Settings::default(),
+                            enabled,
+                            &registry,
+                        )
+                        .is_empty()
+                    );
                 },
             );
             output.textures_delta.clear();
@@ -1316,6 +1327,10 @@ mod tests {
         assert!(!idle.is_empty());
         assert_eq!(frame(0.26, &blocked, true), idle);
         assert_eq!(frame(0.27, &ready, false), idle);
+        let mut selection_only = ready.clone();
+        selection_only[RotateCw as usize] = false;
+        assert_eq!(frame(0.28, &selection_only, true), idle);
+        assert_ne!(frame(0.29, &selection_only, false), idle);
         assert_eq!(frame(0.30, &blocked, true), idle);
         assert_ne!(frame(0.46, &blocked, true), idle);
         assert_eq!(frame(0.47, &ready, false), idle);

@@ -66,18 +66,9 @@ pub fn available(ctx: &Context, mut viewport: Rect, clearance: f32) -> Rect {
     viewport
 }
 
-/// Estimate one row before the first measurement or after a hidden pass.
+/// Keep the measured width across deselection so the bar reopens centered.
 pub fn selection_size(ctx: &Context, viewport: Rect) -> Vec2 {
-    let id = selection_id();
-    let previous = ctx.memory(|memory| {
-        let layer = egui::LayerId::new(egui::Order::Middle, id);
-        memory
-            .areas()
-            .visible_last_frame(&layer)
-            .then(|| memory.area_rect(id))
-            .flatten()
-    });
-    previous
+    ctx.memory(|memory| memory.area_rect(selection_id()))
         .map_or_else(
             || {
                 let style = ctx.global_style();
@@ -94,6 +85,25 @@ pub fn selection_size(ctx: &Context, viewport: Rect) -> Vec2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reselecting_after_a_hidden_frame_keeps_the_measured_bar_size() {
+        let ctx = Context::default();
+        let viewport = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 600.));
+        ctx.run_ui(Default::default(), |ui| {
+            egui::Area::new(selection_id()).show(ui.ctx(), |ui| {
+                ui.set_min_size(egui::vec2(320., 48.));
+            });
+        })
+        .textures_delta
+        .clear();
+        let measured = selection_size(&ctx, viewport);
+        assert!(measured.x < viewport.width());
+        ctx.run_ui(Default::default(), |_| {})
+            .textures_delta
+            .clear();
+        assert_eq!(selection_size(&ctx, viewport), measured);
+    }
 
     #[test]
     fn wrapping_and_hiding_bars_releases_space_in_the_same_pass() {
