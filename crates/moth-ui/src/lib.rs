@@ -1493,6 +1493,8 @@ pub mod canvas;
 mod chrome;
 /// Reusable vector controls.
 pub mod icons;
+/// Measurements shared by board controls and the camera.
+pub mod layout;
 /// Responsive board catalog.
 pub mod library;
 pub use chrome::{Actions, Status, Tab, toolbar};
@@ -1535,20 +1537,21 @@ pub fn empty_board(ui: &mut egui::Ui) -> Actions {
                     });
                     ui.add_space(f32::from(tokens.space_s));
                     ui.columns_const(|[choose, paste]| {
-                        let size = [choose.available_width(), choose.spacing().interact_size.y];
                         let open = choose
-                            .add_sized(
-                                size,
-                                egui::Button::new(
-                                    egui::RichText::new(text(Text::ChooseFiles))
-                                        .color(tokens.on_accent),
-                                )
-                                .fill(tokens.accent),
+                            .with_layout(
+                                egui::Layout::top_down_justified(egui::Align::Center),
+                                |ui| {
+                                    icons::primary_button(ui, text(Text::ChooseFiles), true)
+                                        .clicked()
+                                },
                             )
-                            .clicked();
+                            .inner;
                         let paste = paste
-                            .add_sized(size, egui::Button::new(text(Text::Paste)))
-                            .clicked();
+                            .with_layout(
+                                egui::Layout::top_down_justified(egui::Align::Center),
+                                |ui| icons::dialog_button(ui, text(Text::Paste)).clicked(),
+                            )
+                            .inner;
                         Actions {
                             open,
                             paste,
@@ -2025,6 +2028,38 @@ mod tests {
         assert_eq!(draw(true), draw(false));
     }
     #[test]
+    fn library_has_one_navigation_set_across_resizes() {
+        let ctx = Context::default();
+        theme(&ctx, &Tokens::LIGHT);
+        let mut library = library::Library::default();
+        for width in [1200., 800., 540., 800., 1200.] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 800.),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                library.show(ui, &[], &[]);
+            });
+            for label in [Text::Search, Text::Recent, Text::Pinned] {
+                let count = output
+                    .shapes
+                    .iter()
+                    .filter(|shape| {
+                        matches!(
+                            &shape.shape, egui::Shape::Text(t) if t.galley.text() == text(label)
+                        )
+                    })
+                    .count();
+                assert_eq!(count, 1, "{} at {width}", text(label));
+            }
+            output.textures_delta.clear();
+        }
+    }
+
+    #[test]
     fn empty_library_has_one_open_file_button() {
         let ctx = Context::default();
         theme(&ctx, &Tokens::LIGHT);
@@ -2136,8 +2171,7 @@ mod tests {
                                     ui.max_rect().height() > size.y / 2.,
                                     "{size:?}: {:?}; titlebar bottom: {:?}",
                                     ui.max_rect(),
-                                    ui.ctx().data(|d| d
-                                        .get_temp::<f32>(egui::Id::unique("window_bar_bottom")))
+                                    layout::top(ui.ctx(), ui.max_rect())
                                 );
                                 let actions = empty_board(ui);
                                 assert!(!actions.paste && !actions.open);

@@ -244,7 +244,7 @@ fn view_bar(
         egui::emath::easing::cubic_out,
     );
     // Floating over the canvas, the bar never pushes the selection bar down.
-    context.data_mut(|d| d.insert_temp(egui::Id::unique("window_bar_bottom"), content.top()));
+    moth_ui::layout::window_bar(&context, content.top());
     if reveal <= 0. {
         return;
     }
