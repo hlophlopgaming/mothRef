@@ -863,6 +863,8 @@ pub enum Text {
     PresetHelp,
     /// Localized shortcut control.
     SearchActions,
+    /// Keyboard navigation hint in the command palette.
+    PaletteKeys,
     /// Localized shortcut control.
     NoActions,
     /// Localized shortcut control.

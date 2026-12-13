@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Keep the selected command visible when filtering the palette, ignore surrounding spaces and show keyboard hints beside Cancel.
 - Show one search field when resizing the library and match the main buttons on empty boards and in the library.
 - Keep the minimap and notices clear of visible toolbars and reclaim their space when switching to View.
 
