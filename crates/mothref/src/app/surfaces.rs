@@ -538,7 +538,10 @@ fn row(
                     registry,
                     true,
                     active == Some(*action),
-                    keep_ink && super::actions::gate(*action) == super::actions::Gate::Ready,
+                    // Export checks board.idle() inside export_enabled, outside Gate::Ready.
+                    keep_ink
+                        && (*action == ExportEditedImage
+                            || super::actions::gate(*action) == super::actions::Gate::Ready),
                 ) {
                     intents.push(Intent::Action(*action));
                 }
@@ -1327,10 +1330,12 @@ mod tests {
         assert!(!idle.is_empty());
         assert_eq!(frame(0.26, &blocked, true), idle);
         assert_eq!(frame(0.27, &ready, false), idle);
-        let mut selection_only = ready.clone();
-        selection_only[RotateCw as usize] = false;
-        assert_eq!(frame(0.28, &selection_only, true), idle);
-        assert_ne!(frame(0.29, &selection_only, false), idle);
+        for (time, action) in [(0.28, RotateCw), (0.29, ExportEditedImage)] {
+            let mut selection_only = ready.clone();
+            selection_only[action as usize] = false;
+            assert_eq!(frame(time, &selection_only, true), idle);
+            assert_ne!(frame(time + 0.005, &selection_only, false), idle);
+        }
         assert_eq!(frame(0.30, &blocked, true), idle);
         assert_ne!(frame(0.46, &blocked, true), idle);
         assert_eq!(frame(0.47, &ready, false), idle);
