@@ -17,9 +17,9 @@ Drop images onto an infinite canvas, arrange them, keep them in view while you w
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-lightgrey)
 ![Planned](https://img.shields.io/badge/planned-Android%20%C2%B7%20Web-lightgrey)
 
-[**Download**](#download) · [Features](#features) · [Controls](#getting-around) · [Roadmap](#roadmap) · [CLI](#agent-cli) · [Build from source](#build-from-source) · [Docs](#documentation)
+[**Download**](#download) · [Demo boards](#demo-boards) · [OpenCode](#opencode) · [Features](#features) · [Controls](#getting-around) · [Roadmap](#roadmap) · [CLI](#agent-cli) · [Build from source](#build-from-source) · [Docs](#documentation)
 
-<sub><b>English</b> · <a href="README.ru.md">Русский</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (BR)</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.it.md">Italiano</a> · <a href="README.pl.md">Polski</a> · <a href="README.sv.md">Svenska</a> · <a href="README.fi.md">Suomi</a> · <a href="README.el.md">Ελληνικά</a> · <a href="README.tr.md">Türkçe</a> · <a href="README.ar.md">العربية</a> · <a href="README.hi.md">हिन्दी</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a></sub>
+<sub><b>English</b> · <a href="README.ru.md">Русский</a></sub>
 
 <br>
 
@@ -29,11 +29,35 @@ Drop images onto an infinite canvas, arrange them, keep them in view while you w
 
 ---
 
+## Demo boards
+
+Pick a study and download its `.moth` file with **Download raw file** on GitHub. Open it in MothRef and press <kbd>Home</kbd> to fit the board. The artwork is embedded. Save a copy to keep your own annotations.
+
+| [Follow the gaze](docs/demos/en/composition.moth) | [Light in the rain](docs/demos/en/light.moth) | [Map a story](docs/demos/en/connections.moth) |
+| --- | --- | --- |
+| [![Peacock Dragon with a thirds grid and two close-ups](docs/demos/en/composition.jpg)](docs/demos/en/composition.jpg) | [![Electron Donor in color and grayscale with a checklist](docs/demos/en/light.jpg)](docs/demos/en/light.jpg) | [![Three details from Alice in Wonderland connected to notes](docs/demos/en/connections.jpg)](docs/demos/en/connections.jpg) |
+| Toggle the thirds grid on the large image. Select the rider and press <kbd>Space</kbd> to study the crop. | Compare the coat and the lamp in grayscale. Draw over the reflections and tick off the checklist. | Drag a note or rotate a detail. The arrow stays attached at both ends. |
+| **0.3.0-alpha.6** or newer | **0.3.0-alpha.6** or newer | **[Build from main](#build-from-source)** · schema 17 |
+
+Click a preview for the full-size export. [Artwork and credits](#license-and-credits) · [Русские версии досок](README.ru.md#demo-boards)
+
+<a id="opencode"></a>
+
+### Build a board with OpenCode
+
+> Take a full view and one close-up from each of the three boards. Arrange them in three columns for composition, light and story.
+
+In this run, **DeepSeek V4.1 Flash** used the item names and dimensions from the three local demo boards to pick six images. It used the MothRef CLI to create three groups and export a JPEG. Open the board and drag a group title to move both images together.
+
+[![OpenCode selects six references and groups them on a MothRef board](docs/demos/opencode/replay-en.gif)](docs/demos/opencode/studies.jpg)
+
+The GIF reconstructs the run with an abbreviated prompt. The board has Russian labels and requires a [build from main](#build-from-source).
+
+[Get studies.moth](docs/demos/opencode/studies.moth) · [View JPEG](docs/demos/opencode/studies.jpg) · [Prompt and instructions](docs/demos/opencode/README.md#en)
+
 ## Why MothRef
 
-[BeeRef](https://github.com/rbreu/beeref) was a lovely open-source reference board, and it stopped moving.
-[PureRef](https://www.pureref.com) is fast and polished, but closed. MothRef picks up where BeeRef left off:
-native, open, and built to handle huge boards without eating your RAM.
+Collect references for a project, compare details side by side and keep the board above your painting app. MothRef runs locally on Windows, macOS and Linux.
 
 | Priority | How it works |
 | --- | --- |
@@ -58,7 +82,9 @@ the board stores a reduced copy and leaves the source file intact. See the [form
 **Images, notes and layout**
 
 - Paste, drop or open PNG, JPEG, AVIF, WebP, GIF and BMP images, including native file drops on Wayland
-- Add plain text notes and organize items into nested groups in the Layers drawer
+- Play animated GIFs, step through frames and drag a still onto the canvas. Import selected PDF pages as individual references
+- Add labels, formatted notes and checklists. Click checkboxes on the board and organize items into nested groups in the Layers drawer
+- Combine composition guides on an image, draw with the pen or marker and point out details with arrows
 - Rotate, flip, crop, scale, adjust opacity or apply grayscale. Align, distribute or pack images of mixed sizes
 - Use a line or dot grid, edge and center snapping, and alignment guides when moving items
 - Open an image’s original file, archive or web address when its source is available. Arrange images by file path. Saved source paths travel with shared boards
@@ -66,7 +92,7 @@ the board stores a reduced copy and leaves the source file intact. See the [form
 **Import and export**
 
 - Open BeeRef (`.bee`) and PureRef (`.pur`, 1.10 and 2.x) boards, including supported images, text notes and layout. MothRef reports unsupported content and saves edits to a separate `.moth` file
-- Export a board, selection or region to PNG, SVG or PDF. Export original images individually, to a folder or as a ZIP
+- Export a board, selection or region to PNG, SVG or PDF, with optional guides. Save edited images as PNG or JPEG, or export originals individually, to a folder or as a ZIP
 - Sample colors in HEX, RGB or HSV and add a color gamut card based on the visible part of an image
 
 **Speed and customization**
@@ -76,14 +102,13 @@ the board stores a reduced copy and leaves the source file intact. See the [form
 - Rebind keyboard and mouse controls, choose BeeRef- or PureRef-style navigation, and search actions with the command palette
 - Choose a light or dark theme, reduced motion, an optional menu bar and an alternate moth icon. The interface is available in English and Russian. See [localization](docs/LOCALIZATION.md)
 
-### In development on `main`
+### Working with the canvas
 
 - Group images by their source folder from the context menu or command palette, or enable automatic grouping in Settings › Adding. Images need a recorded folder of origin
 - Toggle **Snap to points** and set its spacing in the canvas context menu or the selection’s More menu. Hold <kbd>Shift</kbd> while dragging to bypass it
 - View mode shows groups, titles, notes and the selection. The **Images only** option is in Over mode. Timed drawing sessions keep the resized mini window’s longer side when advancing or skipping
 - Choose **Label**, **Note**, or **List** from **Insert**. Labels are plain text on the canvas. Notes and lists use cards with formatting controls. Checkboxes can be toggled directly on the board
 - Draw with **Pen**, **Marker**, or **Arrow** in the bottom toolbar. Set their color and thickness in Settings › Canvas and navigation. Strokes can be moved, resized, and exported with the board
-- Boards saved from `main` use schema 11 and require an updated MothRef to reopen. The public alpha saves schema 9. See the [changelog](CHANGELOG.md) for recovery fixes, the AVIF decoder upgrade and dependency updates
 
 In the list editor, <kbd>Enter</kbd> adds an item and exits the list on an empty item.
 Use <kbd>Shift</kbd>+<kbd>Enter</kbd> for a line break within an item and
@@ -107,6 +132,14 @@ Use <kbd>Shift</kbd>+<kbd>Enter</kbd> for a line break within an item and
 <br>
 <img src="docs/screenshots/gamut.png" alt="Peacock Dragon beside a color gamut card with a hue wheel and swatches in MothRef's dark theme" width="900">
 </details>
+
+### New on `main`
+
+- Choose **Connect items** and drag between references, notes or gamut cards. The arrow follows both items as you edit the layout.
+- Use **Copy link to item** and paste the link on its own line in a note. Click it in the saved note to jump back to the reference.
+- Pan with a right-button drag, erase strokes with **Eraser** and adjust ink color and thickness on the toolbar.
+
+**File compatibility.** The [0.3.0-alpha.6 release](docs/releases/v0.3.0-alpha.6.md) writes schema 16. Saving in `main` upgrades a board to schema 17. Keep a separate copy if you need to reopen it in alpha.6. See the [changelog](CHANGELOG.md).
 
 ## Download
 
@@ -143,7 +176,7 @@ PureRef, is in [docs/SHORTCUTS.md](docs/SHORTCUTS.md).
 <summary><b>Known limitations</b></summary>
 
 - Overlay and window controls depend on the desktop environment. See [native qualification](ROADMAP.md#qualification).
-- Animated GIF playback and snapping while resizing are on the roadmap. Gamut cards are currently visible on the board only.
+- Snapping while resizing is on the roadmap. Gamut cards are currently visible on the board only.
 - PureRef links, rich notes, drawings and some crops are not imported yet.
 
 </details>
@@ -152,7 +185,7 @@ PureRef, is in [docs/SHORTCUTS.md](docs/SHORTCUTS.md).
 
 | Release | Scope | Status |
 | --- | --- | --- |
-| **0.3** public alpha | BeeRef parity, PureRef import, zoom and memory modes | First public alpha released |
+| **0.3** public alpha | BeeRef parity, PureRef import, zoom and memory modes | Public alpha available |
 | **0.7** beta | PureRef 2 parity, including drawing tools, rich notes and composition overlays | In development |
 | **1.0** | Expanded board library, Milanote-style elements, broader import support and release qualification | Planned |
 | After **1.0** | Web, collaboration, artist tools and capture integrations | Planned |
@@ -172,11 +205,17 @@ mothref arrange references.moth --mode grid --gap 24
 mothref info references.moth --json
 ```
 
+From the repository root, export the composition study with its thirds grid to a new JPEG.
+
+```sh
+mothref export docs/demos/en/composition.moth study.jpg --side 1600 --with-overlays
+```
+
 Use `mothref --help`, the [CLI reference](docs/CLI.md) and the
 [agent guide](skills/cli-anything-mothref/SKILL.md) for commands and JSON scripts.
 The catalog and agent guide are also embedded in `mothref commands --json`.
-Builds from `main` support `note --kind label|note|list` and `stroke --style pen|marker|arrow`.
-On `main`, use `group-origin` or `add --group-origin` for source-folder grouping
+Choose a text style with `note --kind label|note|list` or a drawing tool with `stroke --style pen|marker|arrow`.
+Use `group-origin` or `add --group-origin` for source-folder grouping
 and `snap-grid` to snap items to a given grid spacing.
 
 ## Build from source
@@ -283,11 +322,11 @@ Third-party fonts and code are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 PureRef import is built on a fork of [`purcore`](https://github.com/achrllrogia45/LazyRef) from LazyRef (MIT).
 "BeeRef", "PureRef" and "Milanote" are named only to describe compatibility; MothRef is not affiliated with them.
 
-Artwork in the screenshots is by [David Revoy](https://www.davidrevoy.com):
+Artwork in the screenshots and demo boards is by [David Revoy](https://www.davidrevoy.com):
 [Electron donor](https://www.peppercarrot.com/en/viewer/misc__2010-08-19-electron-donor_by-David-Revoy.html),
 [Peacock dragon](https://commons.wikimedia.org/wiki/File:2013-04-28_peacock-dragon_by-David-Revoy.jpg)
 and [Alice in Wonderland](https://www.davidrevoy.com/article36/alice-in-wonderland),
-licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The illustrations are scaled for display.
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The studies use scaled copies, detail crops, a grayscale comparison, guides and annotations.
 
 <div align="center">
 <br>
