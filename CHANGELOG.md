@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Show one search field when resizing the library and match the main buttons on empty boards and in the library.
+- Keep the minimap and notices clear of visible toolbars and reclaim their space when switching to View.
 
 - Fix Windows updates failing while preparing the rollback copy of the installed executable.
 

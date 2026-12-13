@@ -444,9 +444,12 @@ impl Library {
         let mut tags: Vec<_> = cards.iter().flat_map(|c| c.tags.iter()).collect();
         tags.sort();
         tags.dedup();
-        if ui.available_width() > 700. {
+        let width = ui.available_width();
+        let sidebar_width = (width * 0.22).clamp(160., 280.);
+        let wide = width > 700. + sidebar_width;
+        if wide {
             egui::Panel::left("library_sidebar")
-                .exact_size((ui.available_width() * 0.22).clamp(160., 280.))
+                .exact_size(sidebar_width)
                 .frame(
                     egui::Frame::new()
                         .fill(ui.visuals().panel_fill)
@@ -462,7 +465,7 @@ impl Library {
             .frame(
                 egui::Frame::new()
                     .fill(crate::tokens(ui.ctx()).sidebar)
-                    .inner_margin(if ui.available_width() > 700. {
+                    .inner_margin(if wide {
                         crate::tokens(ui.ctx()).space_section as i8
                     } else {
                         crate::tokens(ui.ctx()).space_header as i8
@@ -506,15 +509,8 @@ impl Library {
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         intent.browse = ui.button(text(Text::OpenFile)).clicked();
-                        intent.new = ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new(format!("+  {}", text(Text::NewBoard)))
-                                        .color(crate::tokens(ui.ctx()).on_accent),
-                                )
-                                .fill(crate::tokens(ui.ctx()).accent),
-                            )
-                            .clicked();
+                        intent.new =
+                            icons::primary_button(ui, text(Text::NewBoard), true).clicked();
                         if icons::button(ui, Icon::List, text(Text::ListView), self.list).clicked()
                         {
                             self.list = true;
@@ -546,7 +542,7 @@ impl Library {
                     .color(crate::tokens(ui.ctx()).text_muted),
                 );
                 ui.add_space(crate::tokens(ui.ctx()).space_l as f32);
-                if ui.available_width() <= 700. {
+                if !wide {
                     self.search(ui);
                     ui.horizontal_wrapped(|ui| {
                         let mut views = vec![

@@ -277,11 +277,8 @@ pub fn toolbar(
                 window_controls(ui, &status, &mut a);
             });
         });
+    crate::layout::window_bar(ui.ctx(), brand.response.rect.bottom());
     ui.ctx().data_mut(|d| {
-        d.insert_temp(
-            egui::Id::unique("window_bar_bottom"),
-            brand.response.rect.bottom(),
-        );
         d.insert_temp(
             egui::Id::unique("collect_window_controls").with("bar"),
             brand.response.rect,

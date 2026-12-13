@@ -812,7 +812,7 @@ pub(super) fn toolbar(
         _ => None,
     };
     let mut intents = Vec::new();
-    let id = egui::Id::unique("bottom_toolbar");
+    let id = moth_ui::layout::toolbar_id();
     // A journal acknowledgement can land one frame later. Keep the ink steady
     // for a short write while the actual action gate still blocks input.
     let now = ctx.input(|input| input.time);
@@ -828,12 +828,13 @@ pub(super) fn toolbar(
         ctx.data_mut(|data| data.remove::<f64>(busy_id));
         false
     };
-    egui::Area::new(id)
+    let inset = f32::from(moth_ui::tokens(ctx).space_m);
+    let toolbar = egui::Area::new(id)
         .constrain_to(viewport)
         .pivot(egui::Align2::CENTER_BOTTOM)
-        .fixed_pos(viewport.center_bottom() - egui::vec2(0., 12.))
+        .fixed_pos(viewport.center_bottom() - egui::vec2(0., inset))
         .show(ctx, |ui| {
-            ui.set_max_width((viewport.width() - 24.).max(1.));
+            ui.set_max_width((viewport.width() - 2. * inset).max(1.));
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 if let Some(style) = view.tool.annotation_style() {
                     annotation_controls(ui, settings, style, &mut intents);
@@ -852,6 +853,7 @@ pub(super) fn toolbar(
                 });
             });
         });
+    moth_ui::layout::toolbar(ctx, toolbar.response.rect);
     intents
 }
 fn selection_position(
@@ -892,28 +894,10 @@ pub(super) fn selection(
 ) -> Vec<Intent> {
     let mut intents = Vec::new();
     let gap = moth_ui::tokens(ctx).space_s as f32;
-    let top = ctx
-        .data(|data| data.get_temp::<f32>(egui::Id::unique("window_bar_bottom")))
-        .unwrap_or(viewport.top());
-    let bottom = ctx
-        .memory(|memory| memory.area_rect(egui::Id::unique("bottom_toolbar")))
-        .map_or(viewport.bottom(), |toolbar| toolbar.top() - gap);
-    let viewport = egui::Rect::from_min_max(
-        egui::pos2(viewport.left(), top.max(viewport.top())),
-        egui::pos2(viewport.right(), bottom.max(top.max(viewport.top()))),
-    );
-    let size = ctx
-        .memory(|memory| memory.area_rect(egui::Id::unique("selection_bar")))
-        .map_or(
-            egui::vec2(
-                viewport.width(),
-                ctx.style_of(ctx.theme()).spacing.interact_size.y + gap * 2.,
-            ),
-            |rect| rect.size(),
-        )
-        .min(viewport.size());
+    let viewport = moth_ui::layout::available(ctx, viewport, gap);
+    let size = moth_ui::layout::selection_size(ctx, viewport);
     let position = selection_position(bounds, viewport, size, gap);
-    egui::Area::new(egui::Id::unique("selection_bar"))
+    egui::Area::new(moth_ui::layout::selection_id())
         .constrain_to(viewport)
         .pivot(egui::Align2::LEFT_TOP)
         .fixed_pos(position)
@@ -950,9 +934,8 @@ pub(super) fn added(
 ) -> Vec<Intent> {
     let mut intents = Vec::new();
     let gap = moth_ui::tokens(ctx).space_m as f32;
-    let bottom =
-        moth_ui::canvas::notice_bottom(ctx, viewport, &["bottom_toolbar", "selection_badge"]);
-    egui::Area::new(egui::Id::unique("added_feedback"))
+    let bottom = moth_ui::layout::bottom(ctx, viewport);
+    let notice = egui::Area::new(egui::Id::unique("added_feedback"))
         .order(egui::Order::Foreground)
         .constrain_to(viewport)
         .pivot(egui::Align2::CENTER_BOTTOM)
@@ -1018,6 +1001,7 @@ pub(super) fn added(
                     });
                 });
         });
+    moth_ui::layout::reserve_bottom(ctx, notice.response.rect);
     intents
 }
 
@@ -1275,7 +1259,7 @@ mod tests {
                 .clear();
             }
             let rect = ctx
-                .memory(|memory| memory.area_rect(egui::Id::unique("bottom_toolbar")))
+                .memory(|memory| memory.area_rect(moth_ui::layout::toolbar_id()))
                 .expect("toolbar owns a visible area");
             assert!(rect.width() <= viewport.width(), "{size:?}: {rect:?}");
             assert!(rect.height() < viewport.height() / 2., "{size:?}: {rect:?}");

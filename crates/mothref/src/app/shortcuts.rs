@@ -53,16 +53,7 @@ impl Shortcuts {
         let tokens = moth_ui::tokens(ctx);
         let gap = tokens.space_m as f32;
         let viewport = ctx.content_rect();
-        let bottom = moth_ui::canvas::notice_bottom(
-            ctx,
-            viewport,
-            &[
-                "bottom_toolbar",
-                "selection_badge",
-                "added_feedback",
-                "viewer_feedback",
-            ],
-        );
+        let bottom = moth_ui::layout::bottom(ctx, viewport);
         let label = text(toast.action.label());
         let keys = self.registry.label(toast.action);
         egui::Area::new(egui::Id::unique("hotkey_feedback"))
@@ -558,9 +549,7 @@ mod tests {
             .clear();
         }
         ctx.memory(|memory| {
-            let toolbar = memory
-                .area_rect(egui::Id::unique("bottom_toolbar"))
-                .unwrap();
+            let toolbar = memory.area_rect(moth_ui::layout::toolbar_id()).unwrap();
             let toast = memory
                 .area_rect(egui::Id::unique("hotkey_feedback"))
                 .unwrap();

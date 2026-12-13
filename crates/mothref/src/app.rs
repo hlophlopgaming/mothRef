@@ -2858,11 +2858,6 @@ impl App {
                     ),
                     &enabled,
                 ));
-                self.shortcuts.toast(
-                    ui.ctx(),
-                    self.settings.shortcut_feedback,
-                    self.settings.reduced_motion,
-                );
                 intents.extend(self.modal.show(
                     ui,
                     &self.workspace,
@@ -2870,6 +2865,18 @@ impl App {
                     &enabled,
                     &self.shortcuts.registry,
                 ));
+                if !self.workspace.library && !compact_mode {
+                    self.tools.notices(
+                        ui.ctx(),
+                        &self.workspace.board,
+                        self.settings.reduced_motion,
+                    );
+                }
+                self.shortcuts.toast(
+                    ui.ctx(),
+                    self.settings.shortcut_feedback,
+                    self.settings.reduced_motion,
+                );
                 if let Some(answer) = self
                     .workspace
                     .pdf

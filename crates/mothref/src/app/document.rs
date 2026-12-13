@@ -2106,39 +2106,45 @@ mod tests {
         moth_ui::theme(&ctx, &moth_ui::Tokens::LIGHT);
         let mut tools = tools::Tools::default();
         let mut settings = settings::Settings::default();
-        let mut tool = super::gesture::Tool::Select;
         let registry = super::bindings::Registry::default();
-        let mut visible = false;
+        let enabled = vec![true; super::bindings::ACTIONS.len()];
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.));
+        let mut counter = None;
         for _ in 0..3 {
             let mut output = ctx.run_ui(
                 egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(800., 600.),
-                    )),
+                    screen_rect: Some(viewport),
                     ..Default::default()
                 },
                 |ui| {
-                    tools.show(
-                        ui,
-                        &workspace.board,
-                        &mut settings,
-                        &mut tool,
-                        &[],
+                    super::super::surfaces::toolbar(
+                        ui.ctx(),
+                        viewport,
+                        &enabled,
                         &registry,
+                        super::super::surfaces::ToolbarView {
+                            zoom: 1.,
+                            tool: super::gesture::Tool::Select,
+                            writing: true,
+                        },
+                        &mut settings,
                     );
+                    tools.notices(ui.ctx(), &workspace.board, settings.reduced_motion);
                 },
             );
-            visible |= output.shapes.iter().any(|shape| {
-                matches!(&shape.shape,
-                egui::Shape::Text(text) if text.galley.text() == expected)
+            counter = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == expected => {
+                    Some(text.visual_bounding_rect())
+                }
+                _ => None,
             });
             output.textures_delta.clear();
         }
-        assert!(
-            visible,
-            "the save counter must be painted above the bottom toolbar"
-        );
+        let counter = counter.expect("the pending save counter must be visible");
+        let toolbar = ctx
+            .memory(|memory| memory.area_rect(moth_ui::layout::toolbar_id()))
+            .expect("the board toolbar was drawn");
+        assert!(viewport.contains_rect(counter) && counter.bottom() < toolbar.top());
         resume.send(()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while !workspace.board.idle() {
