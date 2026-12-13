@@ -17,45 +17,30 @@
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-lightgrey)
 ![Planned](https://img.shields.io/badge/planned-Android%20%C2%B7%20Web-lightgrey)
 
-[**Скачать**](#download) · [Демодоски](#demo-boards) · [OpenCode](#opencode) · [Возможности](#features) · [Управление](#getting-around) · [Планы](#roadmap) · [CLI](#agent-cli) · [Сборка](#build-from-source) · [Документация](#documentation)
+[**Скачать**](#download) · [В действии](#showcase) · [Возможности](#features) · [Управление](#getting-around) · [Планы](#roadmap) · [CLI](#agent-cli) · [Сборка](#build-from-source) · [Документация](#documentation)
 
 <sub><a href="README.md">English</a> · <b>Русский</b></sub>
 
 <br>
 
-<img src="docs/screenshots/board.png" alt="Доска MothRef с группами иллюстраций, надписью без рамки, заметкой, чек-листом и штрихами" width="900">
+<a id="showcase"></a>
+<img src="docs/showcase/color.gif" alt="В MothRef через палитру команд открывают цветовой круг, сравнивают доли цветов и сортируют образцы по светлоте" width="900">
+
+**Разбор цвета.** Выделите изображение, нажмите <kbd>Ctrl</kbd>+<kbd>K</kbd> и найдите «Цветовой охват».
 
 </div>
 
----
+## MothRef в действии
 
-<a id="demo-boards"></a>
+| Композиция | Рисование поверх референса |
+| --- | --- |
+| [![Увеличение фрагмента и смена сетки третей на золотую спираль](docs/showcase/guides.gif)](docs/showcase/guides.gif) | [![Выбор цвета пера, обводка детали и удаление штриха ластиком](docs/showcase/ink.gif)](docs/showcase/ink.gif) |
+| Нажмите <kbd>Space</kbd>, чтобы приблизить выделенное изображение. Сравните сетку третей и золотую спираль. | Выберите цвет пера, обведите источник света и сотрите штрих. Исходная иллюстрация останется целой. |
+| **Связи между объектами** | **OpenCode и DeepSeek V4.1 Flash** |
+| [![Стрелка соединяет заметку с фрагментом и следует за ней при перемещении](docs/showcase/connect.gif)](docs/showcase/connect.gif) | [![По запросу в OpenCode модель выбирает шесть кадров и собирает три группы через CLI MothRef](docs/demos/opencode/replay-ru.gif)](docs/demos/opencode/replay-ru.gif) |
+| Соедините заметку с фрагментом. Когда вы двигаете заметку, стрелка остаётся привязанной к обоим объектам. | «Выбери общий план и деталь из каждой доски. Сгруппируй по композиции, свету и сюжету». [Запрос и команды](docs/demos/opencode/README.md#ru) |
 
-## Демодоски
-
-Выберите этюд и скачайте файл `.moth` кнопкой **Download raw file** на GitHub. Откройте его в MothRef и нажмите <kbd>Home</kbd>, чтобы увидеть всю доску. Иллюстрации уже внутри. Для своих пометок сохраните копию.
-
-| [Куда направлен взгляд](docs/demos/ru/composition.moth) | [Свет под дождём](docs/demos/ru/light.moth) | [Как устроен сюжет](docs/demos/ru/connections.moth) |
-| --- | --- | --- |
-| [![Павлиний дракон с сеткой третей и двумя крупными планами](docs/demos/ru/composition.jpg)](docs/demos/ru/composition.jpg) | [![Цветная и чёрно-белая версии иллюстрации рядом с чек-листом](docs/demos/ru/light.jpg)](docs/demos/ru/light.jpg) | [![Три фрагмента иллюстрации к Алисе в Стране чудес со стрелками и заметками](docs/demos/ru/connections.jpg)](docs/demos/ru/connections.jpg) |
-| Отключите сетку третей на большой картинке. Выделите всадницу и нажмите <kbd>Space</kbd>, чтобы рассмотреть деталь. | Сравните яркость плаща и лампы без цвета. Обведите отражения пером и отметьте готовые пункты в списке. | Перетащите заметку или поверните фрагмент. Оба конца стрелки останутся на своих объектах. |
-| **0.3.0-alpha.6** и новее | **0.3.0-alpha.6** и новее | **[Сборка из main](#build-from-source)** · схема 17 |
-
-Нажмите на превью, чтобы открыть изображение целиком. [Автор иллюстраций и лицензия](#license-and-credits) · [English boards](README.md#demo-boards)
-
-<a id="opencode"></a>
-
-### Собрать доску через OpenCode
-
-> Из каждой из трёх досок возьми общий план и один крупный план. Разложи их в три колонки «Композиция», «Свет», «Сюжет».
-
-В этом запуске **DeepSeek V4.1 Flash** выбрал кадры по названиям и размерам из трёх локальных демодосок. Через CLI MothRef он собрал шесть изображений в три группы и экспортировал JPEG. Откройте доску и перетащите заголовок группы, чтобы переместить оба кадра вместе.
-
-[![Этапы работы OpenCode от выбора кадров до трёх групп в MothRef](docs/demos/opencode/replay-ru.gif)](docs/demos/opencode/studies.jpg)
-
-GIF показывает реконструкцию запуска с сокращённым запросом. Для доски нужна [сборка из main](#build-from-source).
-
-[Открыть файл studies.moth](docs/demos/opencode/studies.moth) · [Посмотреть JPEG](docs/demos/opencode/studies.jpg) · [Полный запрос и инструкция](docs/demos/opencode/README.md#ru)
+Нажмите на GIF, чтобы рассмотреть действие крупнее. Интерфейс снят в локальной сборке для Linux. Ролик OpenCode воспроизводит по журналу реальный запуск с тремя локальными досками.
 
 <a id="why-mothref"></a>
 
@@ -214,12 +199,7 @@ mothref create references.moth
 mothref add references.moth image.jpg
 mothref arrange references.moth --mode grid --gap 24
 mothref info references.moth --json
-```
-
-Из корня репозитория можно экспортировать этюд с сеткой третей в новый JPEG-файл.
-
-```sh
-mothref export docs/demos/ru/composition.moth study.jpg --side 1600 --with-overlays
+mothref export references.moth study.jpg --side 1600
 ```
 
 Список команд и примеры есть в `mothref --help`, [справочнике CLI](docs/CLI.md)
@@ -337,7 +317,7 @@ MothRef — свободная программа под лицензией **[G
 
 Импорт PureRef основан на форке [`purcore`](https://github.com/achrllrogia45/LazyRef) из LazyRef (MIT). Названия «BeeRef», «PureRef» и «Milanote» упоминаются только для описания совместимости; MothRef не связан с ними.
 
-Иллюстрации на скриншотах и демодосках — работы [David Revoy](https://www.davidrevoy.com): [Electron donor](https://www.peppercarrot.com/en/viewer/misc__2010-08-19-electron-donor_by-David-Revoy.html), [Peacock dragon](https://commons.wikimedia.org/wiki/File:2013-04-28_peacock-dragon_by-David-Revoy.jpg) и [Alice in Wonderland](https://www.davidrevoy.com/article36/alice-in-wonderland), лицензия [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). В этюдах использованы уменьшенные копии, крупные планы, чёрно-белая версия, направляющие и пометки.
+Иллюстрации в GIF, на скриншотах и в примерах — работы [David Revoy](https://www.davidrevoy.com): [Electron donor](https://www.peppercarrot.com/en/viewer/misc__2010-08-19-electron-donor_by-David-Revoy.html), [Peacock dragon](https://commons.wikimedia.org/wiki/File:2013-04-28_peacock-dragon_by-David-Revoy.jpg) и [Alice in Wonderland](https://www.davidrevoy.com/article36/alice-in-wonderland), лицензия [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). В этюдах использованы уменьшенные копии, крупные планы, чёрно-белая версия, направляющие и пометки.
 
 <div align="center">
 <br>

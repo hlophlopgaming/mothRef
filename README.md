@@ -17,43 +17,30 @@ Drop images onto an infinite canvas, arrange them, keep them in view while you w
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-lightgrey)
 ![Planned](https://img.shields.io/badge/planned-Android%20%C2%B7%20Web-lightgrey)
 
-[**Download**](#download) · [Demo boards](#demo-boards) · [OpenCode](#opencode) · [Features](#features) · [Controls](#getting-around) · [Roadmap](#roadmap) · [CLI](#agent-cli) · [Build from source](#build-from-source) · [Docs](#documentation)
+[**Download**](#download) · [Showcase](#showcase) · [Features](#features) · [Controls](#getting-around) · [Roadmap](#roadmap) · [CLI](#agent-cli) · [Build from source](#build-from-source) · [Docs](#documentation)
 
 <sub><b>English</b> · <a href="README.ru.md">Русский</a></sub>
 
 <br>
 
-<img src="docs/screenshots/board.png" alt="MothRef board with grouped illustrations, a borderless label, a note, a checklist and drawn annotations" width="900">
+<a id="showcase"></a>
+<img src="docs/showcase/color.gif" alt="MothRef opens Color gamut from the command palette, compares hue shares and sorts the swatches by lightness" width="900">
+
+**Explore a palette.** Select an image, press <kbd>Ctrl</kbd>+<kbd>K</kbd> and search for **Color gamut**.
 
 </div>
 
----
+## MothRef in action
 
-## Demo boards
+| Composition guides | Drawing over a reference |
+| --- | --- |
+| [![Zooming into a selection and switching from thirds to the golden spiral](docs/showcase/guides.gif)](docs/showcase/guides.gif) | [![Choosing a pen color, circling a detail and erasing the stroke](docs/showcase/ink.gif)](docs/showcase/ink.gif) |
+| Press <kbd>Space</kbd> to fit the selected image. Compare the rule of thirds with the golden spiral. | Pick a pen color, circle the light source and erase the stroke. The underlying artwork stays intact. |
+| **Connected notes** | **OpenCode and DeepSeek V4.1 Flash** |
+| [![An arrow connects a note to a detail and follows the note as it moves](docs/showcase/connect.gif)](docs/showcase/connect.gif) | [![OpenCode picks six views and creates three groups through the MothRef CLI](docs/demos/opencode/replay-en.gif)](docs/demos/opencode/replay-en.gif) |
+| Connect a note to a detail. Drag the note and the arrow stays attached at both ends. | “Pick a full view and one detail from each board. Group them by composition, light and story.” [Prompt and commands](docs/demos/opencode/README.md#en) |
 
-Pick a study and download its `.moth` file with **Download raw file** on GitHub. Open it in MothRef and press <kbd>Home</kbd> to fit the board. The artwork is embedded. Save a copy to keep your own annotations.
-
-| [Follow the gaze](docs/demos/en/composition.moth) | [Light in the rain](docs/demos/en/light.moth) | [Map a story](docs/demos/en/connections.moth) |
-| --- | --- | --- |
-| [![Peacock Dragon with a thirds grid and two close-ups](docs/demos/en/composition.jpg)](docs/demos/en/composition.jpg) | [![Electron Donor in color and grayscale with a checklist](docs/demos/en/light.jpg)](docs/demos/en/light.jpg) | [![Three details from Alice in Wonderland connected to notes](docs/demos/en/connections.jpg)](docs/demos/en/connections.jpg) |
-| Toggle the thirds grid on the large image. Select the rider and press <kbd>Space</kbd> to study the crop. | Compare the coat and the lamp in grayscale. Draw over the reflections and tick off the checklist. | Drag a note or rotate a detail. The arrow stays attached at both ends. |
-| **0.3.0-alpha.6** or newer | **0.3.0-alpha.6** or newer | **[Build from main](#build-from-source)** · schema 17 |
-
-Click a preview for the full-size export. [Artwork and credits](#license-and-credits) · [Русские версии досок](README.ru.md#demo-boards)
-
-<a id="opencode"></a>
-
-### Build a board with OpenCode
-
-> Take a full view and one close-up from each of the three boards. Arrange them in three columns for composition, light and story.
-
-In this run, **DeepSeek V4.1 Flash** used the item names and dimensions from the three local demo boards to pick six images. It used the MothRef CLI to create three groups and export a JPEG. Open the board and drag a group title to move both images together.
-
-[![OpenCode selects six references and groups them on a MothRef board](docs/demos/opencode/replay-en.gif)](docs/demos/opencode/studies.jpg)
-
-The GIF reconstructs the run with an abbreviated prompt. The board has Russian labels and requires a [build from main](#build-from-source).
-
-[Get studies.moth](docs/demos/opencode/studies.moth) · [View JPEG](docs/demos/opencode/studies.jpg) · [Prompt and instructions](docs/demos/opencode/README.md#en)
+Click a GIF for a closer look. The interface clips show a local Linux build. The OpenCode animation reconstructs a real run from its log using three local boards.
 
 ## Why MothRef
 
@@ -203,12 +190,7 @@ mothref create references.moth
 mothref add references.moth image.jpg
 mothref arrange references.moth --mode grid --gap 24
 mothref info references.moth --json
-```
-
-From the repository root, export the composition study with its thirds grid to a new JPEG.
-
-```sh
-mothref export docs/demos/en/composition.moth study.jpg --side 1600 --with-overlays
+mothref export references.moth study.jpg --side 1600
 ```
 
 Use `mothref --help`, the [CLI reference](docs/CLI.md) and the
@@ -322,7 +304,7 @@ Third-party fonts and code are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 PureRef import is built on a fork of [`purcore`](https://github.com/achrllrogia45/LazyRef) from LazyRef (MIT).
 "BeeRef", "PureRef" and "Milanote" are named only to describe compatibility; MothRef is not affiliated with them.
 
-Artwork in the screenshots and demo boards is by [David Revoy](https://www.davidrevoy.com):
+Artwork in the GIFs, screenshots and example files is by [David Revoy](https://www.davidrevoy.com):
 [Electron donor](https://www.peppercarrot.com/en/viewer/misc__2010-08-19-electron-donor_by-David-Revoy.html),
 [Peacock dragon](https://commons.wikimedia.org/wiki/File:2013-04-28_peacock-dragon_by-David-Revoy.jpg)
 and [Alice in Wonderland](https://www.davidrevoy.com/article36/alice-in-wonderland),
