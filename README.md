@@ -36,9 +36,9 @@ Drop images onto an infinite canvas, arrange them, keep them in view while you w
 | --- | --- |
 | [![Zooming into a selection and switching from thirds to the golden spiral](docs/showcase/guides.gif)](docs/showcase/guides.gif) | [![Choosing a pen color, circling a detail and erasing the stroke](docs/showcase/ink.gif)](docs/showcase/ink.gif) |
 | Press <kbd>Space</kbd> to fit the selected image. Compare the rule of thirds with the golden spiral. | Pick a pen color, circle the light source and erase the stroke. The underlying artwork stays intact. |
-| **Connected notes** | **High Medieval armour** |
-| [![An arrow connects a note to a detail and follows the note as it moves](docs/showcase/connect.gif)](docs/showcase/connect.gif) | [![20 museum photos of helmets, mail, plates and face guards](docs/showcase/armour.jpg)](docs/showcase/armour.jpg) |
-| Connect a note to a detail. Drag the note and the arrow stays attached at both ends. | [Open Armour.moth](docs/demos/armour/Armour.moth) to compare different views of the same object. [Museums and photo credits](docs/demos/armour/README.md) |
+| **Connected notes** | **Drawing session** |
+| [![An arrow connects a note to a detail and follows the note as it moves](docs/showcase/connect.gif)](docs/showcase/connect.gif) | [![Adding and selecting two poses, setting the timer and starting a mini window beside a blank Krita canvas](docs/showcase/session.gif)](docs/showcase/session.gif) |
+| Connect a note to a detail. Drag the note and the arrow stays attached at both ends. | Select the poses and click **Drawing session**. Set the interval and choose **Mini window on top**. The poses change while you draw in Krita. |
 
 ### Build a museum reference board with OpenCode and DeepSeek V4.1 Flash
 
@@ -310,6 +310,8 @@ Third-party fonts and code are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 PureRef import is built on a fork of [`purcore`](https://github.com/achrllrogia45/LazyRef) from LazyRef (MIT).
 "BeeRef", "PureRef" and "Milanote" are named only to describe compatibility; MothRef is not affiliated with them.
+
+The drawing session GIF uses a [photo](https://github.com/tensorflow/tfjs-models/blob/master/pose-detection/test_data/pose.jpg) and a [cropped video frame](https://github.com/tensorflow/tfjs-models/blob/master/pose-detection/test_data/pose_squats.mp4) from TensorFlow.js Models ([Apache 2.0](docs/showcase/Apache-2.0.txt)). The file drop is animated. The MothRef mini window recording is overlaid on a Krita screenshot.
 
 The [archived Codex demo](docs/showcase/web-en.gif) features prints by Katsushika Hokusai — [The Great Wave](https://commons.wikimedia.org/wiki/File:Great_Wave_off_Kanagawa2.jpg), [Red Fuji](https://commons.wikimedia.org/wiki/File:Red_Fuji_southern_wind_clear_morning.jpg), [Thunderstorm Beneath the Summit](https://commons.wikimedia.org/wiki/File:Katsushika_Hokusai%2C_tempesta_sotto_la_vetta%2C_dalla_serie_delle_36_vedute_del_monte_fuji%2C_1831_ca.jpg), [Under Mannen Bridge at Fukagawa](https://commons.wikimedia.org/wiki/File:%E5%86%A8%E5%B6%BD%E4%B8%89%E5%8D%81%E5%85%AD%E6%99%AF_%E6%B7%B1%E5%B7%9D%E4%B8%87%E5%B9%B4%E6%A9%8B%E4%B8%8B-Under_the_Mannen_Bridge_at_Fukagawa_%28Fukagawa_Mannenbashi_shita%29%2C_from_the_series_Thirty-six_Views_of_Mount_Fuji_%28Fugaku_sanj%C5%ABrokkei%29_MET_DP141017.jpg). Photograph of Thunderstorm Beneath the Summit by [Sailko](https://commons.wikimedia.org/wiki/User:Sailko), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Images resized and colors reduced for GIF.
 

@@ -36,9 +36,9 @@
 | --- | --- |
 | [![Увеличение фрагмента и смена сетки третей на золотую спираль](docs/showcase/guides.gif)](docs/showcase/guides.gif) | [![Выбор цвета пера, обводка детали и удаление штриха ластиком](docs/showcase/ink.gif)](docs/showcase/ink.gif) |
 | Нажмите <kbd>Space</kbd>, чтобы приблизить выделенное изображение. Сравните сетку третей и золотую спираль. | Выберите цвет пера, обведите источник света и сотрите штрих. Исходная иллюстрация останется целой. |
-| **Связи между объектами** | **Доспехи XI–XIII веков** |
-| [![Стрелка соединяет заметку с фрагментом и следует за ней при перемещении](docs/showcase/connect.gif)](docs/showcase/connect.gif) | [![20 музейных фотографий шлемов, кольчуг, пластин и защитных масок](docs/showcase/armour.jpg)](docs/showcase/armour.jpg) |
-| Соедините заметку с фрагментом. Когда вы двигаете заметку, стрелка остаётся привязанной к обоим объектам. | [Откройте Armour.moth](docs/demos/armour/Armour.moth), чтобы сравнить ракурсы одного экспоната. [Музеи и авторы фотографий](docs/demos/armour/README.md) |
+| **Связи между объектами** | **Сеанс набросков** |
+| [![Стрелка соединяет заметку с фрагментом и следует за ней при перемещении](docs/showcase/connect.gif)](docs/showcase/connect.gif) | [![Добавление и выделение двух поз, настройка таймера и запуск мини-окна рядом с чистым холстом Krita](docs/showcase/session.gif)](docs/showcase/session.gif) |
+| Соедините заметку с фрагментом. Когда вы двигаете заметку, стрелка остаётся привязанной к обоим объектам. | Выделите позы и нажмите **Сеанс набросков**. Задайте интервал и выберите **Мини‑окно поверх**. Позы будут сменяться, пока вы рисуете в Krita. |
 
 ### Музейные фотографии в MothRef через OpenCode и DeepSeek V4.1 Flash
 
@@ -323,6 +323,8 @@ docs/           format spec, architecture, decisions
 MothRef — свободная программа под лицензией **[GNU GPL v3.0 или новее](LICENSE)**. Сторонние шрифты и код перечислены в [THIRD_PARTY.md](THIRD_PARTY.md).
 
 Импорт PureRef основан на форке [`purcore`](https://github.com/achrllrogia45/LazyRef) из LazyRef (MIT). Названия «BeeRef», «PureRef» и «Milanote» упоминаются только для описания совместимости; MothRef не связан с ними.
+
+В GIF с сеансом набросков использованы [фотография](https://github.com/tensorflow/tfjs-models/blob/master/pose-detection/test_data/pose.jpg) и [кадр из видео](https://github.com/tensorflow/tfjs-models/blob/master/pose-detection/test_data/pose_squats.mp4) из TensorFlow.js Models ([Apache 2.0](docs/showcase/Apache-2.0.txt)). Кадр обрезан. Перетаскивание файлов показано с помощью анимации. Запись мини-окна MothRef наложена на снимок окна Krita.
 
 В [архивном ролике с Codex](docs/showcase/web-ru.gif) использованы гравюры Кацусики Хокусая — [Большая волна в Канагаве](https://commons.wikimedia.org/wiki/File:Great_Wave_off_Kanagawa2.jpg), [Красная Фудзи](https://commons.wikimedia.org/wiki/File:Red_Fuji_southern_wind_clear_morning.jpg), [Гроза под вершиной](https://commons.wikimedia.org/wiki/File:Katsushika_Hokusai%2C_tempesta_sotto_la_vetta%2C_dalla_serie_delle_36_vedute_del_monte_fuji%2C_1831_ca.jpg), [Под мостом Маннэн в Фукагаве](https://commons.wikimedia.org/wiki/File:%E5%86%A8%E5%B6%BD%E4%B8%89%E5%8D%81%E5%85%AD%E6%99%AF_%E6%B7%B1%E5%B7%9D%E4%B8%87%E5%B9%B4%E6%A9%8B%E4%B8%8B-Under_the_Mannen_Bridge_at_Fukagawa_%28Fukagawa_Mannenbashi_shita%29%2C_from_the_series_Thirty-six_Views_of_Mount_Fuji_%28Fugaku_sanj%C5%ABrokkei%29_MET_DP141017.jpg). Фотография «Грозы под вершиной» — [Sailko](https://commons.wikimedia.org/wiki/User:Sailko), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Для GIF уменьшены размер и число цветов.
 
