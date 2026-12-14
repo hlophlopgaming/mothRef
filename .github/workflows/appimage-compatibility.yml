@@ -7,15 +7,20 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_STRIP: 'true'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
 jobs:
-  jammy:
+  appimage-x86_64:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Build and package in Ubuntu 22.04
         run: |
-          docker run --rm -i -v "$PWD:/src" -w /src ubuntu:22.04 bash -euo pipefail <<'BUILD'
+          docker run --rm -i -e CARGO_PROFILE_RELEASE_LTO -e CARGO_PROFILE_RELEASE_STRIP \
+            -e CARGO_PROFILE_RELEASE_CODEGEN_UNITS -v "$PWD:/src" -w /src ubuntu:22.04 bash -euo pipefail <<'BUILD'
           export DEBIAN_FRONTEND=noninteractive
           apt-get update
           apt-get install -y build-essential pkg-config curl git cmake nasm file desktop-file-utils \
@@ -23,32 +28,15 @@ jobs:
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
           source "$HOME/.cargo/env"
           MOTHREF_RELEASE_BUILD=1 cargo build --locked --release -p mothref --target x86_64-unknown-linux-gnu
-          curl -fL --retry 3 -o linuxdeploy.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage
-          chmod +x linuxdeploy.AppImage
-          mkdir -p AppDir/usr/share/mime/packages AppDir/usr/share/licenses/mothref
-          cp packaging/linux/org.mothref.MothRef.xml AppDir/usr/share/mime/packages/
-          cp LICENSE THIRD_PARTY.md crates/moth-ui/fonts/LICENSE-*.txt AppDir/usr/share/licenses/mothref/
-          cp third_party/rav1d/COPYING AppDir/usr/share/licenses/mothref/LICENSE-rav1d.txt
-          cp docs/assets/icon/mothref-icon-512.png org.mothref.MothRef.png
-          export APPIMAGE_EXTRACT_AND_RUN=1 LDAI_OUTPUT=mothref-linux-x86_64.AppImage
-          libdir=/usr/lib/x86_64-linux-gnu
-          ./linuxdeploy.AppImage --appdir AppDir --executable target/x86_64-unknown-linux-gnu/release/mothref \
-            --desktop-file packaging/linux/org.mothref.MothRef.desktop --icon-file org.mothref.MothRef.png \
-            --library "$libdir/libxkbcommon-x11.so.0" --library "$libdir/libXcursor.so.1" \
-            --library "$libdir/libXi.so.6" --library "$libdir/libXrandr.so.2" --output appimage
+          bash packaging/linux/appimage.sh target/x86_64-unknown-linux-gnu/release/mothref mothref-linux-x86_64.AppImage
           BUILD
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mothref-jammy-x86_64
-          path: mothref-linux-x86_64.AppImage
-          if-no-files-found: error
       - name: Check packaged libraries and open a window offline in clean Ubuntu 22.04
         run: |
           docker build -t jammy-test - <<'IMAGE'
           FROM ubuntu:22.04
           RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y binutils xvfb xauth xdotool fonts-dejavu-core libgl1 libegl1 mesa-vulkan-drivers libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
           IMAGE
-          docker run --rm -i --network none -v "$PWD/mothref-linux-x86_64.AppImage:/app:ro" jammy-test bash -euo pipefail <<'TEST'
+          docker run --rm -i --network none -v "$PWD/dist/mothref-linux-x86_64.AppImage:/app:ro" jammy-test bash -euo pipefail <<'TEST'
           getconf GNU_LIBC_VERSION
           /app --appimage-extract >/dev/null
           find squashfs-root/usr/bin squashfs-root/usr/lib -type f -exec readelf -V {} + |
@@ -67,3 +55,92 @@ jobs:
             kill "$pid"
           '
           TEST
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mothref-appimage-x86_64
+          path: dist/mothref-linux-x86_64.AppImage
+          if-no-files-found: error
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            name: linux-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libdbus-1-dev cmake libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 rpm desktop-file-utils
+      - if: runner.os == 'Linux' && runner.arch == 'X64'
+        run: sudo apt-get install -y nasm
+      - uses: ilammy/setup-nasm@v1
+        if: runner.os != 'Linux'
+        with:
+          version: '2.16.03'
+          from-source: ${{ runner.os != 'Windows' }}
+      - uses: actions/setup-go@v5
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Install DEB and RPM packaging tool
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.4
+      - name: Verify tag matches Cargo version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          test "$RELEASE_TAG" = "v$version"
+      - run: cargo build --locked --release -p mothref --target ${{ matrix.target }}
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+          MOTHREF_RELEASE_BUILD: '1'
+      - name: Stage archives and native packages
+        run: python packaging/release.py native --target ${{ matrix.target }} --name ${{ matrix.name }}
+      - name: Build and check ARM64 AppImage
+        if: matrix.name == 'linux-arm64'
+        run: bash packaging/linux/appimage.sh package/mothref mothref-linux-arm64.AppImage
+      - name: Inspect, install and remove DEB and RPM packages
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        shell: bash
+        run: |
+          dpkg-deb --info dist/mothref-linux-x86_64.deb
+          dpkg-deb --contents dist/mothref-linux-x86_64.deb
+          rpm -qp --requires dist/mothref-linux-x86_64.rpm
+          rpm -qpl dist/mothref-linux-x86_64.rpm
+          sudo apt-get install -y ./dist/mothref-linux-x86_64.deb
+          /usr/bin/mothref --help
+          sudo apt-get remove -y mothref
+          docker run --rm --volume "$PWD/dist:/packages:ro" fedora:42 bash -ec 'dnf install -y /packages/mothref-linux-x86_64.rpm; mothref --help; rpm -e mothref; test ! -e /usr/bin/mothref'
+      - name: Build Windows setup wizard
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])'
+          & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" "/DAppVersion=$version" packaging/windows/mothref.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
+          $install = Join-Path $env:RUNNER_TEMP 'MothRef install check'
+          $setup = Start-Process dist/mothref-windows-x86_64-setup.exe -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$install`"") -Wait -PassThru
+          if ($setup.ExitCode -ne 0 -or !(Test-Path "$install/mothref.exe") -or !(Test-Path "$install/mothref.install")) { throw "Setup installation failed" }
+          $uninstall = Start-Process "$install/unins000.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path "$install/mothref.exe") -or (Test-Path "$install/mothref.install")) { throw "Setup uninstallation failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mothref-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
