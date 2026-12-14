@@ -16,7 +16,7 @@ class ReleaseInventory(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             for name in ("mothref-linux-x86_64.deb", "mothref-linux-x86_64.rpm",
-                         "mothref-linux-x86_64.AppImage", "mothref-windows-x86_64-setup.exe",
+                         "MothRef-x86_64.AppImage", "mothref-windows-x86_64-setup.exe",
                          "mothref-linux-arm64.AppImage",
                          "mothref-macos-arm64.dmg", "mothref-macos-x86_64.dmg",
                          "mothref-arch-build.tar.gz", "mothref-0.1.0-alpha.27-source.tar.gz",

@@ -136,7 +136,7 @@ jobs:
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
           source "$HOME/.cargo/env"
           MOTHREF_RELEASE_BUILD=1 cargo build --locked --release -p mothref --target x86_64-unknown-linux-gnu
-          bash packaging/linux/appimage.sh target/x86_64-unknown-linux-gnu/release/mothref mothref-linux-x86_64.AppImage
+          bash packaging/linux/appimage.sh target/x86_64-unknown-linux-gnu/release/mothref MothRef-x86_64.AppImage
           BUILD
       - name: Check packaged libraries and open a window offline in clean Ubuntu 22.04
         run: |
@@ -144,7 +144,7 @@ jobs:
           FROM ubuntu:22.04
           RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y binutils xvfb xauth xdotool fonts-dejavu-core libgl1 libegl1 mesa-vulkan-drivers libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
           IMAGE
-          docker run --rm -i --network none -v "$PWD/dist/mothref-linux-x86_64.AppImage:/app:ro" jammy-test bash -euo pipefail <<'TEST'
+          docker run --rm -i --network none -v "$PWD/dist/MothRef-x86_64.AppImage:/app:ro" jammy-test bash -euo pipefail <<'TEST'
           getconf GNU_LIBC_VERSION
           /app --appimage-extract >/dev/null
           find squashfs-root/usr/bin squashfs-root/usr/lib -type f -exec readelf -V {} + |
@@ -166,7 +166,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: mothref-appimage-x86_64
-          path: dist/mothref-linux-x86_64.AppImage
+          path: dist/MothRef-x86_64.AppImage
           if-no-files-found: error
   arch:
     needs: source
@@ -224,6 +224,8 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           python3 packaging/verify.py binaries
+          # Older updaters require the original asset name and its checksum.
+          ln binaries/MothRef-x86_64.AppImage binaries/mothref-linux-x86_64.AppImage
           (cd binaries && sha256sum * > SHA256SUMS)
           notes="docs/releases/$RELEASE_TAG.md"
           test -f "$notes"

@@ -43,7 +43,7 @@ enum Kind {
 impl Kind {
     fn asset(self) -> Option<&'static str> {
         match (self, env::consts::ARCH) {
-            (Self::AppImage, "x86_64") => Some("mothref-linux-x86_64.AppImage"),
+            (Self::AppImage, "x86_64") => Some("MothRef-x86_64.AppImage"),
             (Self::AppImage, "aarch64") => Some("mothref-linux-arm64.AppImage"),
             (Self::LinuxArchive, "x86_64") => Some("mothref-linux-x86_64.tar.gz"),
             (Self::LinuxArchive, "aarch64") => Some("mothref-linux-arm64.tar.gz"),

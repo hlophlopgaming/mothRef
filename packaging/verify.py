@@ -10,7 +10,7 @@ import zipfile
 def verify(directory):
     expected = {
         "mothref-linux-x86_64.tar.gz", "mothref-linux-x86_64.deb",
-        "mothref-linux-x86_64.rpm", "mothref-linux-x86_64.AppImage",
+        "mothref-linux-x86_64.rpm", "MothRef-x86_64.AppImage",
         "mothref-linux-arm64.tar.gz", "mothref-linux-arm64.AppImage",
         "mothref-windows-x86_64.zip", "mothref-windows-x86_64-setup.exe",
         "mothref-macos-arm64.tar.gz", "mothref-macos-arm64.dmg",

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+> **Linux x86_64 AppImage users — filename change in the next release**
+>
+> We are renaming `mothref-linux-x86_64.AppImage` to `MothRef-x86_64.AppImage`.
+> When the release is available, download `MothRef-x86_64.AppImage` manually from
+> [GitHub Releases](https://github.com/hlophlopgaming/mothRef/releases), make it
+> executable with `chmod +x MothRef-x86_64.AppImage` and launch it. Update any
+> shortcuts that point to the old filename. Older updaters can still use the
+> identical copy published under the old name. ARM64 users need no changes.
+
 - Lower the Linux x86_64 AppImage requirement from glibc 2.39 to 2.35 for Ubuntu 22.04 compatibility.
 
 ## 0.3.0-alpha.7 — 2026-12-14

@@ -16,7 +16,10 @@ To prepare the next version:
    `fuzz/Cargo.toml`. Refresh `Cargo.lock` with `cargo check --workspace` and
    `fuzz/Cargo.lock` with `cargo metadata --manifest-path fuzz/Cargo.toml --format-version 1`.
 2. Add `docs/releases/vVERSION.md` with downloads, changes and known limitations;
-   update `CHANGELOG.md`. Do not claim unfinished roadmap gates are complete.
+   update `CHANGELOG.md`. For the first release after `0.3.0-alpha.7`, copy the
+   x86_64 AppImage rename warning from Unreleased to the top of the GitHub release
+   notes. Link directly to that tag’s `MothRef-x86_64.AppImage` for manual download.
+   Do not claim unfinished roadmap gates are complete.
 3. Run the checks in `AGENTS.md`, commit the release and push it to `main`.
 4. Create and push an annotated tag matching the Cargo version, for example:
 
@@ -55,8 +58,8 @@ Examples, from a directory containing the downloaded release files:
 ```sh
 sudo apt install ./mothref-linux-x86_64.deb
 sudo dnf install ./mothref-linux-x86_64.rpm
-chmod +x mothref-linux-x86_64.AppImage
-./mothref-linux-x86_64.AppImage
+chmod +x MothRef-x86_64.AppImage
+./MothRef-x86_64.AppImage
 sudo pacman -U ./mothref-*-x86_64.pkg.tar.zst
 ```
 
@@ -73,6 +76,10 @@ recovery journals still live in the normal per-user directories. The roadmap's
 `portable.txt` mode with settings next to the executable is not implemented.
 Installers do not remove boards or user settings during uninstall.
 
+Use `MothRef-x86_64.AppImage` in new release notes. The publish job also provides
+the same file as `mothref-linux-x86_64.AppImage` because older updaters require
+that exact filename and its own entry in `SHA256SUMS`.
+
 The x86_64 AppImage targets Ubuntu 22.04 (glibc 2.35) starting with the release
 after 0.3.0-alpha.7. Linux archives, DEB, RPM and the ARM64 AppImage retain the
 Ubuntu 24.04 (glibc 2.39) baseline. The x86_64 AppImage builds in a separate
@@ -82,7 +89,7 @@ window must remain visible for 12 seconds.
 
 AppImage bundles discoverable runtime libraries, but still needs a compatible
 host glibc and graphics drivers. Without FUSE, use
-`APPIMAGE_EXTRACT_AND_RUN=1 ./mothref-linux-x86_64.AppImage`.
+`APPIMAGE_EXTRACT_AND_RUN=1 ./MothRef-x86_64.AppImage`.
 Linux ARM32, native Windows ARM, universal macOS bundles, MSI, Flatpak and package
 repository publication are not part of this matrix.
 
