@@ -306,10 +306,14 @@ impl Shortcuts {
                         .iter()
                         .position(|index| *index == self.selected)
                         .unwrap_or(0);
-                    let reveal = reselect
-                        || ui.input(|i| {
-                            i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowUp)
-                        });
+                    let navigating = ui.input(|i| {
+                        i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowUp)
+                    });
+                    // egui schedules directional focus before the palette consumes the key.
+                    if navigating && input.has_focus() {
+                        ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+                    }
+                    let reveal = reselect || navigating;
                     if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown))
                     {
                         self.selected = available
