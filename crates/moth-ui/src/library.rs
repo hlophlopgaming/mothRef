@@ -280,21 +280,27 @@ impl Library {
         selected: bool,
         count: usize,
     ) -> egui::Response {
-        ui.horizontal(|ui| {
-            let tokens = crate::tokens(ui.ctx());
-            let area = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(20., 30.));
+        let tokens = crate::tokens(ui.ctx());
+        let slot = egui::IdSalt::new("navigation_mark");
+        let glyph = egui::Atom::custom(slot, egui::Vec2::splat(f32::from(tokens.space_content)));
+        let row = egui::Button::selectable(selected, (glyph, label))
+            .shortcut_text(count.to_string())
+            .min_size(egui::vec2(
+                ui.available_width(),
+                ui.spacing().interact_size.y,
+            ))
+            .truncate()
+            .atom_ui(ui);
+        if let Some(rect) = row.rect(slot) {
             match mark {
-                Ok(icon) => icons::paint(ui, area, icon, tokens.text_muted),
+                Ok(icon) => icons::paint(ui, rect, icon, tokens.text_muted),
                 Err(color) => {
-                    ui.painter().circle_filled(area.center(), 5., color);
+                    ui.painter()
+                        .circle_filled(rect.center(), f32::from(tokens.space_xs), color);
                 }
             }
-            ui.add_space(tokens.space_xl as f32);
-            let response = ui.add(egui::Button::selectable(selected, label).truncate());
-            side_count(ui, count);
-            response
-        })
-        .inner
+        }
+        row.response
     }
     fn sidebar(
         &mut self,
@@ -417,6 +423,9 @@ impl Library {
                 }
             });
         }
+        if tags.is_empty() {
+            return;
+        }
         ui.add_space(tokens.space_xl as f32);
         ui.label(
             egui::RichText::new(text(Text::SmartCollections).to_uppercase())
@@ -444,9 +453,14 @@ impl Library {
         let mut tags: Vec<_> = cards.iter().flat_map(|c| c.tags.iter()).collect();
         tags.sort();
         tags.dedup();
-        if ui.available_width() > 700. {
+        // Choose one navigation mode before laying out either panel. Otherwise a
+        // sidebar can make the central area compact and render a second search.
+        let width = ui.available_width();
+        let sidebar_width = (width * 0.22).clamp(160., 280.);
+        let wide = width > 700. + sidebar_width;
+        if wide {
             egui::Panel::left("library_sidebar")
-                .exact_size((ui.available_width() * 0.22).clamp(160., 280.))
+                .exact_size(sidebar_width)
                 .frame(
                     egui::Frame::new()
                         .fill(ui.visuals().panel_fill)
@@ -462,7 +476,7 @@ impl Library {
             .frame(
                 egui::Frame::new()
                     .fill(crate::tokens(ui.ctx()).sidebar)
-                    .inner_margin(if ui.available_width() > 700. {
+                    .inner_margin(if wide {
                         crate::tokens(ui.ctx()).space_section as i8
                     } else {
                         crate::tokens(ui.ctx()).space_header as i8
@@ -504,16 +518,14 @@ impl Library {
                                 .map_or(text(Text::AllBoards), |f| f.name.as_str()),
                         }),
                     );
+                    if cards.is_empty() {
+                        return;
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        intent.browse = ui.button(text(Text::OpenFile)).clicked();
-                        intent.new = ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new(format!("+  {}", text(Text::NewBoard)))
-                                        .color(crate::tokens(ui.ctx()).on_accent),
-                                )
-                                .fill(crate::tokens(ui.ctx()).accent),
-                            )
+                        intent.new =
+                            icons::primary_button(ui, text(Text::NewBoard), true).clicked();
+                        intent.browse = ui
+                            .add(egui::Button::new(text(Text::OpenFile)).frame(false))
                             .clicked();
                         if icons::button(ui, Icon::List, text(Text::ListView), self.list).clicked()
                         {
@@ -532,21 +544,23 @@ impl Library {
                             });
                     });
                 });
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{}  ·  {}",
-                        crate::counted(
-                            crate::locale(),
-                            indices.len(),
-                            [Text::BoardOne, Text::BoardFew, Text::BoardMany]
-                        ),
-                        size(indices.iter().map(|&i| cards[i].bytes).sum::<u64>())
-                    ))
-                    .small()
-                    .color(crate::tokens(ui.ctx()).text_muted),
-                );
+                if !cards.is_empty() {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{}  ·  {}",
+                            crate::counted(
+                                crate::locale(),
+                                indices.len(),
+                                [Text::BoardOne, Text::BoardFew, Text::BoardMany]
+                            ),
+                            size(indices.iter().map(|&i| cards[i].bytes).sum::<u64>())
+                        ))
+                        .small()
+                        .color(crate::tokens(ui.ctx()).text_muted),
+                    );
+                }
                 ui.add_space(crate::tokens(ui.ctx()).space_l as f32);
-                if ui.available_width() <= 700. {
+                if !wide {
                     self.search(ui);
                     ui.horizontal_wrapped(|ui| {
                         let mut views = vec![
@@ -562,34 +576,60 @@ impl Library {
                         }
                     });
                 }
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .selectable_label(self.tag.is_none(), text(Text::All))
-                        .clicked()
-                    {
-                        self.tag = None;
-                    }
-                    for tag in tags.iter().take(12) {
+                if !tags.is_empty() || self.tag.is_some() {
+                    ui.horizontal_wrapped(|ui| {
                         if ui
-                            .selectable_label(self.tag.as_ref() == Some(*tag), format!("#{tag}"))
+                            .selectable_label(self.tag.is_none(), text(Text::All))
                             .clicked()
                         {
-                            self.tag = Some((*tag).clone());
+                            self.tag = None;
                         }
-                    }
-                });
-                ui.add_space(crate::tokens(ui.ctx()).space_m as f32);
-                if indices.is_empty() {
-                    ui.add_space(crate::tokens(ui.ctx()).space_empty as f32);
-                    ui.vertical_centered(|ui| {
-                        ui.label(text(if cards.is_empty() {
-                            Text::LibraryEmpty
-                        } else if matches!(self.view, View::Folder(_)) && self.search.is_empty() {
-                            Text::FolderEmpty
-                        } else {
-                            Text::NoMatches
-                        }));
+                        for tag in tags.iter().take(12) {
+                            if ui
+                                .selectable_label(
+                                    self.tag.as_ref() == Some(*tag),
+                                    format!("#{tag}"),
+                                )
+                                .clicked()
+                            {
+                                self.tag = Some((*tag).clone());
+                            }
+                        }
                     });
+                }
+                let tokens = crate::tokens(ui.ctx());
+                ui.add_space(f32::from(tokens.space_m));
+                if indices.is_empty() {
+                    let message = if cards.is_empty() {
+                        Text::LibraryEmpty
+                    } else if matches!(self.view, View::Folder(_)) && self.search.is_empty() {
+                        Text::FolderEmpty
+                    } else {
+                        Text::NoMatches
+                    };
+                    ui.add_space(f32::from(tokens.space_section));
+                    ui.add_space((ui.available_height() * 0.18).min(f32::from(tokens.space_empty)));
+                    ui.vertical_centered(|ui| {
+                        if cards.is_empty() {
+                            let (mark, _) = ui.allocate_exact_size(
+                                egui::Vec2::splat(f32::from(tokens.space_section) * 2.),
+                                egui::Sense::hover(),
+                            );
+                            crate::brand::paint(ui, mark);
+                            ui.heading("MothRef");
+                        }
+                        ui.add_space(f32::from(tokens.space_s));
+                        ui.label(egui::RichText::new(text(message)).color(tokens.text_muted));
+                        if cards.is_empty() {
+                            ui.add_space(f32::from(tokens.space_m));
+                            intent.new =
+                                icons::primary_button(ui, text(Text::NewBoard), true).clicked();
+                            intent.browse = ui
+                                .add(egui::Button::new(text(Text::OpenFile)).frame(false))
+                                .clicked();
+                        }
+                    });
+                    return;
                 }
                 // Only the rows on screen are laid out, so a library of thousands of
                 // boards costs what the visible cards cost.
@@ -829,48 +869,42 @@ impl Library {
             });
         if let Some(index) = self.editing.filter(|&i| i < cards.len()) {
             let tokens = crate::tokens(ui.ctx());
-            egui::Modal::new(egui::Id::unique("catalog_tags"))
-                .frame(
-                    egui::Frame::popup(&ui.ctx().global_style())
-                        .corner_radius(tokens.radius_l)
-                        .inner_margin(egui::Margin::same(tokens.space_xl as i8)),
-                )
-                .show(ui.ctx(), |ui| {
-                    ui.set_width(
-                        (tokens.space_xl as f32 * 15.)
-                            .min(ui.ctx().content_rect().width() - tokens.space_xl as f32 * 4.)
-                            .max(1.),
-                    );
-                    icons::dialog_title(ui, text(Text::EditTags));
-                    ui.label(egui::RichText::new(&cards[index].title).color(tokens.text_muted));
-                    ui.add_space(tokens.space_s as f32);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.edit_tags)
-                            .char_limit(264)
-                            .hint_text(text(Text::TagsHint))
-                            .desired_width(f32::INFINITY),
-                    );
-                    ui.add_space(tokens.space_l as f32);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new(text(Text::Apply)).color(tokens.on_accent),
-                                )
-                                .fill(tokens.accent),
+            crate::theme::dialog(ui.ctx(), egui::Id::unique("catalog_tags")).show(ui.ctx(), |ui| {
+                ui.set_width(
+                    (tokens.space_xl as f32 * 15.)
+                        .min(ui.ctx().content_rect().width() - tokens.space_xl as f32 * 4.)
+                        .max(1.),
+                );
+                icons::dialog_title(ui, text(Text::EditTags));
+                ui.label(egui::RichText::new(&cards[index].title).color(tokens.text_muted));
+                ui.add_space(tokens.space_s as f32);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.edit_tags)
+                        .char_limit(264)
+                        .hint_text(text(Text::TagsHint))
+                        .desired_width(f32::INFINITY),
+                );
+                ui.add_space(tokens.space_l as f32);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(text(Text::Apply)).color(tokens.on_accent),
                             )
-                            .clicked()
-                        {
-                            intent.tags = Some((index, self.edit_tags.clone()));
-                            self.backup_target = None;
-                            self.editing = None;
-                        }
-                        if ui.button(text(Text::Cancel)).clicked() {
-                            self.backup_target = None;
-                            self.editing = None;
-                        }
-                    });
+                            .fill(tokens.accent),
+                        )
+                        .clicked()
+                    {
+                        intent.tags = Some((index, self.edit_tags.clone()));
+                        self.backup_target = None;
+                        self.editing = None;
+                    }
+                    if ui.button(text(Text::Cancel)).clicked() {
+                        self.backup_target = None;
+                        self.editing = None;
+                    }
                 });
+            });
         }
         self.naming_dialog(ui.ctx(), &mut intent);
         if let Some(CardDrag(index)) = egui::DragAndDrop::payload::<CardDrag>(ui.ctx()).as_deref()
@@ -902,13 +936,9 @@ impl Library {
         }
         if let Some(index) = self.trashing.filter(|&i| i < cards.len()) {
             let tokens = crate::tokens(ui.ctx());
-            egui::Modal::new(egui::Id::unique("catalog_trash"))
-                .frame(
-                    egui::Frame::popup(&ui.ctx().global_style())
-                        .corner_radius(tokens.radius_l)
-                        .inner_margin(egui::Margin::same(tokens.space_xl as i8)),
-                )
-                .show(ui.ctx(), |ui| {
+            crate::theme::dialog(ui.ctx(), egui::Id::unique("catalog_trash")).show(
+                ui.ctx(),
+                |ui| {
                     ui.set_width(
                         (tokens.space_xl as f32 * 15.)
                             .min(ui.ctx().content_rect().width() - tokens.space_xl as f32 * 4.)
@@ -939,7 +969,8 @@ impl Library {
                             self.trashing = None;
                         }
                     });
-                });
+                },
+            );
         } else {
             self.trashing = None;
         }
@@ -952,67 +983,61 @@ impl Library {
         };
         let tokens = crate::tokens(ctx);
         let mut close = false;
-        egui::Modal::new(egui::Id::unique("library_folder_name"))
-            .frame(
-                egui::Frame::popup(&ctx.global_style())
-                    .corner_radius(tokens.radius_l)
-                    .inner_margin(egui::Margin::same(tokens.space_xl as i8)),
-            )
-            .show(ctx, |ui| {
-                ui.set_width(
-                    (tokens.space_xl as f32 * 13.)
-                        .min(ctx.content_rect().width() - tokens.space_xl as f32 * 4.)
-                        .max(1.),
+        crate::theme::dialog(ctx, egui::Id::unique("library_folder_name")).show(ctx, |ui| {
+            ui.set_width(
+                (tokens.space_xl as f32 * 13.)
+                    .min(ctx.content_rect().width() - tokens.space_xl as f32 * 4.)
+                    .max(1.),
+            );
+            icons::dialog_title(
+                ui,
+                text(if folder.is_some() {
+                    Text::RenameFolderTitle
+                } else {
+                    Text::NewFolder
+                }),
+            );
+            ui.add_space(tokens.space_s as f32);
+            let field = ui.add(
+                egui::TextEdit::singleline(name)
+                    .char_limit(64)
+                    .hint_text(text(Text::FolderNameHint))
+                    .desired_width(f32::INFINITY),
+            );
+            if !field.has_focus() && !field.lost_focus() {
+                field.request_focus();
+            }
+            let submitted = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.add_space(tokens.space_l as f32);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let ready = !name.trim().is_empty();
+                let confirm = ui.add_enabled(
+                    ready,
+                    egui::Button::new(
+                        egui::RichText::new(text(if folder.is_some() {
+                            Text::RenameButton
+                        } else {
+                            Text::CreateFolder
+                        }))
+                        .color(tokens.on_accent),
+                    )
+                    .fill(tokens.accent),
                 );
-                icons::dialog_title(
-                    ui,
-                    text(if folder.is_some() {
-                        Text::RenameFolderTitle
-                    } else {
-                        Text::NewFolder
-                    }),
-                );
-                ui.add_space(tokens.space_s as f32);
-                let field = ui.add(
-                    egui::TextEdit::singleline(name)
-                        .char_limit(64)
-                        .hint_text(text(Text::FolderNameHint))
-                        .desired_width(f32::INFINITY),
-                );
-                if !field.has_focus() && !field.lost_focus() {
-                    field.request_focus();
+                if ready && (confirm.clicked() || submitted) {
+                    intent.folder = Some(match folder {
+                        Some(id) => FolderChange::Rename(*id, name.trim().to_owned()),
+                        None => FolderChange::Create(name.trim().to_owned()),
+                    });
+                    close = true;
                 }
-                let submitted = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                ui.add_space(tokens.space_l as f32);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let ready = !name.trim().is_empty();
-                    let confirm = ui.add_enabled(
-                        ready,
-                        egui::Button::new(
-                            egui::RichText::new(text(if folder.is_some() {
-                                Text::RenameButton
-                            } else {
-                                Text::CreateFolder
-                            }))
-                            .color(tokens.on_accent),
-                        )
-                        .fill(tokens.accent),
-                    );
-                    if ready && (confirm.clicked() || submitted) {
-                        intent.folder = Some(match folder {
-                            Some(id) => FolderChange::Rename(*id, name.trim().to_owned()),
-                            None => FolderChange::Create(name.trim().to_owned()),
-                        });
-                        close = true;
-                    }
-                    if ui.button(text(Text::Cancel)).clicked() {
-                        close = true;
-                    }
-                });
-                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if ui.button(text(Text::Cancel)).clicked() {
                     close = true;
                 }
             });
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                close = true;
+            }
+        });
         if close {
             self.naming = None;
         }

@@ -330,6 +330,13 @@ impl Tools {
     pub fn blocked(&self) -> bool {
         self.edit.open || self.arrange.open || self.export.open
     }
+    pub(super) fn notices(&mut self, ctx: &egui::Context, board: &Document, reduced_motion: bool) {
+        viewer_notice(ctx, &mut self.viewer, board, reduced_motion);
+        import_notice(ctx, board, reduced_motion);
+        flash_notice(ctx, board, reduced_motion);
+        save_notice(ctx, board, reduced_motion);
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -345,16 +352,8 @@ impl Tools {
             && !self.pickers.open
             && !self.gamut.open
         {
-            viewer_notice(ui.ctx(), &mut self.viewer, board, settings.reduced_motion);
-            flash_notice(ui.ctx(), board, settings.reduced_motion);
-            import_notice(ui.ctx(), board, settings.reduced_motion);
-            save_notice(ui.ctx(), board, settings.reduced_motion);
             return Vec::new();
         }
-        viewer_notice(ui.ctx(), &mut self.viewer, board, settings.reduced_motion);
-        flash_notice(ui.ctx(), board, settings.reduced_motion);
-        import_notice(ui.ctx(), board, settings.reduced_motion);
-        save_notice(ui.ctx(), board, settings.reduced_motion);
         let mut intents = Vec::new();
         let items: Vec<_> = board
             .selection
@@ -829,11 +828,7 @@ fn side_panel(
     let tokens = moth_ui::tokens(ctx);
     let gap = tokens.space_m as f32;
     let viewport = ctx.content_rect();
-    let start = top.unwrap_or_else(|| {
-        ctx.data(|d| d.get_temp::<f32>(egui::Id::unique("window_bar_bottom")))
-            .unwrap_or(viewport.top())
-            + gap
-    });
+    let start = top.unwrap_or_else(|| moth_ui::layout::top(ctx, viewport) + gap);
     let width = (tokens.space_xl as f32 * 13.)
         .min(viewport.width() - gap * 2.)
         .max(1.);
@@ -1030,13 +1025,8 @@ impl Tools {
         if !has_selection {
             self.export.selection_only = false;
         }
-        let modal = egui::Modal::new(egui::Id::unique("export_dialog"))
-            .frame(
-                egui::Frame::popup(&ctx.global_style())
-                    .corner_radius(tokens.radius_l)
-                    .inner_margin(egui::Margin::same(tokens.space_l as i8)),
-            )
-            .show(ctx, |ui| {
+        let modal =
+            moth_ui::theme::dialog(ctx, egui::Id::unique("export_dialog")).show(ctx, |ui| {
                 let width = (f32::from(tokens.space_xl) * 18.)
                     .min(ctx.content_rect().width() - f32::from(tokens.space_xl) * 3.)
                     .max(1.);
@@ -1168,14 +1158,7 @@ fn viewer_notice(
             message,
         },
     };
-    bottom_notice(
-        ctx,
-        "viewer_feedback",
-        &["bottom_toolbar", "selection_badge", "added_feedback"],
-        alpha,
-        reduced_motion,
-        content,
-    );
+    bottom_notice(ctx, "viewer_feedback", alpha, reduced_motion, content);
 }
 /// How long a finished notice stays, then how long it fades.
 const NOTICE_SHOWN: f32 = 2.4;
@@ -1198,12 +1181,6 @@ fn import_notice(ctx: &egui::Context, board: &Document, reduced_motion: bool) {
     bottom_notice(
         ctx,
         "import_progress",
-        &[
-            "bottom_toolbar",
-            "selection_badge",
-            "added_feedback",
-            "viewer_feedback",
-        ],
         1.,
         reduced_motion,
         NoticeContent::Progress(
@@ -1233,14 +1210,6 @@ fn save_notice(ctx: &egui::Context, board: &Document, reduced_motion: bool) {
     bottom_notice(
         ctx,
         "save_progress",
-        &[
-            "bottom_toolbar",
-            "selection_badge",
-            "added_feedback",
-            "viewer_feedback",
-            "import_progress",
-            "flash_feedback",
-        ],
         1.,
         reduced_motion,
         NoticeContent::Progress(label),
@@ -1266,13 +1235,6 @@ fn flash_notice(ctx: &egui::Context, board: &Document, reduced_motion: bool) {
     bottom_notice(
         ctx,
         "flash_feedback",
-        &[
-            "bottom_toolbar",
-            "selection_badge",
-            "added_feedback",
-            "viewer_feedback",
-            "import_progress",
-        ],
         alpha,
         reduced_motion,
         NoticeContent::Done { message, ok: *ok },
@@ -1282,7 +1244,6 @@ fn flash_notice(ctx: &egui::Context, board: &Document, reduced_motion: bool) {
 fn bottom_notice(
     ctx: &egui::Context,
     id: &str,
-    below: &[&str],
     alpha: f32,
     reduced_motion: bool,
     content: NoticeContent<'_>,
@@ -1290,8 +1251,8 @@ fn bottom_notice(
     let tokens = moth_ui::tokens(ctx);
     let gap = tokens.space_m as f32;
     let viewport = ctx.content_rect();
-    let bottom = moth_ui::canvas::notice_bottom(ctx, viewport, below);
-    egui::Area::new(egui::Id::unique(id))
+    let bottom = moth_ui::layout::bottom(ctx, viewport);
+    let notice = egui::Area::new(egui::Id::unique(id))
         .order(egui::Order::Foreground)
         .interactable(false)
         .constrain_to(viewport)
@@ -1333,6 +1294,7 @@ fn bottom_notice(
                     });
                 });
         });
+    moth_ui::layout::reserve_bottom(ctx, notice.response.rect);
 }
 fn export_feedback(ui: &mut egui::Ui, board: &Document) {
     if board.file.exporting {

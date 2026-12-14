@@ -34,7 +34,7 @@ impl Shortcuts {
     pub fn toast(&mut self, ctx: &egui::Context, enabled: bool, reduced_motion: bool) {
         const SHOWN: f32 = 1.4;
         const FADE: f32 = 0.35;
-        if !enabled {
+        if !enabled || self.palette {
             self.toast = None;
         }
         let Some(toast) = &mut self.toast else {
@@ -53,16 +53,7 @@ impl Shortcuts {
         let tokens = moth_ui::tokens(ctx);
         let gap = tokens.space_m as f32;
         let viewport = ctx.content_rect();
-        let bottom = moth_ui::canvas::notice_bottom(
-            ctx,
-            viewport,
-            &[
-                "bottom_toolbar",
-                "selection_badge",
-                "added_feedback",
-                "viewer_feedback",
-            ],
-        );
+        let bottom = moth_ui::layout::bottom(ctx, viewport);
         let label = text(toast.action.label());
         let keys = self.registry.label(toast.action);
         egui::Area::new(egui::Id::unique("hotkey_feedback"))
@@ -154,7 +145,7 @@ impl Shortcuts {
         Some(registry)
     }
     pub fn results(&self) -> Vec<Action> {
-        let query = self.query.to_lowercase();
+        let query = self.query.trim().to_lowercase();
         ACTIONS
             .iter()
             .copied()
@@ -178,7 +169,7 @@ impl Shortcuts {
             .collect()
     }
     fn settings_results(&self) -> Vec<usize> {
-        let query = self.query.to_lowercase();
+        let query = self.query.trim().to_lowercase();
         super::settings::SCHEMA
             .iter()
             .enumerate()
@@ -207,84 +198,95 @@ impl Shortcuts {
         let mut setting = None;
         let mut changed = false;
         if self.sheet {
-            let response =
-                egui::Modal::new(egui::Id::unique("shortcut_cheatsheet")).show(ui.ctx(), |ui| {
-                    ui.set_width((ui.ctx().content_rect().width() - 40.).clamp(1., 650.));
-                    moth_ui::icons::dialog_title(ui, text(Text::CheatSheet));
-                    let input = ui.add(
-                        egui::TextEdit::singleline(&mut self.filter)
-                            .hint_text(text(Text::SearchActions))
-                            .char_limit(128),
-                    );
-                    if self.focus {
-                        input.request_focus();
-                        self.focus = false;
-                    }
-                    let query = self.filter.to_lowercase();
-                    egui::ScrollArea::vertical()
-                        .max_height(ui.ctx().content_rect().height() * 0.65)
-                        .show(ui, |ui| {
-                            for category in [
-                                Text::CategoryBoard,
-                                Text::CategoryView,
-                                Text::CategoryEdit,
-                                Text::CategoryPointer,
-                            ] {
-                                let actions: Vec<_> = ACTIONS
-                                    .iter()
-                                    .filter(|a| {
-                                        a.category() == category
-                                            && (text(a.label()).to_lowercase().contains(&query)
-                                                || a.id().to_lowercase().contains(&query)
-                                                || self
-                                                    .registry
-                                                    .label(**a)
-                                                    .to_lowercase()
-                                                    .contains(&query)
-                                                || text(category).to_lowercase().contains(&query))
-                                    })
-                                    .collect();
-                                if actions.is_empty() {
-                                    continue;
-                                }
-                                ui.label(egui::RichText::new(text(category)).strong());
-                                for action in actions {
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.label(text(action.label()));
-                                        ui.monospace(self.registry.label(*action));
-                                    });
-                                }
+            let response = moth_ui::theme::dialog(
+                ui.ctx(),
+                egui::Id::unique("shortcut_cheatsheet"),
+            )
+            .show(ui.ctx(), |ui| {
+                ui.set_width((ui.ctx().content_rect().width() - 40.).clamp(1., 480.));
+                moth_ui::icons::dialog_title(ui, text(Text::CheatSheet));
+                let input = ui.add(
+                    egui::TextEdit::singleline(&mut self.filter)
+                        .hint_text(text(Text::SearchActions))
+                        .desired_width(f32::INFINITY)
+                        .char_limit(128),
+                );
+                if self.focus {
+                    input.request_focus();
+                    self.focus = false;
+                }
+                let query = self.filter.to_lowercase();
+                egui::ScrollArea::vertical()
+                    .max_height(ui.ctx().content_rect().height() * 0.65)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for category in [
+                            Text::CategoryBoard,
+                            Text::CategoryView,
+                            Text::CategoryEdit,
+                            Text::CategoryPointer,
+                        ] {
+                            let actions: Vec<_> = ACTIONS
+                                .iter()
+                                .filter(|a| {
+                                    a.category() == category
+                                        && (text(a.label()).to_lowercase().contains(&query)
+                                            || a.id().to_lowercase().contains(&query)
+                                            || self
+                                                .registry
+                                                .label(**a)
+                                                .to_lowercase()
+                                                .contains(&query)
+                                            || text(category).to_lowercase().contains(&query))
+                                })
+                                .collect();
+                            if actions.is_empty() {
+                                continue;
                             }
-                        });
-                    if ui.button(text(Text::Shortcuts)).clicked() {
-                        self.open_settings();
-                    }
-                    if ui.button(text(Text::Cancel)).clicked() {
-                        self.sheet = false;
-                    }
-                });
+                            ui.label(egui::RichText::new(text(category)).strong());
+                            for action in actions {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.monospace(self.registry.label(*action));
+                                        ui.with_layout(
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| ui.label(text(action.label())),
+                                        );
+                                    },
+                                );
+                            }
+                        }
+                    });
+                if ui.button(text(Text::Shortcuts)).clicked() {
+                    self.open_settings();
+                }
+                if ui.button(text(Text::Cancel)).clicked() {
+                    self.sheet = false;
+                }
+            });
             if response.should_close() {
                 self.sheet = false;
             }
         }
         if self.palette {
-            let response =
-                egui::Modal::new(egui::Id::unique("command_palette")).show(ui.ctx(), |ui| {
+            let response = moth_ui::theme::dialog(ui.ctx(), egui::Id::unique("command_palette"))
+                .show(ui.ctx(), |ui| {
                     ui.set_width((ui.ctx().content_rect().width() - 40.).clamp(1., 560.));
                     let height = (ui.ctx().content_rect().height() * 0.7).min(500.);
                     ui.set_height(height);
                     moth_ui::icons::dialog_title(ui, text(Text::CommandPalette));
                     let input = ui.add(
                         egui::TextEdit::singleline(&mut self.query)
+                            .hint_text(text(Text::SearchActions))
                             .char_limit(128)
                             .desired_width(f32::INFINITY),
                     );
+                    let reset = self.focus || input.changed();
                     if self.focus {
                         input.request_focus();
                         self.focus = false;
-                    }
-                    if input.changed() {
-                        self.selected = 0;
                     }
                     let results = self.results();
                     let settings = self.settings_results();
@@ -296,16 +298,18 @@ impl Shortcuts {
                         .map(|(index, _)| index)
                         .chain(results.len()..total)
                         .collect();
-                    if !available.contains(&self.selected) {
+                    let reselect = reset || !available.contains(&self.selected);
+                    if reselect {
                         self.selected = available.first().copied().unwrap_or(0);
                     }
                     let cursor = available
                         .iter()
                         .position(|index| *index == self.selected)
                         .unwrap_or(0);
-                    let navigate = ui.input(|i| {
-                        i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowUp)
-                    });
+                    let reveal = reselect
+                        || ui.input(|i| {
+                            i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowUp)
+                        });
                     if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown))
                     {
                         self.selected = available
@@ -324,73 +328,95 @@ impl Shortcuts {
                         if self.selected >= results.len() {
                             setting = settings.get(self.selected - results.len()).copied();
                         }
+                        if action.is_none() && setting.is_none() {
+                            input.request_focus();
+                        }
                     }
-                    if total == 0 {
-                        ui.label(text(Text::NoActions));
+                    let footer = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+                    let mut list = egui::ScrollArea::vertical()
+                        .animated(false)
+                        .max_height((ui.available_height() - footer).max(1.))
+                        .auto_shrink([false, false]);
+                    if reset {
+                        list = list.vertical_scroll_offset(0.);
                     }
-                    egui::ScrollArea::vertical()
-                        .max_height((height - 140.).max(1.))
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            let mut category = None;
-                            for (index, candidate) in results.iter().enumerate() {
-                                if category != Some(candidate.category()) {
-                                    ui.strong(text(candidate.category()));
-                                    category = Some(candidate.category());
-                                }
-                                let response = ui
-                                    .add_enabled_ui(enabled(*candidate), |ui| {
-                                        ui.add_sized(
-                                            [ui.available_width(), ui.spacing().interact_size.y],
-                                            egui::Button::new(text(candidate.label()))
-                                                .shortcut_text(self.registry.label(*candidate))
-                                                .selected(index == self.selected),
-                                        )
-                                    })
-                                    .inner;
-                                if index == self.selected && navigate {
-                                    response.scroll_to_me(Some(egui::Align::Center));
-                                }
-                                if response.clicked() {
-                                    action = Some(*candidate);
-                                }
+                    list.show(ui, |ui| {
+                        if total == 0 {
+                            ui.label(text(Text::NoActions));
+                        }
+                        for (index, candidate) in results.iter().enumerate() {
+                            let selected = !available.is_empty() && index == self.selected;
+                            let response = ui
+                                .add_enabled_ui(enabled(*candidate), |ui| {
+                                    ui.add_sized(
+                                        [ui.available_width(), ui.spacing().interact_size.y],
+                                        egui::Button::selectable(selected, text(candidate.label()))
+                                            .shortcut_text(self.registry.label(*candidate)),
+                                    )
+                                })
+                                .inner;
+                            if selected && reveal {
+                                response.scroll_to_me(None);
                             }
-                            if !settings.is_empty() {
-                                ui.strong(text(Text::Settings));
+                            if response.clicked() {
+                                action = Some(*candidate);
                             }
-                            for (offset, index) in settings.iter().enumerate() {
-                                let entry = &super::settings::SCHEMA[*index];
-                                let label = format!(
-                                    "{} › {} › {}",
-                                    text(Text::Settings),
-                                    text(entry.section.label()),
-                                    text(entry.label)
+                        }
+                        if !settings.is_empty() {
+                            ui.strong(text(Text::Settings));
+                        }
+                        for (offset, index) in settings.iter().enumerate() {
+                            let entry = &super::settings::SCHEMA[*index];
+                            let label = format!(
+                                "{} › {} › {}",
+                                text(Text::Settings),
+                                text(entry.section.label()),
+                                text(entry.label)
+                            );
+                            let response = ui.add_sized(
+                                [ui.available_width(), ui.spacing().interact_size.y],
+                                egui::Button::selectable(
+                                    self.selected == results.len() + offset,
+                                    label,
+                                )
+                                .shortcut_text(""),
+                            );
+                            if response.clicked() {
+                                setting = Some(*index);
+                            }
+                            if reveal && self.selected == results.len() + offset {
+                                response.scroll_to_me(None);
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button(text(Text::Cancel)).clicked() {
+                            self.palette = false;
+                        }
+                        if !available.is_empty() {
+                            let hint = ui.painter().layout_no_wrap(
+                                text(Text::PaletteKeys).to_owned(),
+                                egui::TextStyle::Body.resolve(ui.style()),
+                                moth_ui::tokens(ui.ctx()).text_muted,
+                            );
+                            if hint.size().x <= ui.available_width() {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(hint);
+                                    },
                                 );
-                                let response = ui.add_sized(
-                                    [ui.available_width(), ui.spacing().interact_size.y],
-                                    egui::Button::new(label)
-                                        .shortcut_text("")
-                                        .selected(self.selected == results.len() + offset),
-                                );
-                                if response.clicked() {
-                                    setting = Some(*index);
-                                }
-                                if navigate && self.selected == results.len() + offset {
-                                    response.scroll_to_me(Some(egui::Align::Center));
-                                }
                             }
-                        });
-                    if ui.button(text(Text::Cancel)).clicked() {
-                        self.palette = false;
-                    }
+                        }
+                    });
                 });
             if response.should_close() || action.is_some() || setting.is_some() {
                 self.palette = false;
             }
         }
         if self.open {
-            let response =
-                egui::Modal::new(egui::Id::unique("shortcut_settings")).show(ui.ctx(), |ui| {
+            let response = moth_ui::theme::dialog(ui.ctx(), egui::Id::unique("shortcut_settings"))
+                .show(ui.ctx(), |ui| {
                     ui.set_width((ui.ctx().content_rect().width() - 40.).clamp(1., 700.));
                     egui::ScrollArea::vertical()
                         .id_salt("shortcut_modal_body")
@@ -558,9 +584,7 @@ mod tests {
             .clear();
         }
         ctx.memory(|memory| {
-            let toolbar = memory
-                .area_rect(egui::Id::unique("bottom_toolbar"))
-                .unwrap();
+            let toolbar = memory.area_rect(moth_ui::layout::toolbar_id()).unwrap();
             let toast = memory
                 .area_rect(egui::Id::unique("hotkey_feedback"))
                 .unwrap();
@@ -570,7 +594,7 @@ mod tests {
     #[test]
     fn settings_search_finds_sections_and_rows() {
         let mut state = Shortcuts::default();
-        for query in ["settings", "memory", "zoom"] {
+        for query in ["settings", "memory", "  zoom  "] {
             state.query = query.into();
             assert!(!state.settings_results().is_empty(), "{query}");
         }
@@ -655,6 +679,50 @@ mod tests {
     }
 
     #[test]
+    fn filtering_a_scrolled_palette_reveals_the_new_selection() {
+        let ctx = egui::Context::default();
+        moth_ui::theme(&ctx, &moth_ui::Tokens::LIGHT);
+        let mut state = Shortcuts::default();
+        state.open_palette();
+        let mut frame = |events| {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(600., 600.),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(raw, |ui| {
+                state.show(ui, &|_| true);
+            });
+            output.textures_delta.clear();
+            output.shapes
+        };
+        frame(vec![]);
+        for _ in 0..13 {
+            frame(
+                [true, false]
+                    .map(|pressed| egui::Event::Key {
+                        key: egui::Key::ArrowDown,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    })
+                    .into(),
+            );
+        }
+        frame(vec![egui::Event::Text("e".into())]);
+        let shapes = frame(vec![]);
+        assert_eq!(state.query, "e");
+        assert_eq!(state.selected, 0);
+        let label = text(state.results()[0].label());
+        assert!(shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text() == label && s.clip_rect.contains(t.visual_bounding_rect().center()))));
+    }
+
+    #[test]
     fn palette_arrows_enter_and_escape_are_isolated_from_canvas_actions() {
         let ctx = egui::Context::default();
         let mut state = Shortcuts::default();
@@ -706,7 +774,7 @@ mod tests {
     fn search_uses_the_active_binding_and_invalid_drafts_cannot_apply() {
         let mut state = Shortcuts::default();
         state.registry.set(Action::Save, "Alt+F2");
-        state.query = "alt+f2".into();
+        state.query = "  alt+f2  ".into();
         assert_eq!(state.results(), vec![Action::Save]);
         state.open_settings();
         state.draft.as_mut().unwrap()[Action::Save as usize] = "Mouse1".into();

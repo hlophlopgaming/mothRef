@@ -1774,7 +1774,7 @@ impl App {
                     owner: (p.kind, p.id),
                     style,
                     from,
-                    width: self.settings.annotation_width(style) / zoom,
+                    width: (self.settings.annotation_width(style) / zoom).min(f32::MAX),
                     color,
                     points: vec![point],
                     spacing: 1.5 / zoom,
@@ -2683,6 +2683,9 @@ impl App {
                 return None;
             };
             ctx.run_ui(state.take_egui_input(window), |ui| {
+                if self.settings.window_outline {
+                    moth_ui::theme::paint_window_outline(ui.ctx());
+                }
                 if self.motion.frames.active() || self.camera_active || self.items_active {
                     ui.ctx().request_repaint();
                 }
@@ -2709,20 +2712,7 @@ impl App {
                     .as_ref()
                     .is_some_and(session_ui::State::covers_board);
                 if covered {
-                    let board = &mut self.workspace.board;
-                    let group =
-                        selection::single_group(&board.scene, &board.selection).or(board.entered);
-                    let events = session_ui::show(
-                        ui,
-                        &mut board.session,
-                        &session_ui::Board {
-                            scene: &board.scene,
-                            selection: &board.selection,
-                            group,
-                            plans: &plans,
-                        },
-                    );
-                    intents.extend(events.into_iter().map(Intent::Session));
+                    self.workspace.board.show_session(ui, &plans, &mut intents);
                     return;
                 }
                 let (catalog, cards, folders) = self.library_screen.parts();
@@ -2793,20 +2783,7 @@ impl App {
                     canvas::preload_cover(ui, viewport, progress);
                 }
                 if self.workspace.board.session.is_some() {
-                    let board = &mut self.workspace.board;
-                    let group =
-                        selection::single_group(&board.scene, &board.selection).or(board.entered);
-                    let events = session_ui::show(
-                        ui,
-                        &mut board.session,
-                        &session_ui::Board {
-                            scene: &board.scene,
-                            selection: &board.selection,
-                            group,
-                            plans: &plans,
-                        },
-                    );
-                    intents.extend(events.into_iter().map(Intent::Session));
+                    self.workspace.board.show_session(ui, &plans, &mut intents);
                 }
                 let board = &self.workspace.board;
                 if !self.workspace.library
@@ -2858,11 +2835,6 @@ impl App {
                     ),
                     &enabled,
                 ));
-                self.shortcuts.toast(
-                    ui.ctx(),
-                    self.settings.shortcut_feedback,
-                    self.settings.reduced_motion,
-                );
                 intents.extend(self.modal.show(
                     ui,
                     &self.workspace,
@@ -2870,6 +2842,18 @@ impl App {
                     &enabled,
                     &self.shortcuts.registry,
                 ));
+                if !self.workspace.library && !compact_mode {
+                    self.tools.notices(
+                        ui.ctx(),
+                        &self.workspace.board,
+                        self.settings.reduced_motion,
+                    );
+                }
+                self.shortcuts.toast(
+                    ui.ctx(),
+                    self.settings.shortcut_feedback,
+                    self.settings.reduced_motion,
+                );
                 if let Some(answer) = self
                     .workspace
                     .pdf

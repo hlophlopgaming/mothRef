@@ -342,6 +342,34 @@ pub fn tokens(ctx: &Context) -> Tokens {
     ctx.data(|data| data.get_temp(egui::Id::unique("house_tokens")))
         .unwrap_or(Tokens::DARK)
 }
+/// Marks the window boundary over canvas imagery without consuming pointer input.
+pub fn paint_window_outline(ctx: &Context) {
+    let t = tokens(ctx);
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::unique("window_outline"),
+    ));
+    let rect = ctx.content_rect();
+    let radius = egui::CornerRadius::same(t.radius_l);
+    painter.rect_stroke(
+        rect,
+        radius,
+        egui::Stroke::new(3., t.surface),
+        egui::StrokeKind::Inside,
+    );
+    painter.rect_stroke(
+        rect.shrink(1.),
+        radius,
+        egui::Stroke::new(1.5, t.accent_text),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// Gives dialogs the same frame and content padding across library and board views.
+pub fn dialog(ctx: &Context, id: egui::Id) -> egui::Modal {
+    egui::Modal::new(id).frame(egui::Frame::window(&ctx.global_style()))
+}
+
 /// Applies colors and metrics without reinstalling fonts.
 pub fn apply(ctx: &Context, tokens: &Tokens) {
     let theme = if tokens.dark {
@@ -359,6 +387,23 @@ pub fn apply(ctx: &Context, tokens: &Tokens) {
     style.visuals.window_fill = tokens.surface;
     style.visuals.window_stroke = egui::Stroke::new(1., tokens.border);
     style.visuals.window_corner_radius = egui::CornerRadius::same(tokens.radius_l);
+    style.visuals.menu_corner_radius = egui::CornerRadius::same(tokens.radius_m);
+    style.visuals.window_shadow = egui::epaint::Shadow {
+        offset: [0, tokens.space_s as i8],
+        blur: tokens.space_xl,
+        spread: 0,
+        color: tokens
+            .shadow
+            .gamma_multiply(if tokens.dark { 0.65 } else { 0.23 }),
+    };
+    style.visuals.popup_shadow = egui::epaint::Shadow {
+        offset: [0, tokens.space_xs as i8],
+        blur: tokens.space_l,
+        ..style.visuals.window_shadow
+    };
+    style.visuals.text_edit_bg_color = Some(tokens.canvas);
+    style.spacing.window_margin = egui::Margin::same(tokens.space_l as i8);
+    style.spacing.menu_margin = egui::Margin::same(tokens.space_s as i8);
     style.visuals.override_text_color = Some(tokens.text);
     style.visuals.widgets.inactive.weak_bg_fill = tokens.surface_raised;
     style.visuals.widgets.hovered.weak_bg_fill = tokens.hover;

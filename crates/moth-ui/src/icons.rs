@@ -1003,3 +1003,79 @@ pub fn labeled_button(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> R
     }
     result.response
 }
+
+/// Full-width section selector with an icon and a stable label position.
+pub fn navigation_row(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Response {
+    let id = egui::IdSalt::new("section_icon");
+    let tokens = crate::tokens(ui.ctx());
+    let icon_side = f32::from(tokens.space_l);
+    let glyph = egui::Atom::custom(id, Vec2::new(f32::from(tokens.space_xl), icon_side));
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding.y = f32::from(tokens.space_xs);
+        ui.spacing_mut().interact_size.y = f32::from(tokens.space_section);
+        let row = egui::Button::selectable(selected, (glyph, label))
+            .min_size(egui::vec2(
+                ui.available_width(),
+                f32::from(tokens.space_section),
+            ))
+            .wrap()
+            .atom_ui(ui);
+        if let Some(slot) = row.rect(id) {
+            let rect = Rect::from_min_size(slot.min, Vec2::splat(icon_side));
+            paint(ui, rect, icon, ui.visuals().text_color());
+        }
+        row.response.on_hover_text(label)
+    })
+    .inner
+}
+
+/// A preference switch with a full-height target and a compact track.
+pub fn switch(ui: &mut Ui, value: &mut bool) -> Response {
+    let tokens = crate::tokens(ui.ctx());
+    let height = f32::from(tokens.space_content);
+    let width = f32::from(tokens.space_l) + height;
+    let (rect, mut response) = ui.allocate_exact_size(
+        Vec2::new(width, ui.spacing().interact_size.y),
+        egui::Sense::click(),
+    );
+    if response.clicked() {
+        *value = !*value;
+        response.mark_changed();
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::accesskit::Role::Switch, ui.is_enabled(), *value, "")
+    });
+    let track = Rect::from_center_size(rect.center(), Vec2::new(width, height));
+    let fill = if *value {
+        tokens.accent
+    } else {
+        tokens.surface_raised
+    };
+    let border = if response.has_focus() || response.hovered() {
+        tokens.accent_text
+    } else {
+        tokens.border
+    };
+    ui.painter().rect(
+        track,
+        tokens.radius_badge,
+        fill,
+        egui::Stroke::new(1., border),
+        egui::StrokeKind::Inside,
+    );
+    let x = if *value {
+        track.right() - height / 2.
+    } else {
+        track.left() + height / 2.
+    };
+    ui.painter().circle_filled(
+        egui::pos2(x, track.center().y),
+        height / 2. - f32::from(tokens.space_tight),
+        if *value {
+            tokens.on_accent
+        } else {
+            tokens.text_muted
+        },
+    );
+    response
+}

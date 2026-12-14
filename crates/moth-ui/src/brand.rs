@@ -34,7 +34,8 @@ pub fn alternative(ctx: &egui::Context) -> bool {
     ctx.data(|data| data.get_temp(egui::Id::unique("app_icon")).unwrap_or(false))
 }
 
-pub(crate) fn paint(ui: &egui::Ui, rect: egui::Rect) {
+/// Paints the configured app mark in window chrome or the library.
+pub fn paint(ui: &egui::Ui, rect: egui::Rect) {
     let alternative = alternative(ui.ctx());
     let id = egui::Id::unique(("app_icon_texture", alternative));
     let texture = ui

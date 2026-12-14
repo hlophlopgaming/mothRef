@@ -85,13 +85,7 @@ pub fn minimap(
         .min(viewport.height() * 0.3);
     let gap = f32::from(tokens.space_m);
     let inset = f32::from(tokens.space_badge);
-    let bottom = ctx.memory(|memory| {
-        ["bottom_toolbar", "selection_badge"]
-            .into_iter()
-            .filter_map(|id| memory.area_rect(egui::Id::unique(id)))
-            .map(|rect| rect.top())
-            .fold(viewport.bottom(), f32::min)
-    });
+    let bottom = crate::layout::bottom(ctx, viewport);
     let mut placement = viewport.shrink(gap);
     if options.alignment.y() == egui::Align::Max {
         placement.max.y = placement.max.y.min(bottom - gap);
@@ -273,10 +267,8 @@ pub fn selection_badge(ctx: &Context, viewport: egui::Rect, count: usize, size: 
     .max(1.);
     font.size *= (available / measured).min(1.);
     let gap = crate::tokens(ctx).space_m as f32;
-    let bottom = ctx
-        .memory(|memory| memory.area_rect(egui::Id::unique("bottom_toolbar")))
-        .map_or(viewport.bottom(), |rect| rect.top());
-    egui::Area::new(egui::Id::unique("selection_badge"))
+    let bottom = crate::layout::bottom(ctx, viewport);
+    let badge = egui::Area::new(egui::Id::unique("selection_badge"))
         .constrain_to(viewport)
         .fixed_pos(egui::pos2(viewport.left() + gap, bottom - gap))
         .pivot(egui::Align2::LEFT_BOTTOM)
@@ -290,22 +282,9 @@ pub fn selection_badge(ctx: &Context, viewport: egui::Rect, count: usize, size: 
                     ui.add(egui::Label::new(egui::RichText::new(label).font(font)).extend());
                 });
         });
+    crate::layout::reserve_bottom(ctx, badge.response.rect);
 }
 
-/// Top of the lowest bottom-edge surface (toolbar, badges, notices) that was shown last
-/// frame: a new bottom notice sits above it. A surface that has closed still has a
-/// remembered rect in egui's memory, so only visible ones count.
-pub fn notice_bottom(ctx: &egui::Context, viewport: egui::Rect, ids: &[&str]) -> f32 {
-    ctx.memory(|memory| {
-        let visible = memory.areas().visible_layer_ids();
-        ids.iter()
-            .map(|id| egui::Id::unique(*id))
-            .filter(|id| visible.iter().any(|layer| layer.id == *id))
-            .filter_map(|id| memory.area_rect(id))
-            .map(|rect| rect.top())
-            .fold(viewport.bottom(), f32::min)
-    })
-}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+- Keep the selection toolbar centered when reselecting an image and keep its icons, including Export edited image, from flashing after a move.
+- Keep the selected command visible when filtering the palette, ignore surrounding spaces and show keyboard hints beside Cancel.
+- Keep floating images sharp when the board is zoomed out and detail comes from previews.
+- Keep the current Settings section highlighted when the search contains only spaces.
+- Show one search field when resizing the library and match the main buttons on empty boards and in the library.
+- Keep the minimap and notices clear of visible toolbars and reclaim their space when switching to View.
+- Remove the artificial pen and marker thickness limit and prevent overflow when converting large widths.
+- Rework Settings with compact rows and aligned controls, a stationary section list and separate scrolling for each section.
+
+- Refresh the floating View bar and align its opacity controls. Enable a rounded window outline in Appearance settings to distinguish the board from the desktop.
+- Start a library from a centered welcome screen. Sidebar rows give folders and board collections a full-width click target.
+
+- Give app windows and popups consistent borders, spacing and shadows in both themes. Make the library’s empty state easier to spot and hide the tag filter when there are no tags. Show a search hint in the command palette and remove repeated category headers. Align key combinations in the shortcut reference.
 
 - Fix Windows updates failing while preparing the rollback copy of the installed executable.
 

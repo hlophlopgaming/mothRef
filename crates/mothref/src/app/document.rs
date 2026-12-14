@@ -193,6 +193,26 @@ impl super::confirmed::Board for Document {
 }
 
 impl Document {
+    pub(super) fn show_session(
+        &mut self,
+        ui: &mut egui::Ui,
+        plans: &[session_ui::Plan],
+        intents: &mut Vec<Intent>,
+    ) {
+        let group = selection::single_group(&self.scene, &self.selection).or(self.entered);
+        let events = session_ui::show(
+            ui,
+            &mut self.session,
+            &session_ui::Board {
+                scene: &self.scene,
+                selection: &self.selection,
+                group,
+                plans,
+            },
+        );
+        intents.extend(events.into_iter().map(Intent::Session));
+    }
+
     /// Shows the last of the scene's refusals, if any.
     pub(super) fn notify_errors(&mut self, errors: Vec<moth_scene::SceneError>) {
         if let Some(error) = errors.last() {
@@ -446,7 +466,8 @@ impl Document {
             stage.map(|s| s.clip.unwrap_or(self.view.viewport)),
             target,
         );
-        registry.tile_detail = self.decode.cache().mode() != moth_io::CacheMode::MemoryLowQuality;
+        let mode = self.decode.cache().mode();
+        registry.tile_detail = mode != moth_io::CacheMode::MemoryLowQuality;
         let screen = [viewport.max.x.max(1.), viewport.max.y.max(1.)];
         let clip = [
             viewport.min.x,
@@ -496,17 +517,11 @@ impl Document {
             if self.intake.failed.contains(&handle) {
                 continue;
             }
-            let mut side = moth_render::preview_side(
+            let side = image_residency::preview_side(
                 item.rect.width.max(item.rect.height) * target.zoom * pixels_per_point,
-            )
-            .min(self.decode.cache().max_side());
-            let original = registry.original_dimensions(blob);
-            if original.is_none()
-                || (registry.tile_detail
-                    && original.is_some_and(|dims| dims[0].max(dims[1]) > registry.tile_threshold))
-            {
-                side = side.min(moth_io::tiles::SIDE);
-            }
+                registry.original_dimensions(blob),
+                mode,
+            );
             let envelope = item.rect.rotated_envelope(item.transform.rotation);
             let min = target.screen(envelope.lower());
             let max = target.screen(envelope.upper());
@@ -582,12 +597,11 @@ impl Document {
             if self.intake.failed.contains(&handle) {
                 continue;
             }
-            let mut side =
-                moth_render::preview_side(item.rect.width.max(item.rect.height) * camera.zoom)
-                    .min(self.decode.cache().max_side());
-            if registry.original_dimensions(blob).is_none() || registry.tile_detail {
-                side = side.min(moth_io::tiles::SIDE);
-            }
+            let side = image_residency::preview_side(
+                item.rect.width.max(item.rect.height) * camera.zoom,
+                registry.original_dimensions(blob),
+                mode,
+            );
             let request = moth_io::Request {
                 pdf_page: item.pdf_index(),
                 tile: None,
@@ -864,25 +878,6 @@ impl Document {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn request_priority_prefers_visible_area_then_center_with_stable_ties() {
-        let request = |handle| moth_io::Request {
-            pdf_page: None,
-            tile: None,
-            handle: Handle(handle),
-            side: 2048,
-            format: moth_io::ImageFormat::Rgba8,
-            blob: Some(BlobId::from_bytes([1; 32])),
-        };
-        let mut candidates = [
-            (request(1), 10., 0.),
-            (request(2), 20., 100.),
-            (request(4), 20., 25.),
-            (request(3), 20., 25.),
-        ];
-        candidates.sort_by(image_residency::request_priority);
-        assert_eq!(candidates.map(|entry| entry.0.handle.0), [3, 4, 2, 1]);
-    }
-    #[test]
     fn settings_columns_stack_their_controls_after_resize() {
         use super::super::settings::{Settings, SettingsWindow};
         let root = std::env::temp_dir().join(format!("mothref-settings-{}", Uuid::now_v7()));
@@ -899,7 +894,12 @@ mod tests {
         let mut settings = Settings::default();
         let mut diagnostics = super::super::settings::Diagnostics::default();
         let enabled = vec![true; super::super::bindings::ACTIONS.len()];
-        for size in [egui::vec2(1440., 900.), egui::vec2(900., 600.)] {
+        for (size, narrow) in [
+            (egui::vec2(1440., 900.), false),
+            (egui::vec2(900., 600.), false),
+            (egui::vec2(480., 800.), true),
+            (egui::vec2(1440., 900.), false),
+        ] {
             for frame in 0..3 {
                 let mut output = ctx.run_ui(
                     egui::RawInput {
@@ -915,28 +915,31 @@ mod tests {
                 if frame == 0 {
                     continue;
                 }
+                let find_label = |label| {
+                    output.shapes.iter().find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) if t.galley.text() == moth_ui::text(label) => {
+                            Some(t.pos)
+                        }
+                        _ => None,
+                    })
+                };
                 let position = |label| {
-                    output
-                        .shapes
-                        .iter()
-                        .find_map(|shape| match &shape.shape {
-                            egui::Shape::Text(t) if t.galley.text() == moth_ui::text(label) => {
-                                Some(t.pos)
-                            }
-                            _ => None,
-                        })
-                        .unwrap_or_else(|| {
-                            panic!("settings label {label:?} is missing at {size:?}, frame {frame}")
-                        })
+                    find_label(label).unwrap_or_else(|| {
+                        panic!("settings label {label:?} is missing at {size:?}, frame {frame}")
+                    })
                 };
                 let general = position(moth_ui::Text::GeneralSettings);
-                let appearance = position(moth_ui::Text::AppearanceSettings);
-                assert!((general.x - appearance.x).abs() < 1.);
-                assert!(appearance.y > general.y);
                 let language = position(moth_ui::Text::Language);
+                if narrow {
+                    assert!(find_label(moth_ui::Text::AppearanceSettings).is_none());
+                    assert!(language.y > general.y);
+                } else {
+                    let appearance = position(moth_ui::Text::AppearanceSettings);
+                    assert!((general.x - appearance.x).abs() < 1.);
+                    assert!(appearance.y > general.y);
+                }
                 let reset = position(moth_ui::Text::ResetSection);
                 assert!(reset.y > language.y);
-                output.textures_delta.clear();
             }
         }
         board.boards.finish().unwrap();
@@ -2106,39 +2109,45 @@ mod tests {
         moth_ui::theme(&ctx, &moth_ui::Tokens::LIGHT);
         let mut tools = tools::Tools::default();
         let mut settings = settings::Settings::default();
-        let mut tool = super::gesture::Tool::Select;
         let registry = super::bindings::Registry::default();
-        let mut visible = false;
+        let enabled = vec![true; super::bindings::ACTIONS.len()];
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.));
+        let mut counter = None;
         for _ in 0..3 {
             let mut output = ctx.run_ui(
                 egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(800., 600.),
-                    )),
+                    screen_rect: Some(viewport),
                     ..Default::default()
                 },
                 |ui| {
-                    tools.show(
-                        ui,
-                        &workspace.board,
-                        &mut settings,
-                        &mut tool,
-                        &[],
+                    super::super::surfaces::toolbar(
+                        ui.ctx(),
+                        viewport,
+                        &enabled,
                         &registry,
+                        super::super::surfaces::ToolbarView {
+                            zoom: 1.,
+                            tool: super::gesture::Tool::Select,
+                            writing: true,
+                        },
+                        &mut settings,
                     );
+                    tools.notices(ui.ctx(), &workspace.board, settings.reduced_motion);
                 },
             );
-            visible |= output.shapes.iter().any(|shape| {
-                matches!(&shape.shape,
-                egui::Shape::Text(text) if text.galley.text() == expected)
+            counter = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == expected => {
+                    Some(text.visual_bounding_rect())
+                }
+                _ => None,
             });
             output.textures_delta.clear();
         }
-        assert!(
-            visible,
-            "the save counter must be painted above the bottom toolbar"
-        );
+        let counter = counter.expect("the pending save counter must be visible");
+        let toolbar = ctx
+            .memory(|memory| memory.area_rect(moth_ui::layout::toolbar_id()))
+            .expect("the board toolbar was drawn");
+        assert!(viewport.contains_rect(counter) && counter.bottom() < toolbar.top());
         resume.send(()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while !workspace.board.idle() {

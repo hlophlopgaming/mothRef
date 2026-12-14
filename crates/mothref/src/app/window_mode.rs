@@ -87,12 +87,26 @@ pub(super) fn key(path: &str) -> Option<String> {
 pub(super) fn controls(ui: &mut egui::Ui, appearance: &mut Appearance, blur: bool) {
     ui.vertical(|ui| {
         use moth_ui::{Text, text};
-        ui.add(egui::Slider::new(&mut appearance.images, 0.0..=1.).text(text(Text::ImageOpacity)));
-        ui.add_enabled(
-            appearance.background != 0,
-            egui::Slider::new(&mut appearance.canvas, 0.0..=1.).text(text(Text::BoardOpacity)),
-        );
-        ui.add(egui::Slider::new(&mut appearance.window, 0.1..=1.).text(text(Text::WindowOpacity)));
+        let tokens = moth_ui::tokens(ui.ctx());
+        moth_ui::icons::dialog_title(ui, text(Text::ViewAppearance));
+        ui.add_space(f32::from(tokens.space_s));
+        egui::Grid::new("view_opacity_controls").show(ui, |ui| {
+            for (label, value, range, enabled) in [
+                (Text::ImageOpacity, &mut appearance.images, 0.0..=1., true),
+                (
+                    Text::BoardOpacity,
+                    &mut appearance.canvas,
+                    0.0..=1.,
+                    appearance.background != 0,
+                ),
+                (Text::WindowOpacity, &mut appearance.window, 0.1..=1., true),
+            ] {
+                ui.label(text(label));
+                ui.add_enabled(enabled, egui::Slider::new(value, range));
+                ui.end_row();
+            }
+        });
+        ui.separator();
         egui::ComboBox::from_id_salt("board_background")
             .selected_text(text(
                 [

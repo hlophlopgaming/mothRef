@@ -5,6 +5,24 @@
 //! policy without coupling it to the renderer or decoder implementation.
 use super::*;
 
+/// Until the header is known, request just enough to decide whether tiles take over.
+pub(super) fn preview_side(
+    pixels: f32,
+    original: Option<[u32; 2]>,
+    mode: moth_io::CacheMode,
+) -> u32 {
+    let side = moth_render::preview_side(pixels).min(mode.max_side());
+    match original {
+        Some([w, h])
+            if mode == moth_io::CacheMode::MemoryLowQuality
+                || w.max(h) <= mode.tile_threshold() =>
+        {
+            side
+        }
+        _ => side.min(moth_io::tiles::SIDE),
+    }
+}
+
 pub(super) fn request_priority(
     a: &(moth_io::Request, f32, f32),
     b: &(moth_io::Request, f32, f32),
@@ -32,6 +50,26 @@ pub(super) fn request_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previews_upgrade_after_header_unless_tiles_supply_detail() {
+        use moth_io::{CacheMode, tiles::SIDE};
+        for mode in CacheMode::ALL {
+            assert_eq!(preview_side(1920., None, mode), SIDE);
+            let expected = match mode {
+                CacheMode::Full => SIDE,
+                CacheMode::MemoryLowQuality => mode.max_side(),
+                CacheMode::Disk | CacheMode::Memory | CacheMode::NoCache => 2048,
+            };
+            assert_eq!(preview_side(1920., Some([1080, 1920]), mode), expected);
+            let large = if mode == CacheMode::MemoryLowQuality {
+                mode.max_side()
+            } else {
+                SIDE
+            };
+            assert_eq!(preview_side(1920., Some([4096, 2048]), mode), large);
+        }
+    }
 
     #[test]
     fn priority_prefers_area_then_distance_then_stable_identity() {

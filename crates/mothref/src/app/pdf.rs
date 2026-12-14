@@ -181,9 +181,10 @@ impl Picker {
         let mut answer = None;
         let theme = moth_ui::tokens(ctx);
         let cell = theme.space_xl as f32 * 4.0;
-        let dialog = egui::Modal::new(egui::Id::unique("pdf-page-picker")).show(ctx, |ui| {
+        let modal = moth_ui::theme::dialog(ctx, egui::Id::unique("pdf-page-picker"));
+        let dialog = modal.show(ctx, |ui| {
             ui.set_width((cell * 5.0).min(ctx.content_rect().width() * 0.9));
-            ui.heading(text(Text::ImportPdf));
+            moth_ui::icons::dialog_title(ui, text(Text::ImportPdf));
             ui.label(&self.name);
             if self.failed {
                 ui.label(text(Text::PdfOpenFailed));

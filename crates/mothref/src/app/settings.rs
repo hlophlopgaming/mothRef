@@ -5,7 +5,7 @@ use moth_ui::{Text, text};
 use std::collections::BTreeMap;
 const MIN_VRAM_MIB: u32 = 256;
 const MAX_VRAM_MIB: u32 = 1 << 20;
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Section {
     General,
     Appearance,
@@ -101,9 +101,10 @@ macro_rules! schema {
     (@hint $field:ident) => { None };
 }
 schema! {
+    window_outline: bool = false, "window_outline", Appearance, WindowOutline, Kind::Toggle, |s| s.window_outline.to_string(), |values: &BTreeMap<String,String>| values.get("window_outline").and_then(|v| v.parse().ok()).unwrap_or(false);
     menu_bar: bool = false, "menu_bar", Appearance, ShowMenuBar, Kind::Toggle, |s| s.menu_bar.to_string(), |values: &BTreeMap<String,String>| values.get("menu_bar").and_then(|v| v.parse().ok()).unwrap_or(false);
     annotation_color: Option<[u8; 3]> = None, "annotation_color", Canvas, AnnotationColor, Kind::Color(&moth_ui::theme::ACCENTS), |s| moth_ui::theme::encode_color(s.annotation_color), |values: &BTreeMap<String,String>| values.get("annotation_color").and_then(|v| moth_ui::theme::decode_color(v));
-    annotation_size: f32 = 100., "annotation_size", Canvas, AnnotationSize, Kind::Number(25.,400., "%"), |s| s.annotation_size.to_string(), |v: &BTreeMap<String,String>| v.get("annotation_size").and_then(|v|v.parse::<f32>().ok()).filter(|v| (25. ..=400.).contains(v)).unwrap_or(100.);
+    annotation_size: f32 = 100., "annotation_size", Canvas, AnnotationSize, Kind::Number(f64::EPSILON, f32::MAX as f64, "%"), |s| s.annotation_size.to_string(), |v: &BTreeMap<String,String>| v.get("annotation_size").and_then(|v|v.parse::<f32>().ok()).filter(|v| v.is_finite() && *v > 0.).unwrap_or(100.);
     snap_points: bool = false, "snap_points", Canvas, SnapGrid, Kind::Toggle, |s| s.snap_points.to_string(), |v: &BTreeMap<String,String>| v.get("snap_points").or_else(|| v.get("snap_grid")).and_then(|v|v.parse().ok()).unwrap_or(false);
     grid_spacing: f32 = 100., "grid_spacing", Canvas, GridSpacing, Kind::Number(1.,10000., ""), |s| s.grid_spacing.to_string(), |v: &BTreeMap<String,String>| v.get("grid_spacing").and_then(|v|v.parse::<f32>().ok()).filter(|v| v.is_finite() && (1. ..=10000.).contains(v)).unwrap_or(100.);
     auto_group_origin: bool = false, "auto_group_origin", Adding, AutoGroupOrigin, Kind::Toggle, |s| s.auto_group_origin.to_string(), |values: &BTreeMap<String,String>| values.get("auto_group_origin").and_then(|v| v.parse().ok()).unwrap_or(false);
@@ -270,7 +271,12 @@ impl Settings {
 
     /// Brush width in screen points, captured when drawing begins.
     pub(super) fn annotation_width(&self, style: moth_scene::StrokeStyle) -> f32 {
-        style.width() * self.annotation_size / 100.
+        (f64::from(style.width()) * f64::from(self.annotation_size) / 100.) as f32
+    }
+
+    pub(super) fn set_annotation_width(&mut self, style: moth_scene::StrokeStyle, width: f32) {
+        let percent = f64::from(width) * 100. / f64::from(style.width());
+        self.annotation_size = percent.min(f64::from(f32::MAX)) as f32;
     }
 
     /// How long a board may stay unsaved before it saves itself; `None` is off.
@@ -374,6 +380,10 @@ pub(super) struct SettingsWindow {
     log_problems_only: bool,
 }
 impl SettingsWindow {
+    fn search_query(&self) -> String {
+        self.query.trim().to_lowercase()
+    }
+
     pub fn open_row(&mut self, index: usize) {
         if let Some(entry) = SCHEMA.get(index) {
             self.section = Some(entry.section);
@@ -418,7 +428,17 @@ impl SettingsWindow {
             .collapsible(false)
             .vscroll(false)
             .show(ui.ctx(), |ui| {
-                // The dialog's own header, like the other dialogs: title and close.
+                let compact_header = ui.available_width() < f32::from(tokens.space_xl) * 13.;
+                let search = |ui: &mut egui::Ui, query: &mut String| {
+                    ui.add(
+                        egui::TextEdit::singleline(query)
+                            .desired_width(
+                                ui.available_width().min(f32::from(tokens.space_xl) * 10.),
+                            )
+                            .hint_text(text(Text::Search))
+                            .char_limit(128),
+                    );
+                };
                 ui.horizontal(|ui| {
                     moth_ui::icons::dialog_title(ui, text(Text::Settings));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -432,107 +452,128 @@ impl SettingsWindow {
                         {
                             open = false;
                         }
+                        if !compact_header {
+                            search(ui, &mut self.query);
+                        }
                     });
                 });
-                ui.add_space(tokens.space_s as f32);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.query)
-                        .desired_width(f32::INFINITY)
-                        .hint_text(text(Text::Search))
-                        .char_limit(128),
-                );
+                if compact_header {
+                    search(ui, &mut self.query);
+                }
                 let narrow = ui.available_width() < 550.;
-                ui.with_layout(
-                    if narrow {
-                        egui::Layout::top_down(egui::Align::Min)
-                    } else {
-                        egui::Layout::left_to_right(egui::Align::Min)
-                    },
-                    |ui| {
-                        egui::ScrollArea::vertical()
-                            .id_salt("settings_navigation")
-                            .max_width(if narrow { ui.available_width() } else { 190. })
-                            .max_height(if narrow {
-                                ui.spacing().interact_size.y * 2.
-                            } else {
-                                ui.available_height()
-                            })
-                            .show(ui, |ui| {
-                                ui.vertical(|ui| {
-                                    if !narrow {
-                                        ui.set_width(190.);
-                                    }
-                                    // Sections read as a list: only the chosen one is filled.
-                                    let widgets = &mut ui.visuals_mut().widgets;
-                                    widgets.inactive.weak_bg_fill = tokens.surface;
-                                    widgets.inactive.bg_stroke = egui::Stroke::NONE;
-                                    for section in Section::ALL {
-                                        if moth_ui::icons::labeled_button(
-                                            ui,
-                                            section.icon(),
-                                            text(section.label()),
-                                            self.section.unwrap_or(Section::General) == section,
-                                        )
-                                        .clicked()
-                                        {
-                                            self.section = Some(section);
-                                            self.query.clear();
+                let mut section = self.section.unwrap_or(Section::General);
+                if narrow {
+                    let before = section;
+                    egui::ComboBox::from_id_salt("settings_section")
+                        .width(ui.available_width())
+                        .selected_text(text(section.label()))
+                        .show_ui(ui, |ui| {
+                            for candidate in Section::ALL {
+                                ui.selectable_value(
+                                    &mut section,
+                                    candidate,
+                                    text(candidate.label()),
+                                );
+                            }
+                        });
+                    if section != before {
+                        self.section = Some(section);
+                        self.query.clear();
+                    }
+                }
+                ui.separator();
+                let mut query = self.search_query();
+                let body_size = ui.available_size();
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                    if !narrow {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(body_size.x * 0.28, body_size.y),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.y = f32::from(tokens.space_tight);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("settings_navigation")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        for candidate in Section::ALL {
+                                            if moth_ui::icons::navigation_row(
+                                                ui,
+                                                candidate.icon(),
+                                                text(candidate.label()),
+                                                query.is_empty() && section == candidate,
+                                            )
+                                            .clicked()
+                                            {
+                                                section = candidate;
+                                                self.section = Some(candidate);
+                                                self.query.clear();
+                                                query.clear();
+                                            }
                                         }
-                                    }
-                                });
-                            });
+                                    });
+                            },
+                        );
                         ui.separator();
+                    }
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width());
+                        let searching = !query.is_empty();
+                        moth_ui::icons::dialog_title(
+                            ui,
+                            text(if searching {
+                                Text::SearchResults
+                            } else {
+                                section.label()
+                            }),
+                        );
+                        ui.add_space(f32::from(tokens.space_xs));
+                        ui.separator();
+                        let show_reset = !searching
+                            && SCHEMA
+                                .iter()
+                                .any(|entry| entry.in_settings() && entry.section == section);
+                        let footer = ui.spacing().interact_size.y + f32::from(tokens.space_l);
                         egui::ScrollArea::vertical()
-                            .id_salt("settings_content")
-                            .max_height(ui.available_height())
+                            .id_salt(("settings_content", section, searching))
+                            .max_height((ui.available_height() - footer).max(1.))
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                ui.vertical(|ui| {
-                                    ui.set_width(ui.available_width());
-                                    let section = self.section.unwrap_or(Section::General);
-                                    if section == Section::General && self.query.trim().is_empty() {
-                                        for action in
-                                            [Action::UpdateShowOffer, Action::UpdateWhatsNew]
+                                ui.set_width(ui.available_width());
+                                if section == Section::General && !searching {
+                                    for action in [Action::UpdateShowOffer, Action::UpdateWhatsNew]
+                                    {
+                                        let available = enabled[action as usize];
+                                        if (available || action == Action::UpdateWhatsNew)
+                                            && ui
+                                                .add_enabled(
+                                                    available,
+                                                    egui::Button::new(text(action.label())),
+                                                )
+                                                .clicked()
                                         {
-                                            let available = enabled[action as usize];
-                                            if (available || action == Action::UpdateWhatsNew)
-                                                && ui
-                                                    .add_enabled(
-                                                        available,
-                                                        egui::Button::new(text(action.label())),
-                                                    )
-                                                    .clicked()
-                                            {
-                                                intents.push(Intent::Action(action));
-                                            }
+                                            intents.push(Intent::Action(action));
                                         }
                                     }
+                                }
 
-                                    let query = self.query.to_lowercase();
-                                    for (index, entry) in
-                                        SCHEMA.iter().enumerate().filter(|(_, e)| {
-                                            if !e.in_settings() {
-                                                false
-                                            } else if query.is_empty() {
-                                                e.section == section
-                                            } else {
-                                                text(e.label).to_lowercase().contains(&query)
-                                                    || e.key.contains(&query)
-                                            }
-                                        })
-                                    {
-                                        let value = (entry.get)(settings);
-                                        let default = (entry.get)(&defaults);
-                                        let label = format!(
-                                            "{}{}",
-                                            text(entry.label),
-                                            if value != default { " *" } else { "" }
-                                        );
-                                        let row = ui.push_id(entry.key, |ui| {
-                                            let mut next = value.clone();
+                                let mut matched = false;
+                                for (index, entry) in SCHEMA.iter().enumerate().filter(|(_, e)| {
+                                    if !e.in_settings() {
+                                        false
+                                    } else if !searching {
+                                        e.section == section
+                                    } else {
+                                        text(e.label).to_lowercase().contains(&query)
+                                            || e.key.contains(&query)
+                                    }
+                                }) {
+                                    matched = true;
+                                    let value = (entry.get)(settings);
+                                    let row = ui.push_id(entry.key, |ui| {
+                                        let mut next = value.clone();
+                                        setting_row(ui, entry, |ui, label_id| {
                                             match entry.kind {
                                                 Kind::VideoLimit => {
-                                                    ui.label(label);
                                                     let mut auto = settings.vram_limit_mib == 0;
                                                     let max = diagnostics
                                                         .video
@@ -585,9 +626,13 @@ impl SettingsWindow {
                                                 }
 
                                                 Kind::Language => {
-                                                    ui.label(label);
                                                     let mut language = settings.language;
                                                     egui::ComboBox::from_id_salt("language")
+                                                        .width(
+                                                            ui.available_width().min(
+                                                                f32::from(tokens.space_xl) * 6.,
+                                                            ),
+                                                        )
                                                         .selected_text(language.name())
                                                         .show_ui(ui, |ui| {
                                                             for candidate in moth_ui::Locale::ALL {
@@ -601,7 +646,6 @@ impl SettingsWindow {
                                                     next = language.code().to_owned();
                                                 }
                                                 Kind::Color(presets) => {
-                                                    ui.label(label);
                                                     let defaults = moth_ui::Tokens::palette(
                                                         moth_ui::theme::Palette::from_code(
                                                             settings.palette,
@@ -622,6 +666,12 @@ impl SettingsWindow {
                                                                 fallback[2],
                                                             ]);
                                                     ui.horizontal_wrapped(|ui| {
+                                                        ui.spacing_mut().interact_size.y =
+                                                            f32::from(tokens.space_section);
+                                                        ui.spacing_mut().item_spacing =
+                                                            egui::Vec2::splat(f32::from(
+                                                                tokens.space_xs,
+                                                            ));
                                                         if ui
                                                             .color_edit_button_srgb(&mut rgb)
                                                             .changed()
@@ -655,7 +705,10 @@ impl SettingsWindow {
                                                 }
                                                 Kind::Toggle => {
                                                     let mut v = value == "true";
-                                                    if ui.checkbox(&mut v, label).changed() {
+                                                    if moth_ui::icons::switch(ui, &mut v)
+                                                        .labelled_by(label_id)
+                                                        .changed()
+                                                    {
                                                         next = v.to_string();
                                                     }
                                                 }
@@ -663,7 +716,6 @@ impl SettingsWindow {
                                                     let mut count =
                                                         value.parse::<u64>().unwrap_or(min);
                                                     ui.horizontal(|ui| {
-                                                        ui.label(label);
                                                         if ui
                                                             .add(
                                                                 egui::DragValue::new(&mut count)
@@ -678,7 +730,6 @@ impl SettingsWindow {
                                                 Kind::Number(min, max, unit) => {
                                                     let mut v = value.parse::<f64>().unwrap_or(min);
                                                     ui.horizontal(|ui| {
-                                                        ui.label(label);
                                                         if ui
                                                             .add(
                                                                 egui::DragValue::new(&mut v)
@@ -699,7 +750,6 @@ impl SettingsWindow {
                                                     });
                                                 }
                                                 Kind::Choice(options) => {
-                                                    ui.label(label);
                                                     let codes: Vec<String> = match entry.key {
                                                         "performance_mode" => {
                                                             moth_io::CacheMode::ALL
@@ -720,6 +770,11 @@ impl SettingsWindow {
                                                         .position(|code| code == &value)
                                                         .unwrap_or(0);
                                                     egui::ComboBox::from_id_salt("choice")
+                                                        .width(
+                                                            ui.available_width().min(
+                                                                f32::from(tokens.space_xl) * 6.,
+                                                            ),
+                                                        )
                                                         .selected_text(text(options[selected]))
                                                         .show_ui(ui, |ui| {
                                                             for (option, code) in
@@ -734,131 +789,136 @@ impl SettingsWindow {
                                                         });
                                                 }
                                             }
-                                            if let Some(hint) = entry.hint {
-                                                ui.small(text(hint));
-                                            }
-                                            if next != value {
-                                                (entry.set)(
-                                                    settings,
-                                                    &BTreeMap::from([(entry.key.to_owned(), next)]),
-                                                );
-                                            }
                                         });
-                                        if self.focus_row == Some(index) {
-                                            row.response.scroll_to_me(Some(egui::Align::Center));
-                                            self.focus_row = None;
+                                        if next != value {
+                                            (entry.set)(
+                                                settings,
+                                                &BTreeMap::from([(entry.key.to_owned(), next)]),
+                                            );
                                         }
+                                    });
+                                    if self.focus_row == Some(index) {
+                                        row.response.scroll_to_me(Some(egui::Align::Center));
+                                        self.focus_row = None;
                                     }
-                                    if self.query.is_empty() {
-                                        if section == Section::Keys
-                                            && ui.button(text(Text::Shortcuts)).clicked()
+                                }
+                                if !matched && searching {
+                                    ui.label(text(Text::NoMatches));
+                                }
+                                if !searching {
+                                    if section == Section::Keys
+                                        && ui.button(text(Text::Shortcuts)).clicked()
+                                    {
+                                        intents.push(Intent::Action(Action::BindingSettings));
+                                    }
+                                    if section == Section::Window {
+                                        use moth_platform::{Platform, ShellIntegration};
+                                        let integration =
+                                            moth_platform::Desktop.shell_integration();
+                                        match integration {
+                                            ShellIntegration::Missing => {
+                                                ui.label(text(Text::ShellIntegrationMissing));
+                                            }
+                                            ShellIntegration::Pending => {
+                                                ui.label(text(Text::ShellIntegrationPending));
+                                            }
+                                            _ => {}
+                                        }
+                                        if integration == ShellIntegration::Missing
+                                            && ui
+                                                .add_enabled(
+                                                    enabled[Action::ShellIntegration as usize],
+                                                    egui::Button::new(text(
+                                                        Text::InstallShellIntegration,
+                                                    )),
+                                                )
+                                                .clicked()
                                         {
-                                            intents.push(Intent::Action(Action::BindingSettings));
+                                            intents.push(Intent::Action(Action::ShellIntegration));
                                         }
-                                        if section == Section::Window {
-                                            use moth_platform::{Platform, ShellIntegration};
-                                            let integration =
-                                                moth_platform::Desktop.shell_integration();
-                                            match integration {
-                                                ShellIntegration::Missing => {
-                                                    ui.label(text(Text::ShellIntegrationMissing));
-                                                }
-                                                ShellIntegration::Pending => {
-                                                    ui.label(text(Text::ShellIntegrationPending));
-                                                }
-                                                _ => {}
-                                            }
-                                            if integration == ShellIntegration::Missing
-                                                && ui
-                                                    .add_enabled(
-                                                        enabled[Action::ShellIntegration as usize],
-                                                        egui::Button::new(text(
-                                                            Text::InstallShellIntegration,
-                                                        )),
-                                                    )
-                                                    .clicked()
-                                            {
-                                                intents
-                                                    .push(Intent::Action(Action::ShellIntegration));
-                                            }
-                                            for action in
-                                                [Action::Overlay, Action::Pin, Action::Fullscreen]
-                                            {
-                                                if ui
-                                                    .add_enabled(
-                                                        enabled[action as usize],
-                                                        egui::Button::new(text(action.label())),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    intents.push(Intent::Action(action));
-                                                }
-                                            }
-                                        }
-                                        if section == Section::Performance {
-                                            if let Some(usage) = &diagnostics.disk_cache_usage {
-                                                ui.label(format!(
-                                                    "{}: {}",
-                                                    text(Text::DiskCacheUsage),
-                                                    match usage {
-                                                        Ok(bytes) => format!(
-                                                            "{:.1} MiB",
-                                                            *bytes as f64 / 1048576.
-                                                        ),
-                                                        Err(e) => e.clone(),
-                                                    }
-                                                ));
-                                            }
+                                        for action in
+                                            [Action::Overlay, Action::Pin, Action::Fullscreen]
+                                        {
                                             if ui
                                                 .add_enabled(
-                                                    !diagnostics.disk_cache_busy,
-                                                    egui::Button::new(text(Text::ClearDiskCache)),
+                                                    enabled[action as usize],
+                                                    egui::Button::new(text(action.label())),
                                                 )
                                                 .clicked()
                                             {
-                                                intents
-                                                    .push(Intent::Action(Action::ClearDiskCache));
-                                            }
-                                        }
-                                        if section == Section::Developers {
-                                            ui.label(adapter);
-                                            let cache = board.decode().cache();
-                                            ui.label(format!(
-                                                "{}: {} / {}",
-                                                text(Text::RamCacheUsage),
-                                                cache.memory_bytes(),
-                                                cache.memory_budget()
-                                            ));
-                                            ui.label(format!(
-                                                "{}: {}",
-                                                text(Text::Journaled),
-                                                board.intake.in_flight
-                                            ));
-                                            if let Some(video) = &diagnostics.video {
-                                                ui.label(super::tools::video_summary(video));
-                                            }
-                                            ui.add_space(moth_ui::tokens(ui.ctx()).space_m as f32);
-                                            log_viewer(ui, &mut self.log_problems_only);
-                                        }
-                                        if ui.button(text(Text::ResetSection)).clicked() {
-                                            for entry in SCHEMA
-                                                .iter()
-                                                .filter(|e| e.in_settings() && e.section == section)
-                                            {
-                                                (entry.set)(
-                                                    settings,
-                                                    &BTreeMap::from([(
-                                                        entry.key.to_owned(),
-                                                        (entry.get)(&defaults),
-                                                    )]),
-                                                );
+                                                intents.push(Intent::Action(action));
                                             }
                                         }
                                     }
-                                });
+                                    if section == Section::Performance {
+                                        if let Some(usage) = &diagnostics.disk_cache_usage {
+                                            ui.label(format!(
+                                                "{}: {}",
+                                                text(Text::DiskCacheUsage),
+                                                match usage {
+                                                    Ok(bytes) => format!(
+                                                        "{:.1} MiB",
+                                                        *bytes as f64 / 1048576.
+                                                    ),
+                                                    Err(e) => e.clone(),
+                                                }
+                                            ));
+                                        }
+                                        if ui
+                                            .add_enabled(
+                                                !diagnostics.disk_cache_busy,
+                                                egui::Button::new(text(Text::ClearDiskCache)),
+                                            )
+                                            .clicked()
+                                        {
+                                            intents.push(Intent::Action(Action::ClearDiskCache));
+                                        }
+                                    }
+                                    if section == Section::Developers {
+                                        ui.label(adapter);
+                                        let cache = board.decode().cache();
+                                        ui.label(format!(
+                                            "{}: {} / {}",
+                                            text(Text::RamCacheUsage),
+                                            cache.memory_bytes(),
+                                            cache.memory_budget()
+                                        ));
+                                        ui.label(format!(
+                                            "{}: {}",
+                                            text(Text::Journaled),
+                                            board.intake.in_flight
+                                        ));
+                                        if let Some(video) = &diagnostics.video {
+                                            ui.label(super::tools::video_summary(video));
+                                        }
+                                        ui.add_space(moth_ui::tokens(ui.ctx()).space_m as f32);
+                                        log_viewer(ui, &mut self.log_problems_only);
+                                    }
+                                }
                             });
-                    },
-                );
+                        ui.add_visible(show_reset, egui::Separator::default());
+                        if ui
+                            .add_visible(
+                                show_reset,
+                                egui::Button::new(text(Text::ResetSection)).frame(false),
+                            )
+                            .clicked()
+                        {
+                            for entry in SCHEMA
+                                .iter()
+                                .filter(|e| e.in_settings() && e.section == section)
+                            {
+                                (entry.set)(
+                                    settings,
+                                    &BTreeMap::from([(
+                                        entry.key.to_owned(),
+                                        (entry.get)(&defaults),
+                                    )]),
+                                );
+                            }
+                        }
+                    });
+                });
             });
         self.open = open;
         if language != settings.language {
@@ -870,6 +930,36 @@ impl SettingsWindow {
         intents
     }
 }
+// Keep labels and explanations together while all controls share a left edge.
+fn setting_row(ui: &mut egui::Ui, entry: &Entry, control: impl FnOnce(&mut egui::Ui, egui::Id)) {
+    let tokens = moth_ui::tokens(ui.ctx());
+    let width = ui.available_width();
+    let label = |ui: &mut egui::Ui| ui.add(egui::Label::new(text(entry.label)).wrap()).id;
+    ui.spacing_mut().item_spacing.y = f32::from(tokens.space_xs);
+    if width < f32::from(tokens.space_section) * 13. {
+        let id = label(ui);
+        control(ui, id);
+    } else {
+        ui.horizontal(|ui| {
+            let label_width = width * 0.47;
+            let id = ui
+                .allocate_ui_with_layout(
+                    egui::vec2(label_width, ui.text_style_height(&egui::TextStyle::Body)),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(label_width);
+                        label(ui)
+                    },
+                )
+                .inner;
+            ui.vertical(|ui| control(ui, id));
+        });
+    }
+    if let Some(hint) = entry.hint {
+        ui.add(egui::Label::new(egui::RichText::new(text(hint)).color(tokens.text_muted)).wrap());
+    }
+}
+
 /// The recent log lines, newest at the bottom, with a warnings-only filter and a copy
 /// button for bug reports. The full log stays in files in the folder it names.
 fn log_viewer(ui: &mut egui::Ui, problems_only: &mut bool) {
@@ -953,6 +1043,28 @@ fn log_viewer(ui: &mut egui::Ui, problems_only: &mut bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn annotation_width_stays_finite_across_tool_changes() {
+        use moth_scene::StrokeStyle::{Marker, Pen};
+        let mut settings = Settings::default();
+        settings.set_annotation_width(Pen, 40.);
+        assert_eq!(settings.annotation_width(Marker), 180.);
+        settings.set_annotation_width(Pen, f32::MAX);
+        assert_eq!(settings.annotation_size, f32::MAX);
+        assert!(settings.annotation_width(Marker).is_finite());
+        settings.set_annotation_width(Marker, 1e37);
+        assert!((settings.annotation_width(Marker) / 1e37 - 1.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn whitespace_keeps_the_current_settings_section_selected() {
+        let mut window = SettingsWindow::default();
+        window.query.push_str("  \t ");
+        assert!(window.search_query().is_empty());
+        window.query.push_str("GRID  ");
+        assert_eq!(window.search_query(), "grid");
+    }
+
     #[test]
     fn item_snapping_is_opt_in_and_keeps_saved_choices() {
         let mut settings = Settings::default();

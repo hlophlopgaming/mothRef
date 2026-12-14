@@ -209,26 +209,17 @@ fn layout(
     }
     let settings = &*c.settings;
     view.safe_area = view.viewport;
-    view.selection_bar_visible = !compact && c.editing.is_none() && !board.selection.is_empty();
+    view.selection_bar_visible = !compact
+        && !c.overlay
+        && !c.tool.annotates()
+        && c.editing.is_none()
+        && !board.selection.is_empty();
     view.selection_bar_height = 0.;
     if !compact {
-        let bar_bottom = ui
-            .ctx()
-            .data(|data| data.get_temp::<f32>(egui::Id::unique("window_bar_bottom")));
-        let (toolbar, selection) = ui.ctx().memory(|memory| {
-            (
-                memory.area_rect(egui::Id::unique("bottom_toolbar")),
-                memory.area_rect(egui::Id::unique("selection_bar")),
-            )
-        });
-        view.safe_area.min.y = bar_bottom
-            .unwrap_or(view.viewport.top())
-            .max(view.viewport.top());
-        if let Some(toolbar) = toolbar {
-            view.safe_area.max.y = toolbar.top().min(view.viewport.bottom());
-        }
+        let gap = f32::from(moth_ui::tokens(ui.ctx()).space_s);
+        view.safe_area = moth_ui::layout::available(ui.ctx(), view.viewport, gap);
         view.selection_bar_height =
-            selection.map_or(ui.spacing().interact_size.y, |rect| rect.height());
+            moth_ui::layout::selection_size(ui.ctx(), view.safe_area).y + 2. * gap;
     }
 
     if settings.scale_with_window

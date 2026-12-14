@@ -244,7 +244,7 @@ fn view_bar(
         egui::emath::easing::cubic_out,
     );
     // Floating over the canvas, the bar never pushes the selection bar down.
-    context.data_mut(|d| d.insert_temp(egui::Id::unique("window_bar_bottom"), content.top()));
+    moth_ui::layout::window_bar(&context, content.top());
     if reveal <= 0. {
         return;
     }
@@ -261,9 +261,13 @@ fn view_bar(
         .show(&context, |ui| {
             ui.set_max_width((content.width() - gap * 2.).max(ui.spacing().interact_size.x));
             ui.multiply_opacity(reveal);
-            egui::Frame::popup(ui.style())
-                .corner_radius(tokens.radius_panel)
-                .inner_margin(f32::from(tokens.space_xs))
+            egui::Frame::window(ui.style())
+                .fill(tokens.surface)
+                .corner_radius(tokens.radius_l)
+                .inner_margin(egui::Margin::symmetric(
+                    tokens.space_s as i8,
+                    tokens.space_xs as i8,
+                ))
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = f32::from(tokens.space_xs);
@@ -271,13 +275,14 @@ fn view_bar(
                             window_buttons(ui, ctx, intents);
                             ui.separator();
                         }
-                        let grip = moth_ui::icons::button(
-                            ui,
-                            moth_ui::icons::Icon::Grip,
-                            text(Text::MoveWindow),
-                            false,
-                        )
-                        .interact(egui::Sense::click_and_drag());
+                        let (mark, grip) = ui.allocate_exact_size(
+                            egui::Vec2::splat(ui.spacing().interact_size.y),
+                            egui::Sense::click_and_drag(),
+                        );
+                        moth_ui::brand::paint(ui, mark.shrink(f32::from(tokens.space_xs)));
+                        let grip = grip
+                            .on_hover_cursor(egui::CursorIcon::Grab)
+                            .on_hover_text(text(Text::MoveWindow));
                         if grip.drag_started() {
                             intents.push(Intent::Drag);
                         }
@@ -287,7 +292,7 @@ fn view_bar(
                         // A narrow window keeps one row: the rarer controls move into "⋯".
                         let narrow = content.width() < 640.;
                         ui.menu_button(
-                            format!("{} ▾", short_title(ctx.board.title(), narrow)),
+                            egui::RichText::new(short_title(ctx.board.title(), narrow)).strong(),
                             |ui| {
                                 for tab in tabs {
                                     if ui.selectable_label(tab.active, tab.title).clicked() {

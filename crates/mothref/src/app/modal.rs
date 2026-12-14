@@ -209,13 +209,9 @@ impl Modal {
 
         if let Some(path) = &board.notices.board_busy {
             let tokens = moth_ui::tokens(ui.ctx());
-            let modal = egui::Modal::new(egui::Id::unique("board_busy"))
-                .frame(
-                    egui::Frame::popup(&ui.ctx().global_style())
-                        .corner_radius(tokens.radius_l)
-                        .inner_margin(egui::Margin::same(tokens.space_xl as i8)),
-                )
-                .show(ui.ctx(), |ui| {
+            let modal = moth_ui::theme::dialog(ui.ctx(), egui::Id::unique("board_busy")).show(
+                ui.ctx(),
+                |ui| {
                     ui.set_max_width(tokens.space_xl as f32 * 18.);
                     moth_ui::icons::dialog_title(
                         ui,
@@ -239,7 +235,8 @@ impl Modal {
                             }
                         });
                     });
-                });
+                },
+            );
             if modal.should_close() {
                 intents.push(Intent::Action(Action::DismissBoardBusy));
             }
@@ -247,13 +244,9 @@ impl Modal {
 
         if board.notices.conversion_prompt && self.dialog.is_none() && !workspace.confirm_close {
             let tokens = moth_ui::tokens(ui.ctx());
-            let modal = egui::Modal::new(egui::Id::unique("conversion"))
-                .frame(
-                    egui::Frame::popup(&ui.ctx().global_style())
-                        .corner_radius(tokens.radius_l)
-                        .inner_margin(egui::Margin::same(tokens.space_xl as i8)),
-                )
-                .show(ui.ctx(), |ui| {
+            let modal = moth_ui::theme::dialog(ui.ctx(), egui::Id::unique("conversion")).show(
+                ui.ctx(),
+                |ui| {
                     ui.set_max_width(tokens.space_xl as f32 * 18.);
                     moth_ui::icons::dialog_title(ui, moth_ui::text(moth_ui::Text::ConversionTitle));
                     ui.add_space(tokens.space_xs as f32);
@@ -282,7 +275,8 @@ impl Modal {
                             }
                         });
                     });
-                });
+                },
+            );
             // Esc keeps working on the board without a file, like the second button.
             if modal.should_close() {
                 intents.push(Intent::Action(Action::ContinueConversion));
@@ -294,13 +288,9 @@ impl Modal {
                 && board.intake.pasting == 0
                 && board.intake.pending.is_empty()
                 && board.intake.waiting.is_empty();
-            let modal = egui::Modal::new(egui::Id::unique("confirm_close"))
-                .frame(
-                    egui::Frame::popup(&ui.ctx().global_style())
-                        .corner_radius(tokens.radius_l)
-                        .inner_margin(egui::Margin::same(tokens.space_xl as i8)),
-                )
-                .show(ui.ctx(), |ui| {
+            let modal = moth_ui::theme::dialog(ui.ctx(), egui::Id::unique("confirm_close")).show(
+                ui.ctx(),
+                |ui| {
                     ui.set_max_width(tokens.space_xl as f32 * 15.6);
                     moth_ui::icons::dialog_title(
                         ui,
@@ -342,7 +332,8 @@ impl Modal {
                             }
                         });
                     });
-                });
+                },
+            );
             // Esc or a click beside the dialog keeps the board open.
             if modal.should_close() {
                 intents.push(Intent::Action(Action::KeepOpen));
@@ -365,12 +356,7 @@ impl Modal {
                 ));
             } else {
                 let tokens = moth_ui::tokens(ui.ctx());
-                let modal = egui::Modal::new(egui::Id::unique("arrange_prompt"))
-                    .frame(
-                        egui::Frame::popup(&ui.ctx().global_style())
-                            .corner_radius(tokens.radius_l)
-                            .inner_margin(egui::Margin::same(tokens.space_xl as i8)),
-                    )
+                let modal = moth_ui::theme::dialog(ui.ctx(), egui::Id::unique("arrange_prompt"))
                     .show(ui.ctx(), |ui| {
                         ui.set_max_width(tokens.space_xl as f32 * 15.6);
                         moth_ui::icons::dialog_title(

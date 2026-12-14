@@ -452,6 +452,7 @@ pub enum Text {
     /// The image has no saved source.
     NoSource,
     /// Setting: show the classic menu bar.
+    WindowOutline,
     ShowMenuBar,
     /// Explains the menu bar setting.
     ShowMenuBarHint,
@@ -863,6 +864,8 @@ pub enum Text {
     PresetHelp,
     /// Localized shortcut control.
     SearchActions,
+    /// Keyboard navigation hint in the command palette.
+    PaletteKeys,
     /// Localized shortcut control.
     NoActions,
     /// Localized shortcut control.
@@ -1274,6 +1277,7 @@ pub enum Text {
     NoMatches,
     /// Localized Search control.
     Search,
+    SearchResults,
     /// Localized ClickThrough control.
     ClickThrough,
     /// Localized Opacity control.
@@ -1493,6 +1497,8 @@ pub mod canvas;
 mod chrome;
 /// Reusable vector controls.
 pub mod icons;
+/// Measurements shared by board controls and the camera.
+pub mod layout;
 /// Responsive board catalog.
 pub mod library;
 pub use chrome::{Actions, Status, Tab, toolbar};
@@ -1535,20 +1541,21 @@ pub fn empty_board(ui: &mut egui::Ui) -> Actions {
                     });
                     ui.add_space(f32::from(tokens.space_s));
                     ui.columns_const(|[choose, paste]| {
-                        let size = [choose.available_width(), choose.spacing().interact_size.y];
                         let open = choose
-                            .add_sized(
-                                size,
-                                egui::Button::new(
-                                    egui::RichText::new(text(Text::ChooseFiles))
-                                        .color(tokens.on_accent),
-                                )
-                                .fill(tokens.accent),
+                            .with_layout(
+                                egui::Layout::top_down_justified(egui::Align::Center),
+                                |ui| {
+                                    icons::primary_button(ui, text(Text::ChooseFiles), true)
+                                        .clicked()
+                                },
                             )
-                            .clicked();
+                            .inner;
                         let paste = paste
-                            .add_sized(size, egui::Button::new(text(Text::Paste)))
-                            .clicked();
+                            .with_layout(
+                                egui::Layout::top_down_justified(egui::Align::Center),
+                                |ui| icons::dialog_button(ui, text(Text::Paste)).clicked(),
+                            )
+                            .inner;
                         Actions {
                             open,
                             paste,
@@ -2025,15 +2032,40 @@ mod tests {
         assert_eq!(draw(true), draw(false));
     }
     #[test]
-    fn empty_library_has_one_open_file_button() {
+    fn library_has_one_navigation_set_across_resizes() {
         let ctx = Context::default();
         theme(&ctx, &Tokens::LIGHT);
-        let mut output = ctx.run_ui(Default::default(), |ui| {
-            library::Library::default().show(ui, &[], &[]);
-        });
-        let count = output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Text(text_shape) if text_shape.galley.text() == text(Text::OpenFile))).count();
-        assert_eq!(count, 1);
-        output.textures_delta.clear();
+        let mut library = library::Library::default();
+        for width in [
+            None,
+            Some(1200.),
+            Some(800.),
+            Some(540.),
+            Some(800.),
+            Some(1200.),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: width
+                    .map(|w| egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 800.))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                library.show(ui, &[], &[]);
+            });
+            output.textures_delta.clear();
+            for label in [Text::Search, Text::Recent, Text::Pinned, Text::OpenFile] {
+                let count = output
+                    .shapes
+                    .iter()
+                    .filter(|shape| {
+                        matches!(
+                            &shape.shape, egui::Shape::Text(t) if t.galley.text() == text(label)
+                        )
+                    })
+                    .count();
+                assert_eq!(count, 1, "{} at {width:?}", text(label));
+            }
+        }
     }
 
     #[test]
@@ -2136,8 +2168,7 @@ mod tests {
                                     ui.max_rect().height() > size.y / 2.,
                                     "{size:?}: {:?}; titlebar bottom: {:?}",
                                     ui.max_rect(),
-                                    ui.ctx().data(|d| d
-                                        .get_temp::<f32>(egui::Id::unique("window_bar_bottom")))
+                                    layout::top(ui.ctx(), ui.max_rect())
                                 );
                                 let actions = empty_board(ui);
                                 assert!(!actions.paste && !actions.open);
@@ -2146,6 +2177,14 @@ mod tests {
                     },
                 );
                 output.textures_delta.clear();
+                if library {
+                    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+                    assert!(output.shapes.iter().any(|shape| {
+                        matches!(&shape.shape, egui::Shape::Text(t)
+                            if t.galley.text() == text(Text::Search)
+                                && shape.clip_rect.intersect(screen).contains(t.visual_bounding_rect().center()))
+                    }), "search is outside the visible library at {size:?} with {tab_count} tabs");
+                }
                 assert!(
                     !ctx.tessellate(output.shapes, output.pixels_per_point)
                         .is_empty()
