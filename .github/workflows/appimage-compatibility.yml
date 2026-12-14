@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: AppImage compatibility on Ubuntu 22.04
+on:
+  push:
+    branches: [experiment/appimage-ubuntu-22.04]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  jammy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and package in Ubuntu 22.04
+        run: |
+          docker run --rm -i -v "$PWD:/src" -w /src ubuntu:22.04 bash -euo pipefail <<'BUILD'
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y build-essential pkg-config curl git cmake nasm file desktop-file-utils \
+            libxkbcommon-dev libwayland-dev libdbus-1-dev libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+          source "$HOME/.cargo/env"
+          MOTHREF_RELEASE_BUILD=1 cargo build --locked --release -p mothref --target x86_64-unknown-linux-gnu
+          curl -fL --retry 3 -o linuxdeploy.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage
+          chmod +x linuxdeploy.AppImage
+          mkdir -p AppDir/usr/share/mime/packages AppDir/usr/share/licenses/mothref
+          cp packaging/linux/org.mothref.MothRef.xml AppDir/usr/share/mime/packages/
+          cp LICENSE THIRD_PARTY.md crates/moth-ui/fonts/LICENSE-*.txt AppDir/usr/share/licenses/mothref/
+          cp third_party/rav1d/COPYING AppDir/usr/share/licenses/mothref/LICENSE-rav1d.txt
+          cp docs/assets/icon/mothref-icon-512.png org.mothref.MothRef.png
+          export APPIMAGE_EXTRACT_AND_RUN=1 LDAI_OUTPUT=mothref-linux-x86_64.AppImage
+          libdir=/usr/lib/x86_64-linux-gnu
+          ./linuxdeploy.AppImage --appdir AppDir --executable target/x86_64-unknown-linux-gnu/release/mothref \
+            --desktop-file packaging/linux/org.mothref.MothRef.desktop --icon-file org.mothref.MothRef.png \
+            --library "$libdir/libxkbcommon-x11.so.0" --library "$libdir/libXcursor.so.1" \
+            --library "$libdir/libXi.so.6" --library "$libdir/libXrandr.so.2" --output appimage
+          BUILD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mothref-jammy-x86_64
+          path: mothref-linux-x86_64.AppImage
+          if-no-files-found: error
+      - name: Check packaged libraries and open a window offline in clean Ubuntu 22.04
+        run: |
+          docker build -t jammy-test - <<'IMAGE'
+          FROM ubuntu:22.04
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y binutils xvfb xauth xdotool fonts-dejavu-core libgl1 libegl1 mesa-vulkan-drivers libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+          IMAGE
+          docker run --rm -i --network none -v "$PWD/mothref-linux-x86_64.AppImage:/app:ro" jammy-test bash -euo pipefail <<'TEST'
+          getconf GNU_LIBC_VERSION
+          /app --appimage-extract >/dev/null
+          find squashfs-root/usr/bin squashfs-root/usr/lib -type f -exec readelf -V {} + |
+            grep -oE 'Name: GLIBC_[0-9.]+' | sort -Vu | tee versions
+          echo "Name: GLIBC_2.35" >> versions
+          sort -V -c versions
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          /app --help
+          xvfb-run -a bash -ec '
+            /app &
+            pid=$!
+            timeout 45 xdotool search --sync --onlyvisible --name "MothRef"
+            sleep 12
+            kill -0 "$pid"
+            xdotool search --onlyvisible --name "MothRef" getwindowname
+            kill "$pid"
+          '
+          TEST
