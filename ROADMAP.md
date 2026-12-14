@@ -37,7 +37,7 @@ Every milestone and every pull request is judged against these, in this order:
 
 ## Where we are
 
-Latest release: **0.3.0-alpha.6** (2026-12-06). The first public alpha was 0.3.0-alpha.1 (2026-11-19). Builds for Windows, macOS and Linux are attached to every tagged release on GitHub Releases.
+Latest release: **0.3.0-alpha.7** (2026-12-14). The first public alpha was 0.3.0-alpha.1 (2026-11-19). Builds for Windows, macOS and Linux are attached to every tagged release on GitHub Releases.
 
 | Milestone | State | What is left |
 | --- | --- | --- |
@@ -323,7 +323,6 @@ Nothing open: every M3 feature is built. Their checks on real Windows, macOS, Pl
 Open:
 
 - [ ] View a group on its own in View mode (moved from M3)
-- [ ] Ellipse, rectangle and straight line shapes
 - [ ] Washi tape: textured tape strips from a built-in set, plus user-added custom textures
 - [ ] Eraser in two modes: pencil-style (erases part of a stroke) and object/layer eraser (removes a whole stroke at once)
 - [ ] Emoji stamp: drop emoji reactions (like, not done, …) from a base set, with a custom emoji picker
@@ -335,6 +334,7 @@ Open:
 <details>
 <summary>Done</summary>
 
+- [x] Ellipse, rectangle and straight line shapes in the bottom toolbar and native `stroke`, with Shift constraints and support for attached arrows
 - [x] Composition overlays per image (moved from M10 on 2026-10-30) (non-destructive, toggled and cycled by a rebindable shortcut, with a touch path); line color and opacity, and several guides per image:
   - Grids: rule of thirds, N × M grid, square grid for transferring a drawing (cell count on the short side), center cross
   - Golden ratio: phi grid (0.382 / 0.618), golden spiral in four orientations with mirroring, golden triangles; for non-golden images choose "stretch to image" or "largest inscribed golden rectangle"

@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+
+## 0.3.0-alpha.7 — 2026-12-14
+
+- Keep keyboard focus in the command palette search field when navigating results with the arrow keys.
+- Draw lines, rounded rectangles and smooth ellipses from the bottom toolbar’s Shapes menu or with `stroke`. Hold Shift while dragging for 45° increments, squares and circles. Connect items now accepts shapes and other independent strokes as endpoints.
 - Keep the selection toolbar centered when reselecting an image and keep its icons, including Export edited image, from flashing after a move.
 - Keep the selected command visible when filtering the palette, ignore surrounding spaces and show keyboard hints beside Cancel.
 - Keep floating images sharp when the board is zoomed out and detail comes from previews.
@@ -10,7 +15,7 @@
 - Remove the artificial pen and marker thickness limit and prevent overflow when converting large widths.
 - Rework Settings with compact rows and aligned controls, a stationary section list and separate scrolling for each section.
 
-- Refresh the floating View bar and align its opacity controls. Enable a rounded window outline in Appearance settings to distinguish the board from the desktop.
+- Refresh the floating View bar and align its opacity controls. Choose a square outline or rounded outline with transparent corners in Appearance settings. Opaque surfaces use square corners.
 - Start a library from a centered welcome screen. Sidebar rows give folders and board collections a full-width click target.
 
 - Give app windows and popups consistent borders, spacing and shadows in both themes. Make the library’s empty state easier to spot and hide the tag filter when there are no tags. Show a search hint in the command palette and remove repeated category headers. Align key combinations in the shortcut reference.
@@ -21,7 +26,7 @@
 
 - Pen and marker strokes follow the pointer while drawing, preserve deliberate corners, and leave a round mark on a tap. The bottom toolbar shows the current ink color and thickness. The eraser shows its reach, and attached arrows highlight their target.
 - Drag with the right mouse button to pan. A short right-click still opens the canvas context menu.
-- Choose **Connect items** in the bottom toolbar and drag between two images, PDF pages, notes or color gamut cards. The arrow follows the target frames when they move, resize or rotate. Boards save as schema 17.
+- Choose **Shapes › Connect items** in the bottom toolbar and drag between two images, PDF pages, notes or color gamut cards. The arrow follows the target frames when they move, resize or rotate. Boards save as schema 17.
 - Choose **Copy link to item** from an item's context menu, then paste the link on its own line in a note. Click the link on the saved note to jump to the item on the same board.
 - Choose **Eraser** in the bottom toolbar to remove vector annotations by clicking or dragging over them. Undo restores the erased strokes together.
 

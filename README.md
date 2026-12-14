@@ -103,7 +103,7 @@ the board stores a reduced copy and leaves the source file intact. See the [form
 - Toggle **Snap to points** and set its spacing in the canvas context menu or the selection’s More menu. Hold <kbd>Shift</kbd> while dragging to bypass it
 - View mode shows groups, titles, notes and the selection. The **Images only** option is in Over mode. Timed drawing sessions keep the resized mini window’s longer side when advancing or skipping
 - Choose **Label**, **Note**, or **List** from **Insert**. Labels are plain text on the canvas. Notes and lists use cards with formatting controls. Checkboxes can be toggled directly on the board
-- Draw with **Pen**, **Marker**, or **Arrow** in the bottom toolbar. Set their color and thickness in Settings › Canvas and navigation. Strokes can be moved, resized, and exported with the board
+- Draw with **Pen**, **Marker**, or **Shapes › Arrow** in the bottom toolbar. Set their color and thickness in Settings › Canvas and navigation. Strokes can be moved, resized, and exported with the board
 
 In the list editor, <kbd>Enter</kbd> adds an item and exits the list on an empty item.
 Use <kbd>Shift</kbd>+<kbd>Enter</kbd> for a line break within an item and
@@ -128,21 +128,22 @@ Use <kbd>Shift</kbd>+<kbd>Enter</kbd> for a line break within an item and
 <img src="docs/screenshots/gamut.png" alt="Peacock Dragon beside a color gamut card with a hue wheel and swatches in MothRef's dark theme" width="900">
 </details>
 
-### New on `main`
+### New in alpha.7
 
-- Choose **Connect items** and drag between references, notes or gamut cards. The arrow follows both items as you edit the layout.
+- Open **Shapes** in the bottom toolbar, choose **Line**, **Rectangle** or **Ellipse** and drag. Hold Shift to draw a line in 45° steps, a square or a circle.
+- Choose **Shapes › Connect items** and drag between references, notes, gamut cards or the outlines of shapes. The arrow follows both items as you edit the layout.
 - Use **Copy link to item** and paste the link on its own line in a note. Click it in the saved note to jump back to the reference.
 - Pan with a right-button drag, erase strokes with **Eraser** and adjust ink color and thickness on the toolbar.
 
-**File compatibility.** The [0.3.0-alpha.6 release](docs/releases/v0.3.0-alpha.6.md) writes schema 16. Saving in `main` upgrades a board to schema 17. Keep a separate copy if you need to reopen it in alpha.6. See the [changelog](CHANGELOG.md).
+**File compatibility.** The [0.3.0-alpha.7 release](docs/releases/v0.3.0-alpha.7.md) saves boards in schema 17. Keep a separate copy if you need to reopen it in alpha.6. See the [changelog](CHANGELOG.md).
 
 ## Download
 
 Download the [public alpha from GitHub Releases](https://github.com/hlophlopgaming/mothRef/releases).
-Version `0.3.0-alpha.6` offers a Windows ZIP and setup wizard, macOS archives and DMGs
+Version `0.3.0-alpha.7` offers a Windows ZIP and setup wizard, macOS archives and DMGs
 (Apple Silicon and Intel), Linux x86_64 tarball, AppImage, DEB and RPM (Ubuntu 24.04
 or a compatible distribution), a Linux ARM64 tarball and AppImage, and an Arch package
-and build recipe, plus `SHA256SUMS`. See the [release notes for direct downloads](docs/releases/v0.3.0-alpha.6.md#downloads)
+and build recipe, plus `SHA256SUMS`. See the [release notes for direct downloads](docs/releases/v0.3.0-alpha.7.md#downloads)
 and [formats and installation](docs/RELEASING.md#downloads-and-installation).
 
 Windows binaries are unsigned. macOS builds are not notarized.
@@ -204,7 +205,7 @@ mothref export references.moth study.jpg --side 1600
 Use `mothref --help`, the [CLI reference](docs/CLI.md) and the
 [agent guide](skills/cli-anything-mothref/SKILL.md) for commands and JSON scripts.
 The catalog and agent guide are also embedded in `mothref commands --json`.
-Choose a text style with `note --kind label|note|list` or a drawing tool with `stroke --style pen|marker|arrow`.
+Choose a text style with `note --kind label|note|list` or a drawing tool with `stroke --style pen|marker|arrow|line|rectangle|ellipse`.
 Use `group-origin` or `add --group-origin` for source-folder grouping
 and `snap-grid` to snap items to a given grid spacing.
 
