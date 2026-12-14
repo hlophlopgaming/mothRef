@@ -179,12 +179,19 @@ fn grid_menu(
     .on_hover_text(text(Text::SnapGridHint));
 }
 
+const SHAPES: &[Slot] = &[
+    A(DrawLine),
+    A(DrawRectangle),
+    A(DrawEllipse),
+    A(DrawArrow),
+    A(DrawConnector),
+];
+
 const TOOLBAR: &[Slot] = &[
     A(Select),
     A(DrawPen),
     A(DrawMarker),
-    A(DrawArrow),
-    A(DrawConnector),
+    G(Text::Shapes, SHAPES),
     A(EraseStroke),
     S,
     G(Text::Insert, INSERT),
@@ -550,13 +557,22 @@ fn row(
                 ui.separator();
             }
             G(label, children) => {
+                let selected = active.filter(|a| {
+                    children
+                        .iter()
+                        .any(|slot| matches!(slot, A(child) if child == a))
+                });
                 let icon = match label {
+                    Text::Shapes => selected
+                        .and_then(Action::icon)
+                        .or(Some(moth_ui::icons::Icon::Shapes)),
                     Text::CategoryView => Some(moth_ui::icons::Icon::Compass),
                     Text::Composition => Some(moth_ui::icons::Icon::Grid),
                     _ => None,
                 };
                 if let Some(icon) = icon {
-                    let response = moth_ui::icons::button(ui, icon, text(*label), false);
+                    let response =
+                        moth_ui::icons::button(ui, icon, text(*label), selected.is_some());
                     egui::Popup::menu(&response).show(|ui| {
                         menu(ui, children, enabled, registry, intents);
                     });
@@ -806,6 +822,9 @@ pub(super) fn toolbar(
         Tool::Select => Some(Select),
         Tool::Draw(StrokeStyle::Pen) => Some(DrawPen),
         Tool::Draw(StrokeStyle::Marker) => Some(DrawMarker),
+        Tool::Draw(StrokeStyle::Line) => Some(DrawLine),
+        Tool::Draw(StrokeStyle::Rectangle) => Some(DrawRectangle),
+        Tool::Draw(StrokeStyle::Ellipse) => Some(DrawEllipse),
         Tool::Draw(StrokeStyle::Arrow) => Some(DrawArrow),
         Tool::Connect => Some(DrawConnector),
         Tool::Erase => Some(EraseStroke),
@@ -1270,7 +1289,17 @@ mod tests {
         let registry = Registry::default();
         let ready = vec![true; super::super::bindings::ACTIONS.len()];
         let mut blocked = ready.clone();
-        for action in [DrawPen, DrawMarker, DrawArrow, Undo, Redo, RotateCw] {
+        for action in [
+            DrawPen,
+            DrawMarker,
+            DrawLine,
+            DrawRectangle,
+            DrawEllipse,
+            DrawArrow,
+            Undo,
+            Redo,
+            RotateCw,
+        ] {
             blocked[action as usize] = false;
         }
         let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440., 900.));

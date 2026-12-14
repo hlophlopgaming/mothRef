@@ -13,6 +13,8 @@ pub(super) struct Pass {
     format: wgpu::TextureFormat,
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
+    corner_pipeline: wgpu::RenderPipeline,
+    corner_bind: wgpu::BindGroup,
     clear_pipeline: wgpu::RenderPipeline,
     clear_bind: wgpu::BindGroup,
     parameters: wgpu::Buffer,
@@ -85,39 +87,62 @@ impl Pass {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let clear_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("canvas damage clear"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_clear"),
-                targets: &[Some(format.into())],
-                compilation_options: Default::default(),
+        let create_pass = |label: &'static str, entry_point: &'static str, blend| {
+            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry_point),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: parameters.as_entire_binding(),
+                }],
+            });
+            (pipeline, bind)
+        };
+        let (clear_pipeline, clear_bind) = create_pass("canvas damage clear", "fs_clear", None);
+        let mask = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::SrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let (corner_pipeline, corner_bind) = create_pass(
+            "window corners",
+            "fs_corner",
+            Some(wgpu::BlendState {
+                color: mask,
+                alpha: mask,
             }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-        let clear_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("canvas damage clear"),
-            layout: &clear_pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 1,
-                resource: parameters.as_entire_binding(),
-            }],
-        });
+        );
         Self {
             format,
             layout,
             pipeline,
+            corner_pipeline,
+            corner_bind,
             clear_pipeline,
             clear_bind,
             parameters,
@@ -262,5 +287,37 @@ impl Pass {
     }
     pub(super) fn clear(&mut self) {
         self.frame = None;
+    }
+}
+
+impl super::Registry {
+    /// Apply coverage to premultiplied color and alpha after the last UI draw.
+    pub fn clip_window_corners(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        queue: &wgpu::Queue,
+        [width, height]: [u32; 2],
+        radius: f32,
+    ) {
+        let radius = radius.min((width.min(height) / 2) as f32);
+        let side = radius.ceil() as u32;
+        if side == 0 {
+            return;
+        }
+        let mask = &self.opacity;
+        queue.write_buffer(
+            &mask.parameters,
+            0,
+            bytemuck::cast_slice(&[width as f32, height as f32, radius, 0.]),
+        );
+        pass.set_pipeline(&mask.corner_pipeline);
+        pass.set_bind_group(0, &mask.corner_bind, &[]);
+        pass.set_viewport(0., 0., width as f32, height as f32, 0., 1.);
+        for x in [0, width - side] {
+            for y in [0, height - side] {
+                pass.set_scissor_rect(x, y, side, side);
+                pass.draw(0..3, 0..1);
+            }
+        }
     }
 }

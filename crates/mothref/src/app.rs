@@ -1783,7 +1783,7 @@ impl App {
             }
             Phase::Move => {
                 if let Gesture::Draw(drawing) = &mut self.gesture {
-                    drawing.sample(point, false);
+                    drawing.sample(point, false, self.input.modifiers.shift);
                 }
             }
             Phase::Up => {
@@ -1792,7 +1792,7 @@ impl App {
                     && !board.locked
                     && (drawing.from.is_none() || drop_on_canvas)
                 {
-                    drawing.sample(point, true);
+                    drawing.sample(point, true, self.input.modifiers.shift);
                     if let Some(mut item) = drawing.item(board, false) {
                         item.parent = board.entered;
                         self.workspace.persist_ink(item);
@@ -2523,7 +2523,10 @@ impl App {
         let appearance = self.workspace.board.appearance;
         let background = (
             window.id(),
-            !self.workspace.library && (appearance.background != 0 || appearance.window < 1.),
+            (self.settings.window_outline == 1
+                && self.shell.gpu.as_ref().is_some_and(|gpu| gpu.transparent))
+                || (!self.workspace.library
+                    && (appearance.background != 0 || appearance.window < 1.)),
             !self.workspace.library && appearance.background == 2,
         );
         if self.window.applied_background != Some(background) {
@@ -2683,8 +2686,11 @@ impl App {
                 return None;
             };
             ctx.run_ui(state.take_egui_input(window), |ui| {
-                if self.settings.window_outline {
-                    moth_ui::theme::paint_window_outline(ui.ctx());
+                if self.settings.window_outline != 0 {
+                    moth_ui::theme::paint_window_outline(
+                        ui.ctx(),
+                        self.settings.window_outline == 1 && gpu.transparent,
+                    );
                 }
                 if self.motion.frames.active() || self.camera_active || self.items_active {
                     ui.ctx().request_repaint();
@@ -2901,6 +2907,11 @@ impl App {
             return Ok(());
         };
         let frame = shell::Frame {
+            corner_radius: if self.settings.window_outline == 1 && gpu.transparent {
+                f32::from(tokens.radius_l)
+            } else {
+                0.
+            },
             grid,
             ui_opacity: if self.workspace.library {
                 1.

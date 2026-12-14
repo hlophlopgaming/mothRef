@@ -132,7 +132,10 @@ The editor also accepts the visible markers `•`, `□` and `▣` followed by a
 `info` returns the presentation as `transform.note_kind`. Older plain notes can opt in via `edit --note-markup`. Text, font size,
 and wrapping edits reflow the card unless `--rect` sets the frame explicitly.
 
-`stroke` takes board-space points. An arrow takes two endpoints. Pen and marker take
+`stroke` takes board-space points. Use two endpoints for `line` or `arrow`, or two
+opposite corners of the bounding box for `rectangle` or `ellipse`. For example,
+`mothref stroke BOARD --style rectangle --point 20,30 --point 180,120`.
+Each outline is one editable vector stroke. Pen and marker take
 2–2048 points. The optional width is in board units. In JSON use
 `{"op":"stroke","style":"arrow","points":[[40,40],[160,90]],"width":4,"color":14990674}`.
 `info` returns the frame, normalized path points, current board-unit width and sRGB.
@@ -318,7 +321,8 @@ toggle changes a local preference, so it is GUI-only in the action catalog.
 
 Use `mothref stroke BOARD --style arrow --from SOURCE_UUID --to TARGET_UUID`
 or `{"op":"stroke","style":"arrow","from":"SOURCE_UUID","to":"TARGET_UUID"}`
-to attach an arrow to two frames. Use `info` to find their IDs and read back
+to attach an arrow to two frames, including ordinary strokes and shapes.
+Groups and attached arrows cannot be endpoints. Use `info` to find their IDs and read back
 the arrow's `content.targets`. The arrow follows the items as they move.
 Use `delete BOARD --id UUID` to remove a stroke by ID, as the GUI eraser
 does when it crosses an annotation.

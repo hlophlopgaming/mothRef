@@ -101,7 +101,11 @@ macro_rules! schema {
     (@hint $field:ident) => { None };
 }
 schema! {
-    window_outline: bool = false, "window_outline", Appearance, WindowOutline, Kind::Toggle, |s| s.window_outline.to_string(), |values: &BTreeMap<String,String>| values.get("window_outline").and_then(|v| v.parse().ok()).unwrap_or(false);
+    window_outline: u8 = 0, "window_outline", Appearance, WindowOutline, Kind::Choice(&[Text::OutlineOff, Text::OutlineRounded, Text::OutlineSquare]), |s| s.window_outline.to_string(), |values: &BTreeMap<String,String>| match values.get("window_outline").map(String::as_str) {
+        Some("true" | "1") => 1,
+        Some("2") => 2,
+        _ => 0,
+    };
     menu_bar: bool = false, "menu_bar", Appearance, ShowMenuBar, Kind::Toggle, |s| s.menu_bar.to_string(), |values: &BTreeMap<String,String>| values.get("menu_bar").and_then(|v| v.parse().ok()).unwrap_or(false);
     annotation_color: Option<[u8; 3]> = None, "annotation_color", Canvas, AnnotationColor, Kind::Color(&moth_ui::theme::ACCENTS), |s| moth_ui::theme::encode_color(s.annotation_color), |values: &BTreeMap<String,String>| values.get("annotation_color").and_then(|v| moth_ui::theme::decode_color(v));
     annotation_size: f32 = 100., "annotation_size", Canvas, AnnotationSize, Kind::Number(f64::EPSILON, f32::MAX as f64, "%"), |s| s.annotation_size.to_string(), |v: &BTreeMap<String,String>| v.get("annotation_size").and_then(|v|v.parse::<f32>().ok()).filter(|v| v.is_finite() && *v > 0.).unwrap_or(100.);
@@ -1043,6 +1047,22 @@ fn log_viewer(ui: &mut egui::Ui, problems_only: &mut bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn outline_styles_keep_legacy_preferences() {
+        let mut settings = Settings::default();
+        for (value, expected) in [
+            ("true", 1),
+            ("false", 0),
+            ("2", 2),
+            ("1", 1),
+            ("0", 0),
+            ("invalid", 0),
+        ] {
+            settings.load(&BTreeMap::from([("window_outline".into(), value.into())]));
+            assert_eq!(settings.window_outline, expected);
+        }
+    }
+
     #[test]
     fn annotation_width_stays_finite_across_tool_changes() {
         use moth_scene::StrokeStyle::{Marker, Pen};

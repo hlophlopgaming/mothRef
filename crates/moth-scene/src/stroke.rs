@@ -13,13 +13,24 @@ pub enum StrokeStyle {
     Marker,
     /// A straight shaft with an open head.
     Arrow,
+    /// Straight segment between two endpoints.
+    Line,
+    /// Outline between opposite corners.
+    Rectangle,
+    /// Outline inscribed in the dragged bounds.
+    Ellipse,
 }
 
 impl StrokeStyle {
+    /// Only freehand gestures accumulate samples between press and release.
+    pub fn freehand(self) -> bool {
+        matches!(self, Self::Pen | Self::Marker)
+    }
+
     /// Default width in screen points for the GUI, or board units for native operations.
     pub fn width(self) -> f32 {
         match self {
-            Self::Pen | Self::Arrow => 4.,
+            Self::Pen | Self::Arrow | Self::Line | Self::Rectangle | Self::Ellipse => 4.,
             Self::Marker => 18.,
         }
     }
@@ -125,7 +136,7 @@ impl Stroke {
         color: [u8; 3],
         above: Option<&FractionalIndex>,
     ) -> Option<Item> {
-        if style == StrokeStyle::Arrow {
+        if !style.freehand() {
             return None;
         }
         let (rect, stroke) = Self::dot_geometry(point, width, color)?;
@@ -228,7 +239,54 @@ impl Stroke {
         {
             return None;
         }
+        if !style.freehand() && input.len() != 2 {
+            return None;
+        }
         let mut points = input;
+        if matches!(style, StrokeStyle::Rectangle | StrokeStyle::Ellipse) {
+            let [x, y] = points[0];
+            let [u, v] = points[1];
+            if x == u || y == v {
+                return None;
+            }
+            if style == StrokeStyle::Rectangle {
+                let (left, right) = (x.min(u), x.max(u));
+                let (top, bottom) = (y.min(v), y.max(v));
+                let radius = ((right - left).min(bottom - top) * 0.08).min(width * 3.);
+                points.clear();
+                for (corner, [cx, cy]) in [
+                    [right - radius, bottom - radius],
+                    [left + radius, bottom - radius],
+                    [left + radius, top + radius],
+                    [right - radius, top + radius],
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    for i in 0..=8 {
+                        let angle = (corner * 8 + i) as f32 * std::f32::consts::TAU / 32.;
+                        let (sin, cos) = angle.sin_cos();
+                        points.push([cx + radius * cos, cy + radius * sin]);
+                    }
+                }
+                points.push(points[0]);
+            } else {
+                // Keep the outline smooth relative to the ink width, even after resizing.
+                let radius = (u - x).abs().max((v - y).abs()) * 0.5;
+                let quarters = (4. * (radius / width).sqrt()).ceil().clamp(32., 128.) as usize;
+                points = (0..4 * quarters)
+                    .map(|i| {
+                        let (sin, cos) =
+                            (std::f32::consts::FRAC_PI_2 * i as f32 / quarters as f32).sin_cos();
+                        [
+                            x + (u - x) * 0.5 * (1. + cos),
+                            y + (v - y) * 0.5 * (1. + sin),
+                        ]
+                    })
+                    .collect();
+                points.push(points[0]);
+            }
+        }
         if style == StrokeStyle::Arrow {
             let start = points[0];
             let end = *points.last()?;
@@ -345,6 +403,17 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    #[test]
+    fn outlines_leave_the_center_clear_and_reject_flat_bounds() {
+        for style in [StrokeStyle::Rectangle, StrokeStyle::Ellipse] {
+            let shape = Stroke::item(vec![[80., 40.], [0., 0.]], style, 4., [0; 3], None).unwrap();
+            assert!(shape.hits([40., 0.], 0.));
+            assert!(!shape.hits([40., 20.], 5.));
+            assert_eq!(shape.hits([8., 0.], 0.), style == StrokeStyle::Rectangle);
+            assert!(Stroke::item(vec![[0., 0.], [0., 40.]], style, 4., [0; 3], None).is_none());
+        }
+    }
+
     proptest! {
         #[test]
         fn attached_arrow_tracks_indexed_geometry_and_undo(
@@ -381,9 +450,10 @@ mod tests {
         }
 
         #[test]
-        fn stroke_is_reversible(x in -1000f32..1000., y in -1000f32..1000.) {
+        fn stroke_is_reversible(x in -1000f32..1000., y in -1000f32..1000.,
+            style in prop::sample::select(vec![StrokeStyle::Arrow, StrokeStyle::Line, StrokeStyle::Rectangle, StrokeStyle::Ellipse])) {
             use crate::{Command, Scene};
-            let item = Stroke::item(vec![[x,y],[x + 20., y + 40.]], StrokeStyle::Arrow, 4., [7;3], None).unwrap();
+            let item = Stroke::item(vec![[x,y],[x + 20., y + 40.]], style, 4., [7;3], None).unwrap();
             let mut scene = Scene::default();
             let remove = scene.apply(Command::Insert(item.clone())).unwrap();
             let restore = scene.apply(remove).unwrap();

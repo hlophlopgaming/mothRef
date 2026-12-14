@@ -144,7 +144,10 @@ remove it. In JSON, set `transform.image_mark` on `edit` and inspect it with
 `info`.
 
 Create a vector annotation with
-`mothref stroke BOARD --style arrow --point 40,40 --point 160,90`. For freehand or
+`mothref stroke BOARD --style arrow --point 40,40 --point 160,90`. Use `--style line` for a plain
+segment or `--style rectangle` and `--style ellipse` with opposite corners of
+the bounding box. Each shape is a single stroke and can anchor a connector.
+For freehand or
 translucent strokes, use `--style pen` or `--style marker` and pass the path with
 repeated `--point`. Set `--color 0xRRGGBB` and `--width N` in board units.
 JSON uses `{"op":"stroke","style":"arrow","points":[[40,40],[160,90]]}`.

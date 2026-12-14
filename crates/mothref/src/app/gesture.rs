@@ -76,8 +76,30 @@ pub(super) struct Drawing {
 }
 
 impl Drawing {
-    pub fn sample(&mut self, point: [f32; 2], final_point: bool) {
+    pub fn sample(&mut self, point: [f32; 2], final_point: bool, shift: bool) {
         self.tip = point;
+        if !self.style.freehand() {
+            if shift
+                && self.from.is_none()
+                && let Some(&[x, y]) = self.points.first()
+            {
+                let [dx, dy] = [point[0] - x, point[1] - y];
+                let side = dx.abs().max(dy.abs());
+                // tan(22.5°) separates the nearest axis from the diagonal.
+                let threshold = side * (std::f32::consts::SQRT_2 - 1.);
+                self.tip = if matches!(self.style, StrokeStyle::Rectangle | StrokeStyle::Ellipse) {
+                    [x + side.copysign(dx), y + side.copysign(dy)]
+                } else if dy.abs() < threshold {
+                    [point[0], y]
+                } else if dx.abs() < threshold {
+                    [x, point[1]]
+                } else {
+                    let offset = dx.hypot(dy) * std::f32::consts::FRAC_1_SQRT_2;
+                    [x + offset.copysign(dx), y + offset.copysign(dy)]
+                };
+            }
+            return;
+        }
         let Some(last) = self.points.last().copied() else {
             return;
         };
@@ -85,21 +107,17 @@ impl Drawing {
         if distance == 0. || (!final_point && distance < self.spacing) {
             return;
         }
-        if self.style == StrokeStyle::Arrow && self.points.len() == 2 {
-            self.points[1] = point;
-        } else {
-            if self.points.len() == MAX_FREEHAND_SAMPLES {
-                // Keep the whole gesture even when a high-rate pen exceeds the budget.
-                let mut i = 0;
-                self.points.retain(|_| {
-                    let keep = i % 2 == 0;
-                    i += 1;
-                    keep
-                });
-                self.spacing *= 2.;
-            }
-            self.points.push(point);
+        if self.points.len() == MAX_FREEHAND_SAMPLES {
+            // Keep the whole gesture even when a high-rate pen exceeds the budget.
+            let mut i = 0;
+            self.points.retain(|_| {
+                let keep = i % 2 == 0;
+                i += 1;
+                keep
+            });
+            self.spacing *= 2.;
         }
+        self.points.push(point);
     }
 
     pub fn item(&self, board: &super::Document, preview: bool) -> Option<moth_scene::Item> {
@@ -119,7 +137,7 @@ impl Drawing {
             }
         }
         let start = *self.points.first()?;
-        if self.style == StrokeStyle::Arrow {
+        if !self.style.freehand() {
             return Stroke::item(
                 vec![start, self.tip],
                 self.style,
@@ -369,12 +387,41 @@ mod tests {
             tip: start,
         };
         let tip = [20.5, 30.];
-        drawing.sample(tip, false);
+        drawing.sample(tip, false, false);
         assert_eq!(drawing.points, vec![start]);
         let live = drawing.freehand_path();
         assert_eq!(live, vec![start, tip]);
-        drawing.sample(tip, true);
+        drawing.sample(tip, true, false);
         assert_eq!(drawing.freehand_path(), live);
+    }
+
+    #[test]
+    fn shape_drag_uses_only_the_current_tip_and_shift_constraint() {
+        let mut drawing = Drawing {
+            owner: (Kind::Mouse, 0),
+            style: StrokeStyle::Rectangle,
+            from: None,
+            width: 4.,
+            color: [0; 3],
+            points: vec![[10., 10.]],
+            spacing: 1.,
+            tip: [10., 10.],
+        };
+        for style in [StrokeStyle::Rectangle, StrokeStyle::Ellipse] {
+            drawing.style = style;
+            drawing.sample([-30., 20.], false, true);
+            assert_eq!(drawing.tip, [-30., 50.]);
+            drawing.sample([-30., 20.], true, false);
+            assert_eq!(drawing.tip, [-30., 20.]);
+        }
+        drawing.style = StrokeStyle::Line;
+        drawing.sample([11., -10.], false, true);
+        assert_eq!(drawing.tip, [10., -10.]);
+        drawing.sample([30., 12.], false, true);
+        assert_eq!(drawing.tip, [30., 10.]);
+        drawing.sample([30., 25.], true, true);
+        assert_eq!(drawing.tip[0], drawing.tip[1]);
+        assert_eq!(drawing.points, [[10., 10.]]);
     }
 
     #[test]

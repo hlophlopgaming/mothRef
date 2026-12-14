@@ -188,7 +188,8 @@ As in PureRef: when nothing is selected, arrange/align/normalize actions apply t
 - [x] Eraser removes whole vector strokes with undo
 - [x] Notes can link to an item on the same board
 - [ ] Line color, thickness and style for all tools (PR)
-- [ ] Shift snaps lines to 0/45/90°, makes perfect circles and squares (PR)
+- [x] Ellipse, rectangle and straight line outlines in the bottom toolbar and CLI
+- [x] Shift snaps lines to 0/45/90°, makes perfect circles and squares (PR)
 - [ ] Double-click a drawing (or its hierarchy entry) to edit it again (PR)
 
 ### Groups and hierarchy (M4)

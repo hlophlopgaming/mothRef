@@ -595,10 +595,10 @@ impl Item {
         )
     }
 
-    /// The frame available to an attached arrow. Containers and strokes are
-    /// excluded so derived frames cannot create dependency cycles.
+    /// Only independent frames can be targets. Groups and attached arrows
+    /// derive their bounds from other items and could create cycles.
     pub fn connector_frame(&self) -> Option<(Rect, f32)> {
-        (self.blob().is_some() || self.note().is_some() || self.gamut().is_some())
+        (!self.is_group() && self.connected_stroke().is_none())
             .then_some((self.rect, self.transform.rotation))
     }
 

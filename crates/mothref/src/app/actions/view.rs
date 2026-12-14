@@ -32,10 +32,14 @@ impl App {
                 self.remember_appearance();
                 return None;
             }
-            Select | DrawPen | DrawMarker | DrawArrow | DrawConnector | EraseStroke => {
+            Select | DrawPen | DrawMarker | DrawLine | DrawRectangle | DrawEllipse | DrawArrow
+            | DrawConnector | EraseStroke => {
                 self.tool = match action {
                     DrawPen => gesture::Tool::Draw(moth_scene::StrokeStyle::Pen),
                     DrawMarker => gesture::Tool::Draw(moth_scene::StrokeStyle::Marker),
+                    DrawLine => gesture::Tool::Draw(moth_scene::StrokeStyle::Line),
+                    DrawRectangle => gesture::Tool::Draw(moth_scene::StrokeStyle::Rectangle),
+                    DrawEllipse => gesture::Tool::Draw(moth_scene::StrokeStyle::Ellipse),
                     DrawArrow => gesture::Tool::Draw(moth_scene::StrokeStyle::Arrow),
                     DrawConnector => gesture::Tool::Connect,
                     EraseStroke => gesture::Tool::Erase,

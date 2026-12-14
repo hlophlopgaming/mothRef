@@ -43,6 +43,10 @@ pub enum Text {
     BoardOpenElsewhereBody,
     DrawPen,
     DrawMarker,
+    Shapes,
+    DrawLine,
+    DrawRectangle,
+    DrawEllipse,
     DrawArrow,
     DrawConnector,
     EraseStroke,
@@ -451,8 +455,12 @@ pub enum Text {
     SourceMissing,
     /// The image has no saved source.
     NoSource,
-    /// Setting: show the classic menu bar.
+    /// Main window border style.
     WindowOutline,
+    OutlineOff,
+    OutlineRounded,
+    OutlineSquare,
+    /// Setting: show the classic menu bar.
     ShowMenuBar,
     /// Explains the menu bar setting.
     ShowMenuBarHint,

@@ -247,6 +247,9 @@ actions! {
     CancelNoteDraft, Cancel, "", Some(moth_ui::icons::Icon::Close);
     DrawPen, DrawPen, "", Some(moth_ui::icons::Icon::Pen);
     DrawMarker, DrawMarker, "", Some(moth_ui::icons::Icon::Marker);
+    DrawLine, DrawLine, "", Some(moth_ui::icons::Icon::Line);
+    DrawRectangle, DrawRectangle, "", Some(moth_ui::icons::Icon::Rectangle);
+    DrawEllipse, DrawEllipse, "", Some(moth_ui::icons::Icon::Ellipse);
     DrawArrow, DrawArrow, "", Some(moth_ui::icons::Icon::Arrow);
     DrawConnector, DrawConnector, "", Some(Icon::Connector);
     EraseStroke, EraseStroke, "", Some(Icon::Eraser);

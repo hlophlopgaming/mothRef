@@ -1024,6 +1024,29 @@ fn annotation_commands_persist_strokes_and_reflow_scaled_cards() {
 }
 
 #[test]
+fn shape_commands_store_outlines_from_opposite_corners() {
+    let cli = Native::new();
+    cli.op("create", &[]);
+    for style in ["line", "rectangle", "ellipse"] {
+        let result = cli.op(
+            "stroke",
+            &[
+                "--style", style, "--point", "90,60", "--point", "10,20", "--width", "4",
+            ],
+        );
+        let item = &result["results"][0]["item"];
+        let points = item["content"]["points"].as_array().unwrap();
+        assert_eq!(points.first() == points.last(), style != "line");
+        match style {
+            "line" => assert_eq!(points.len(), 2),
+            "rectangle" => assert!(points.len() > 5),
+            _ => assert!(points.len() >= 129),
+        }
+        assert!(cli.info()["items"].as_array().unwrap().contains(item));
+    }
+}
+
+#[test]
 fn connector_cli_preserves_links_when_boards_are_reopened() {
     let cli = Native::new();
     cli.op("create", &[]);

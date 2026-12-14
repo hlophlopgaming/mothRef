@@ -723,6 +723,51 @@ mod tests {
         GPU.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
     #[test]
+    fn rounded_window_masks_all_four_corners_after_ui() {
+        let _gpu = gpu();
+        use super::*;
+        pollster::block_on(async {
+            let instance =
+                wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+            let (_, device, queue) = crate::request_device(&instance, None, false).await.unwrap();
+            let registry =
+                Registry::new(&device, wgpu::TextureFormat::Rgba8Unorm, ImageFormat::Rgba8);
+            let texture = target(&device, 64, 40);
+            let view = texture.create_view(&Default::default());
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                registry.clip_window_corners(&mut pass, &queue, [64, 40], 14.);
+            }
+            queue.submit([encoder.finish()]);
+            let pixels = readback(&device, &queue, &texture, 256).unwrap();
+            for y in 0usize..40 {
+                for x in 0usize..64 {
+                    let dx = (13.5_f32 - x.min(63 - x) as f32).max(0.);
+                    let dy = (13.5_f32 - y.min(39 - y) as f32).max(0.);
+                    let expected = ((14.5 - dx.hypot(dy)).clamp(0., 1.) * 255.).round() as u8;
+                    let i = y * 256 + x * 4;
+                    assert!(
+                        pixels[i..i + 4].iter().all(|v| v.abs_diff(expected) <= 2),
+                        "pixel {x},{y}"
+                    );
+                }
+            }
+        });
+    }
+
+    #[test]
     fn pdf_pages_with_one_original_draw_distinct_pixels() {
         let _gpu = gpu();
         use super::*;

@@ -82,7 +82,7 @@ pub(super) enum Operation {
     },
     #[command(about = "Draw a vector stroke or connect two canvas items with an arrow.")]
     Stroke {
-        #[arg(long, default_value = "pen", value_parser = ["pen", "marker", "arrow"])]
+        #[arg(long, default_value = "pen", value_parser = ["pen", "marker", "arrow", "line", "rectangle", "ellipse"])]
         #[serde(default = "pen_style")]
         style: String,
         #[arg(long = "point", required_unless_present = "from", value_parser = super::cli::pair, allow_hyphen_values = true)]
@@ -736,8 +736,11 @@ impl Session {
                 let style = match style.as_str() {
                     "pen" => StrokeStyle::Pen,
                     "marker" => StrokeStyle::Marker,
+                    "line" => StrokeStyle::Line,
+                    "rectangle" => StrokeStyle::Rectangle,
+                    "ellipse" => StrokeStyle::Ellipse,
                     "arrow" => StrokeStyle::Arrow,
-                    _ => bail!("style must be pen, marker or arrow"),
+                    _ => bail!("style must be pen, marker, arrow, line, rectangle or ellipse"),
                 };
                 let color = match color {
                     Some(color) => {
@@ -768,8 +771,8 @@ impl Session {
                     }
                     (None, None) => {
                         ensure!(
-                            style != StrokeStyle::Arrow || points.len() == 2,
-                            "an arrow needs two endpoints"
+                            style.freehand() || points.len() == 2,
+                            "lines, arrows, rectangles and ellipses need exactly two points"
                         );
                         moth_scene::Stroke::item(points, style, width, color, top.as_ref())
                             .context("invalid or empty stroke")?

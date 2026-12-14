@@ -11,6 +11,8 @@ use moth_scene::{Camera, Item};
 /// The canvas draw parameters that do not depend on the per-frame surface view.
 #[derive(Clone, Copy)]
 pub(super) struct Frame {
+    /// Radius of the composited window in logical points.
+    pub corner_radius: f32,
     /// The board grid behind images, when shown, in logical points.
     pub grid: Option<moth_render::Grid>,
     /// Global viewing opacity (overlay mode).
@@ -336,9 +338,16 @@ impl Shell {
                 })],
                 ..Default::default()
             });
-            gpu.registry
-                .ui
-                .render(&mut pass.forget_lifetime(), &jobs, &screen);
+            let mut pass = pass.forget_lifetime();
+            gpu.registry.ui.render(&mut pass, &jobs, &screen);
+            if frame.corner_radius > 0. {
+                gpu.registry.clip_window_corners(
+                    &mut pass,
+                    &gpu.queue,
+                    screen.size_in_pixels,
+                    frame.corner_radius * scale,
+                );
+            }
         }
         gpu.queue
             .submit(buffers.into_iter().chain([encoder.finish()]));

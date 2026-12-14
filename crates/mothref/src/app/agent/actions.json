@@ -684,6 +684,15 @@
   "DrawMarker": {
     "operation": "stroke"
   },
+  "DrawLine": {
+    "operation": "stroke"
+  },
+  "DrawRectangle": {
+    "operation": "stroke"
+  },
+  "DrawEllipse": {
+    "operation": "stroke"
+  },
   "DrawArrow": {
     "operation": "stroke"
   },

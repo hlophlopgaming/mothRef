@@ -53,7 +53,8 @@ pub(super) fn area(action: Action) -> Area {
         Select | Deselect | SelectAll | Fit | Focus | Previous | Next | ZoomIn | ZoomOut
         | ZoomReset | PanLeft | PanRight | PanUp | PanDown | ResetCamera | ToggleView | Lock
         | Grayscale | Layers | ToggleGrid | ToggleSnapGrid | ToggleSnapPoints | DrawPen
-        | DrawMarker | DrawArrow | DrawConnector | EraseStroke => Area::View,
+        | DrawMarker | DrawLine | DrawRectangle | DrawEllipse | DrawArrow | DrawConnector
+        | EraseStroke => Area::View,
         Paste | Undo | Redo | Note | EditNote | Delete | Duplicate | RotateCw | RotateCcw
         | FlipHorizontal | FlipVertical | ResetTransform | ResetCrop | NudgeLeft | NudgeRight
         | NudgeUp | NudgeDown | NudgeLeftFast | NudgeRightFast | NudgeUpFast | NudgeDownFast
@@ -144,9 +145,11 @@ pub(super) fn gate(action: Action) -> Gate {
         | GamutShares | GamutSortShare | GamutSortWarm | GamutSortLight | GamutSortHue
         | GamutSortSaturation | DrawPen | DrawMarker | NoteColorDefault | NoteColorYellow
         | NoteColorPink | NoteColorBlue | NoteColorGreen | NoteColorPurple | NoteColorOrange
-        | NoteColorGray | DrawArrow | DrawConnector | EraseStroke | MarkStar | MarkDiamond
-        | MarkYellow | MarkBlue | MarkGreen | MarkRemove | ConfigureComposition
-        | ToggleComposition | CycleComposition | UpdateComposition => Gate::Ready,
+        | NoteColorGray | DrawLine | DrawRectangle | DrawEllipse | DrawArrow | DrawConnector
+        | EraseStroke | MarkStar | MarkDiamond | MarkYellow | MarkBlue | MarkGreen | MarkRemove
+        | ConfigureComposition | ToggleComposition | CycleComposition | UpdateComposition => {
+            Gate::Ready
+        }
     }
 }
 impl App {

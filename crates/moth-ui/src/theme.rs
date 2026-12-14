@@ -343,14 +343,14 @@ pub fn tokens(ctx: &Context) -> Tokens {
         .unwrap_or(Tokens::DARK)
 }
 /// Marks the window boundary over canvas imagery without consuming pointer input.
-pub fn paint_window_outline(ctx: &Context) {
+pub fn paint_window_outline(ctx: &Context, rounded: bool) {
     let t = tokens(ctx);
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Tooltip,
         egui::Id::unique("window_outline"),
     ));
     let rect = ctx.content_rect();
-    let radius = egui::CornerRadius::same(t.radius_l);
+    let radius = if rounded { t.radius_l } else { 0 };
     painter.rect_stroke(
         rect,
         radius,
@@ -359,7 +359,7 @@ pub fn paint_window_outline(ctx: &Context) {
     );
     painter.rect_stroke(
         rect.shrink(1.),
-        radius,
+        radius.saturating_sub(1),
         egui::Stroke::new(1.5, t.accent_text),
         egui::StrokeKind::Inside,
     );

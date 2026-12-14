@@ -53,7 +53,7 @@ pub(super) fn canvas(ui: &mut egui::Ui, mut c: Canvas<'_>) -> Vec<Intent> {
                 draw_stroke(ui, &view.camera, item);
             }
             if let Some(drawing) = c.drawing {
-                if drawing.style == moth_scene::StrokeStyle::Arrow {
+                if !drawing.style.freehand() {
                     if let Some(item) = drawing.item(c.board, true) {
                         draw_stroke(ui, &view.camera, &item);
                     }
@@ -1406,13 +1406,41 @@ fn draw_live_ink(ui: &egui::Ui, camera: &Camera, drawing: &super::gesture::Drawi
     );
 }
 
-fn paint_ink(ui: &egui::Ui, points: Vec<egui::Pos2>, width: f32, [r, g, b]: [u8; 3], opacity: f32) {
+fn paint_ink(
+    ui: &egui::Ui,
+    mut points: Vec<egui::Pos2>,
+    width: f32,
+    [r, g, b]: [u8; 3],
+    opacity: f32,
+) {
     let color = egui::Color32::from_rgb(r, g, b).gamma_multiply(opacity);
-    if let [point] = points.as_slice() {
-        ui.painter().circle_filled(*point, width / 2., color);
-    } else {
-        ui.painter()
-            .add(egui::Shape::line(points, egui::Stroke::new(width, color)));
+    let painter = ui.painter();
+    let stroke = egui::Stroke::new(width, color);
+    let cap = |point| painter.circle_filled(point, width / 2., color);
+    match points.as_slice() {
+        [point] => {
+            cap(*point);
+        }
+        [start, end] => {
+            painter.line_segment([*start, *end], stroke);
+            cap(*start);
+            cap(*end);
+        }
+        // An arrow retraces one wing. Joining that reversal as a polyline doubles its width.
+        [start, tip, left, back, right] if tip == back => {
+            for point in [start, left, right] {
+                painter.line_segment([*point, *tip], stroke);
+                cap(*point);
+            }
+            cap(*tip);
+        }
+        _ if points.len() > 3 && points.first() == points.last() => {
+            points.pop();
+            painter.add(egui::Shape::closed_line(points, stroke));
+        }
+        _ => {
+            painter.add(egui::Shape::line(points, stroke));
+        }
     }
 }
 
@@ -1435,7 +1463,7 @@ fn annotation_cursor(ui: &egui::Ui, c: &Canvas<'_>, view: &View) {
     }
     let tokens = moth_ui::tokens(ctx);
     match *c.tool {
-        Tool::Draw(style) if c.drawing.is_none() && style != moth_scene::StrokeStyle::Arrow => {
+        Tool::Draw(style) if c.drawing.is_none() && style.freehand() => {
             let radius = c.settings.annotation_width(style) / 2.;
             let [r, g, b] = c.settings.annotation_rgb(style);
             let ink = egui::Color32::from_rgb(r, g, b).gamma_multiply(style.opacity());
@@ -2222,6 +2250,30 @@ pub(super) fn preview_rect(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn outlines_close_without_a_seam_and_arrow_wings_never_retrace() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let a = egui::pos2(20., 20.);
+            let b = egui::pos2(60., 20.);
+            let c = egui::pos2(60., 60.);
+            let d = egui::pos2(20., 60.);
+            super::paint_ink(ui, vec![a, b, c, d, a], 12., [200, 0, 0], 1.);
+            super::paint_ink(ui, vec![d, b, a, b, c], 12., [200, 0, 0], 1.);
+        });
+        let mut segments = 0;
+        let mut closed = 0;
+        for shape in &output.shapes {
+            match &shape.shape {
+                egui::Shape::LineSegment { .. } => segments += 1,
+                egui::Shape::Path(path) if path.closed && path.points.len() == 4 => closed += 1,
+                _ => {}
+            }
+        }
+        assert_eq!((closed, segments), (1, 3));
+        output.textures_delta.clear();
+    }
+
     #[test]
     fn preload_cover_waits_until_the_viewport_has_a_size() {
         let ctx = egui::Context::default();

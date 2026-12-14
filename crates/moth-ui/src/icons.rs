@@ -66,6 +66,14 @@ pub enum Icon {
     Pen,
     /// Translucent annotation.
     Marker,
+    /// Shape picker.
+    Shapes,
+    /// Straight line.
+    Line,
+    /// Rectangular outline.
+    Rectangle,
+    /// Elliptical outline.
+    Ellipse,
     /// Straight annotation with an arrowhead.
     Arrow,
     /// A link between two canvas items.
@@ -383,6 +391,20 @@ pub fn paint(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
             ]);
             line(&[(6., 7.), (12., 13.)]);
             line(&[(10., 15.), (16., 15.)]);
+        }
+        Icon::Shapes => {
+            line(&[(6., 11.), (2., 11.), (2., 2.), (11., 2.), (11., 6.)]);
+            ui.painter()
+                .circle_stroke(p(11.5, 11.5), 4.5 * scale, stroke);
+        }
+        Icon::Line => line(&[(3., 15.), (15., 3.)]),
+        Icon::Rectangle => line(&[(2., 4.), (16., 4.), (16., 14.), (2., 14.), (2., 4.)]),
+        Icon::Ellipse => {
+            ui.painter().add(egui::Shape::ellipse_stroke(
+                p(9., 9.),
+                Vec2::new(7., 5.) * scale,
+                stroke,
+            ));
         }
         Icon::Arrow => {
             line(&[(3., 15.), (15., 3.), (15., 10.)]);

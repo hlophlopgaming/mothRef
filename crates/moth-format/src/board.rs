@@ -2441,6 +2441,30 @@ mod tests {
     }
     proptest! {
         #[test]
+        fn connected_shapes_roundtrip(x in -1000i16..1000, y in -1000i16..1000) {
+            use moth_scene::StrokeStyle;
+            let (x,y) = (f32::from(x),f32::from(y));
+            let mut scene = Scene::default();
+            let note = Item::text("Target", Rect { x: x+300., y, width: 50., height: 50. }, None);
+            scene.apply(Command::Insert(note.clone())).unwrap();
+            for style in [StrokeStyle::Line, StrokeStyle::Rectangle, StrokeStyle::Ellipse] {
+                let shape = Stroke::item(vec![[x+80.,y+40.],[x,y]], style, 4., [7;3], scene.top()).unwrap();
+                scene.apply(Command::Insert(shape.clone())).unwrap();
+                let arrow = Stroke::connector(&shape,&note,4.,[0;3],scene.top()).unwrap();
+                prop_assert!(arrow.connector_frame().is_none());
+                scene.apply(Command::Insert(arrow)).unwrap();
+            }
+            let mut file = Vec::new();
+            initialize(&mut file).unwrap();
+            let offset = file.len() as u64;
+            append(&mut file, offset, 3, &snapshot(&scene).unwrap()).unwrap();
+            let saved = read(&mut Cursor::new(file)).unwrap();
+            for item in scene.items() {
+                prop_assert_eq!(saved.scene.get(item.id), Some(item));
+            }
+        }
+
+        #[test]
         fn pdf_page_roundtrips_and_undoes(index in 0..2u32, x in -4000f32..4000.) {
             let original = include_bytes!("../../../corpus/pdf/rotated-vector.pdf");
             let mut scene = Scene::default();

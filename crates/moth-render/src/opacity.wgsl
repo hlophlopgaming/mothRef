@@ -11,3 +11,9 @@
 @fragment fn fs_clear()->@location(0) vec4<f32> {
     return opacity;
 }
+@fragment fn fs_corner(@builtin(position) p:vec4<f32>)->@location(0) vec4<f32> {
+    let edge = min(p.xy, opacity.xy - p.xy);
+    let radius = opacity.z;
+    let coverage = clamp(radius + 0.5 - length(max(vec2(0.), vec2(radius) - edge)), 0., 1.);
+    return vec4(coverage);
+}
