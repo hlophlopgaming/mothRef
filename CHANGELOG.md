@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Lower the Linux x86_64 AppImage requirement from glibc 2.39 to 2.35 for Ubuntu 22.04 compatibility.
+
 ## 0.3.0-alpha.7 — 2026-12-14
 
 - Keep keyboard focus in the command palette search field when navigating results with the arrow keys.

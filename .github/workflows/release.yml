@@ -73,12 +73,6 @@ jobs:
       - name: Install DEB and RPM packaging tool
         if: runner.os == 'Linux' && runner.arch == 'X64'
         run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.4
-      - name: Install native AppImage packaging tool
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          curl --fail --location --retry 3 -o linuxdeploy.AppImage "https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-$(uname -m).AppImage"
-          chmod +x linuxdeploy.AppImage
       - name: Verify tag matches Cargo version
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
@@ -94,22 +88,9 @@ jobs:
           MOTHREF_RELEASE_BUILD: '1'
       - name: Stage archives and native packages
         run: python packaging/release.py native --target ${{ matrix.target }} --name ${{ matrix.name }}
-      - name: Build and check native AppImage
-        if: runner.os == 'Linux'
-        shell: bash
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: '1'
-          LDAI_OUTPUT: mothref-${{ matrix.name }}.AppImage
-        run: |
-          mkdir -p AppDir/usr/share/mime/packages AppDir/usr/share/licenses/mothref
-          cp packaging/linux/org.mothref.MothRef.xml AppDir/usr/share/mime/packages/
-          cp package/LICENSE* package/THIRD_PARTY.md AppDir/usr/share/licenses/mothref/
-          libdir="/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
-          # Winit loads these with dlopen, so ELF dependency discovery misses them.
-          ./linuxdeploy.AppImage --appdir AppDir --executable package/mothref --desktop-file packaging/linux/org.mothref.MothRef.desktop --icon-file package/org.mothref.MothRef.png --library "$libdir/libxkbcommon-x11.so.0" --library "$libdir/libXcursor.so.1" --library "$libdir/libXi.so.6" --library "$libdir/libXrandr.so.2" --output appimage
-          mv "$LDAI_OUTPUT" dist/
-          desktop-file-validate package/org.mothref.MothRef.desktop
-          "dist/$LDAI_OUTPUT" --help
+      - name: Build and check ARM64 AppImage
+        if: matrix.name == 'linux-arm64'
+        run: bash packaging/linux/appimage.sh package/mothref mothref-linux-arm64.AppImage
       - name: Inspect, install and remove DEB and RPM packages
         if: runner.os == 'Linux' && runner.arch == 'X64'
         shell: bash
@@ -138,6 +119,54 @@ jobs:
         with:
           name: mothref-${{ matrix.name }}
           path: dist/*
+          if-no-files-found: error
+  appimage-x86_64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and package in Ubuntu 22.04
+        run: |
+          docker run --rm -i -e CARGO_PROFILE_RELEASE_LTO -e CARGO_PROFILE_RELEASE_STRIP \
+            -e CARGO_PROFILE_RELEASE_CODEGEN_UNITS -v "$PWD:/src" -w /src ubuntu:22.04 bash -euo pipefail <<'BUILD'
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y build-essential pkg-config curl git cmake nasm file desktop-file-utils \
+            libxkbcommon-dev libwayland-dev libdbus-1-dev libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+          source "$HOME/.cargo/env"
+          MOTHREF_RELEASE_BUILD=1 cargo build --locked --release -p mothref --target x86_64-unknown-linux-gnu
+          bash packaging/linux/appimage.sh target/x86_64-unknown-linux-gnu/release/mothref mothref-linux-x86_64.AppImage
+          BUILD
+      - name: Check packaged libraries and open a window offline in clean Ubuntu 22.04
+        run: |
+          docker build -t jammy-test - <<'IMAGE'
+          FROM ubuntu:22.04
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y binutils xvfb xauth xdotool fonts-dejavu-core libgl1 libegl1 mesa-vulkan-drivers libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+          IMAGE
+          docker run --rm -i --network none -v "$PWD/dist/mothref-linux-x86_64.AppImage:/app:ro" jammy-test bash -euo pipefail <<'TEST'
+          getconf GNU_LIBC_VERSION
+          /app --appimage-extract >/dev/null
+          find squashfs-root/usr/bin squashfs-root/usr/lib -type f -exec readelf -V {} + |
+            grep -oE 'Name: GLIBC_[0-9.]+' | sort -Vu | tee versions
+          echo "Name: GLIBC_2.35" >> versions
+          sort -V -c versions
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          /app --help
+          xvfb-run -a bash -ec '
+            /app &
+            pid=$!
+            timeout 45 xdotool search --sync --onlyvisible --name "MothRef"
+            sleep 12
+            kill -0 "$pid"
+            xdotool search --onlyvisible --name "MothRef" getwindowname
+            kill "$pid"
+          '
+          TEST
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mothref-appimage-x86_64
+          path: dist/mothref-linux-x86_64.AppImage
           if-no-files-found: error
   arch:
     needs: source
@@ -169,7 +198,7 @@ jobs:
           if-no-files-found: error
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, arch]
+    needs: [build, appimage-x86_64, arch]
     runs-on: ubuntu-latest
     permissions:
       contents: write

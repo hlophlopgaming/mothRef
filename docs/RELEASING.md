@@ -1,7 +1,7 @@
 # GitHub binary releases
 
-The `Release binaries` workflow builds Windows x86_64, Linux x86_64 and ARM64 (Ubuntu 24.04 /
-glibc 2.39 baseline), macOS Apple Silicon and macOS Intel. Packages include the
+The `Release binaries` workflow builds Windows x86_64, Linux x86_64 and ARM64,
+macOS Apple Silicon and macOS Intel. Packages include the
 license and third-party notices. The pipeline publishes a GitHub release only
 after the desktop builds, native Arch build and release commit's CI checks pass,
 with the complete artifact inventory checked by `packaging/verify.py` and
@@ -72,6 +72,14 @@ ZIP, app archives and AppImage run without installation; settings, caches and
 recovery journals still live in the normal per-user directories. The roadmap's
 `portable.txt` mode with settings next to the executable is not implemented.
 Installers do not remove boards or user settings during uninstall.
+
+The x86_64 AppImage targets Ubuntu 22.04 (glibc 2.35) starting with the release
+after 0.3.0-alpha.7. Linux archives, DEB, RPM and the ARM64 AppImage retain the
+Ubuntu 24.04 (glibc 2.39) baseline. The x86_64 AppImage builds in a separate
+Ubuntu 22.04 container. Before publication, CI checks its glibc requirements
+and launches it offline under Xvfb in a fresh Ubuntu 22.04 container. The
+window must remain visible for 12 seconds.
+
 AppImage bundles discoverable runtime libraries, but still needs a compatible
 host glibc and graphics drivers. Without FUSE, use
 `APPIMAGE_EXTRACT_AND_RUN=1 ./mothref-linux-x86_64.AppImage`.
