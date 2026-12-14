@@ -36,21 +36,19 @@
 | --- | --- |
 | [![Увеличение фрагмента и смена сетки третей на золотую спираль](docs/showcase/guides.gif)](docs/showcase/guides.gif) | [![Выбор цвета пера, обводка детали и удаление штриха ластиком](docs/showcase/ink.gif)](docs/showcase/ink.gif) |
 | Нажмите <kbd>Space</kbd>, чтобы приблизить выделенное изображение. Сравните сетку третей и золотую спираль. | Выберите цвет пера, обведите источник света и сотрите штрих. Исходная иллюстрация останется целой. |
-| **Связи между объектами** | **OpenCode и DeepSeek V4.1 Flash** |
-| [![Стрелка соединяет заметку с фрагментом и следует за ней при перемещении](docs/showcase/connect.gif)](docs/showcase/connect.gif) | [![По запросу в OpenCode модель выбирает шесть кадров и собирает три группы через CLI MothRef](docs/demos/opencode/replay-ru.gif)](docs/demos/opencode/replay-ru.gif) |
-| Соедините заметку с фрагментом. Когда вы двигаете заметку, стрелка остаётся привязанной к обоим объектам. | «Выбери общий план и деталь из каждой доски. Сгруппируй по композиции, свету и сюжету». [Запрос и команды](docs/demos/opencode/README.md#ru) |
+| **Связи между объектами** | **Доспехи XI–XIII веков** |
+| [![Стрелка соединяет заметку с фрагментом и следует за ней при перемещении](docs/showcase/connect.gif)](docs/showcase/connect.gif) | [![20 музейных фотографий шлемов, кольчуг, пластин и защитных масок](docs/showcase/armour.jpg)](docs/showcase/armour.jpg) |
+| Соедините заметку с фрагментом. Когда вы двигаете заметку, стрелка остаётся привязанной к обоим объектам. | [Откройте Armour.moth](docs/demos/armour/Armour.moth), чтобы сравнить ракурсы одного экспоната. [Музеи и авторы фотографий](docs/demos/armour/README.md) |
 
-Нажмите на GIF, чтобы рассмотреть действие крупнее. Интерфейс снят в локальной сборке для Linux. Ролик OpenCode воспроизводит по журналу реальный запуск с тремя локальными досками.
+### Музейные фотографии в MothRef через OpenCode и DeepSeek V4.1 Flash
+
+> Скачай 20 музейных фотографий из catalog.tsv. Собери в MothRef доску с доспехами XI–XIII веков. Подпиши каждую фотографию, сохрани Armour.moth и открой доску.
+
+[![В Konsole выбирают DeepSeek V4.1 Flash, агент загружает снимки и открывает подписанную доску в MothRef](docs/showcase/armour.gif)](docs/showcase/armour.gif)
+
+Для демо мы отобрали на Wikimedia Commons фотографии из десяти музеев. В Konsole запустили `opencode --standalone` и выбрали модель. Агент скачал снимки по ссылкам из [каталога](docs/demos/armour/catalog.tsv), добавил подписи и открыл доску через [CLI MothRef](#agent-cli). Запись объединяет два сеанса с сокращёнными паузами. [Как повторить](docs/demos/armour/README.md#recording)
 
 <a id="why-mothref"></a>
-
-### Поиск референсов через Codex
-
-> Найди в сети четыре гравюры Хокусая. Создай в MothRef доску Fuji.moth с двумя группами «Фудзи» и «Вода». Расположи их в две колонки, сохрани пропорции и проверь, что в каждой группе по две работы. Приложи ссылки на источники.
-
-[![Codex находит гравюры, добавляет их на доску и группирует по темам](docs/showcase/web-ru.gif)](docs/showcase/web-ru.gif)
-
-GIF воспроизводит шаги агента. Codex нашёл работы в каталоге Чикагского института искусств, скачал изображения с Wikimedia Commons и вызвал команды MothRef `create`, `add`, `edit` и `group`. Последний кадр показывает экспорт готовой доски. Для повтора дайте агенту доступ к интернету, пустой папке и [CLI MothRef](#agent-cli).
 
 ## Зачем MothRef
 
@@ -326,7 +324,7 @@ MothRef — свободная программа под лицензией **[G
 
 Импорт PureRef основан на форке [`purcore`](https://github.com/achrllrogia45/LazyRef) из LazyRef (MIT). Названия «BeeRef», «PureRef» и «Milanote» упоминаются только для описания совместимости; MothRef не связан с ними.
 
-В GIF с Codex использованы гравюры Кацусики Хокусая — [Большая волна в Канагаве](https://commons.wikimedia.org/wiki/File:Great_Wave_off_Kanagawa2.jpg), [Красная Фудзи](https://commons.wikimedia.org/wiki/File:Red_Fuji_southern_wind_clear_morning.jpg), [Гроза под вершиной](https://commons.wikimedia.org/wiki/File:Katsushika_Hokusai%2C_tempesta_sotto_la_vetta%2C_dalla_serie_delle_36_vedute_del_monte_fuji%2C_1831_ca.jpg), [Под мостом Маннэн в Фукагаве](https://commons.wikimedia.org/wiki/File:%E5%86%A8%E5%B6%BD%E4%B8%89%E5%8D%81%E5%85%AD%E6%99%AF_%E6%B7%B1%E5%B7%9D%E4%B8%87%E5%B9%B4%E6%A9%8B%E4%B8%8B-Under_the_Mannen_Bridge_at_Fukagawa_%28Fukagawa_Mannenbashi_shita%29%2C_from_the_series_Thirty-six_Views_of_Mount_Fuji_%28Fugaku_sanj%C5%ABrokkei%29_MET_DP141017.jpg). Фотография «Грозы под вершиной» — [Sailko](https://commons.wikimedia.org/wiki/User:Sailko), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Для GIF уменьшены размер и число цветов.
+В [архивном ролике с Codex](docs/showcase/web-ru.gif) использованы гравюры Кацусики Хокусая — [Большая волна в Канагаве](https://commons.wikimedia.org/wiki/File:Great_Wave_off_Kanagawa2.jpg), [Красная Фудзи](https://commons.wikimedia.org/wiki/File:Red_Fuji_southern_wind_clear_morning.jpg), [Гроза под вершиной](https://commons.wikimedia.org/wiki/File:Katsushika_Hokusai%2C_tempesta_sotto_la_vetta%2C_dalla_serie_delle_36_vedute_del_monte_fuji%2C_1831_ca.jpg), [Под мостом Маннэн в Фукагаве](https://commons.wikimedia.org/wiki/File:%E5%86%A8%E5%B6%BD%E4%B8%89%E5%8D%81%E5%85%AD%E6%99%AF_%E6%B7%B1%E5%B7%9D%E4%B8%87%E5%B9%B4%E6%A9%8B%E4%B8%8B-Under_the_Mannen_Bridge_at_Fukagawa_%28Fukagawa_Mannenbashi_shita%29%2C_from_the_series_Thirty-six_Views_of_Mount_Fuji_%28Fugaku_sanj%C5%ABrokkei%29_MET_DP141017.jpg). Фотография «Грозы под вершиной» — [Sailko](https://commons.wikimedia.org/wiki/User:Sailko), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Для GIF уменьшены размер и число цветов.
 
 Остальные иллюстрации в GIF, на скриншотах и в примерах — работы [David Revoy](https://www.davidrevoy.com): [Electron donor](https://www.peppercarrot.com/en/viewer/misc__2010-08-19-electron-donor_by-David-Revoy.html), [Peacock dragon](https://commons.wikimedia.org/wiki/File:2013-04-28_peacock-dragon_by-David-Revoy.jpg) и [Alice in Wonderland](https://www.davidrevoy.com/article36/alice-in-wonderland), лицензия [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). В этюдах использованы уменьшенные копии, крупные планы, чёрно-белая версия, направляющие и пометки.
 

@@ -36,19 +36,17 @@ Drop images onto an infinite canvas, arrange them, keep them in view while you w
 | --- | --- |
 | [![Zooming into a selection and switching from thirds to the golden spiral](docs/showcase/guides.gif)](docs/showcase/guides.gif) | [![Choosing a pen color, circling a detail and erasing the stroke](docs/showcase/ink.gif)](docs/showcase/ink.gif) |
 | Press <kbd>Space</kbd> to fit the selected image. Compare the rule of thirds with the golden spiral. | Pick a pen color, circle the light source and erase the stroke. The underlying artwork stays intact. |
-| **Connected notes** | **OpenCode and DeepSeek V4.1 Flash** |
-| [![An arrow connects a note to a detail and follows the note as it moves](docs/showcase/connect.gif)](docs/showcase/connect.gif) | [![OpenCode picks six views and creates three groups through the MothRef CLI](docs/demos/opencode/replay-en.gif)](docs/demos/opencode/replay-en.gif) |
-| Connect a note to a detail. Drag the note and the arrow stays attached at both ends. | “Pick a full view and one detail from each board. Group them by composition, light and story.” [Prompt and commands](docs/demos/opencode/README.md#en) |
+| **Connected notes** | **High Medieval armour** |
+| [![An arrow connects a note to a detail and follows the note as it moves](docs/showcase/connect.gif)](docs/showcase/connect.gif) | [![20 museum photos of helmets, mail, plates and face guards](docs/showcase/armour.jpg)](docs/showcase/armour.jpg) |
+| Connect a note to a detail. Drag the note and the arrow stays attached at both ends. | [Open Armour.moth](docs/demos/armour/Armour.moth) to compare different views of the same object. [Museums and photo credits](docs/demos/armour/README.md) |
 
-Click a GIF for a closer look. The interface clips show a local Linux build. The OpenCode animation reconstructs a real run from its log using three local boards.
+### Build a museum reference board with OpenCode and DeepSeek V4.1 Flash
 
-### Find references online with Codex
+> Download the 20 museum photos in catalog.tsv. Make a MothRef board of High Medieval armour, 11th to 13th centuries. Label each photo. Save Armour.moth and open it for me.
 
-> Find four Hokusai prints online. Create Fuji.moth in MothRef with two groups, Fuji and Water. Arrange them in two columns, preserve the aspect ratios and check that each group has two prints. Include source links.
+[![Selecting DeepSeek V4.1 Flash in Konsole, downloading museum photos and opening the labelled MothRef board](docs/showcase/armour.gif)](docs/showcase/armour.gif)
 
-[![Codex finds four prints online and adds them to two groups on a MothRef board](docs/showcase/web-en.gif)](docs/showcase/web-en.gif)
-
-This GIF replays the workflow. Codex searched the Art Institute of Chicago catalogue, downloaded images from Wikimedia Commons and ran MothRef’s `create`, `add`, `edit` and `group` commands. The final frame shows the exported board. To try it, give your agent access to the web, an empty directory and the [MothRef CLI](#agent-cli).
+We selected photographs from ten museums on Wikimedia Commons. In Konsole, we ran `opencode --standalone` and chose the model. The agent downloaded the photos from our [catalogue](docs/demos/armour/catalog.tsv), added captions and opened the board using the [MothRef CLI](#agent-cli). The recording combines two sessions with pauses shortened. [Reproduce the demo](docs/demos/armour/README.md#recording)
 
 ## Why MothRef
 
@@ -313,7 +311,7 @@ Third-party fonts and code are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 PureRef import is built on a fork of [`purcore`](https://github.com/achrllrogia45/LazyRef) from LazyRef (MIT).
 "BeeRef", "PureRef" and "Milanote" are named only to describe compatibility; MothRef is not affiliated with them.
 
-The Codex GIF features prints by Katsushika Hokusai — [The Great Wave](https://commons.wikimedia.org/wiki/File:Great_Wave_off_Kanagawa2.jpg), [Red Fuji](https://commons.wikimedia.org/wiki/File:Red_Fuji_southern_wind_clear_morning.jpg), [Thunderstorm Beneath the Summit](https://commons.wikimedia.org/wiki/File:Katsushika_Hokusai%2C_tempesta_sotto_la_vetta%2C_dalla_serie_delle_36_vedute_del_monte_fuji%2C_1831_ca.jpg), [Under Mannen Bridge at Fukagawa](https://commons.wikimedia.org/wiki/File:%E5%86%A8%E5%B6%BD%E4%B8%89%E5%8D%81%E5%85%AD%E6%99%AF_%E6%B7%B1%E5%B7%9D%E4%B8%87%E5%B9%B4%E6%A9%8B%E4%B8%8B-Under_the_Mannen_Bridge_at_Fukagawa_%28Fukagawa_Mannenbashi_shita%29%2C_from_the_series_Thirty-six_Views_of_Mount_Fuji_%28Fugaku_sanj%C5%ABrokkei%29_MET_DP141017.jpg). Photograph of Thunderstorm Beneath the Summit by [Sailko](https://commons.wikimedia.org/wiki/User:Sailko), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Images resized and colors reduced for GIF.
+The [archived Codex demo](docs/showcase/web-en.gif) features prints by Katsushika Hokusai — [The Great Wave](https://commons.wikimedia.org/wiki/File:Great_Wave_off_Kanagawa2.jpg), [Red Fuji](https://commons.wikimedia.org/wiki/File:Red_Fuji_southern_wind_clear_morning.jpg), [Thunderstorm Beneath the Summit](https://commons.wikimedia.org/wiki/File:Katsushika_Hokusai%2C_tempesta_sotto_la_vetta%2C_dalla_serie_delle_36_vedute_del_monte_fuji%2C_1831_ca.jpg), [Under Mannen Bridge at Fukagawa](https://commons.wikimedia.org/wiki/File:%E5%86%A8%E5%B6%BD%E4%B8%89%E5%8D%81%E5%85%AD%E6%99%AF_%E6%B7%B1%E5%B7%9D%E4%B8%87%E5%B9%B4%E6%A9%8B%E4%B8%8B-Under_the_Mannen_Bridge_at_Fukagawa_%28Fukagawa_Mannenbashi_shita%29%2C_from_the_series_Thirty-six_Views_of_Mount_Fuji_%28Fugaku_sanj%C5%ABrokkei%29_MET_DP141017.jpg). Photograph of Thunderstorm Beneath the Summit by [Sailko](https://commons.wikimedia.org/wiki/User:Sailko), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Images resized and colors reduced for GIF.
 
 Other artwork in the GIFs, screenshots and example files is by [David Revoy](https://www.davidrevoy.com):
 [Electron donor](https://www.peppercarrot.com/en/viewer/misc__2010-08-19-electron-donor_by-David-Revoy.html),
