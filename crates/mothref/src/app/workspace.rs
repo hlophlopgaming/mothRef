@@ -189,10 +189,14 @@ impl Workspace {
             wake,
         }
     }
+    // A close targets the active tab until its journal has been released.
+    fn navigation_blocked(&self) -> bool {
+        self.confirm_close || self.board.cancelling_open()
+    }
     /// Removes a board for another window. `None` for the only board: a window
     /// always shows one.
     pub(super) fn take(&mut self, slot: usize) -> Option<Document> {
-        if self.confirm_close || self.tabs.is_empty() || slot > self.tabs.len() {
+        if self.navigation_blocked() || self.tabs.is_empty() || slot > self.tabs.len() {
             return None;
         }
         let board = if slot == 0 {
@@ -224,7 +228,7 @@ impl Workspace {
             .collect()
     }
     pub(super) fn activate(&mut self, index: usize) -> TabChange {
-        if self.confirm_close || index > self.tabs.len() || (index == 0 && !self.library) {
+        if self.navigation_blocked() || index > self.tabs.len() || (index == 0 && !self.library) {
             return TabChange::None;
         }
         self.library = false;
@@ -236,9 +240,18 @@ impl Workspace {
         TabChange::Switched
     }
     pub(super) fn request_close(&mut self, window: bool) -> TabChange {
+        if self.board.cancelling_open() {
+            self.closing_window |= window;
+            return TabChange::None;
+        }
         self.closing_window = window;
         self.library = false;
-        if self.board.file.dirty || !self.board.idle() {
+        if let Some(cancel) = &self.board.intake.open_cancel
+            && !self.board.file.dirty
+        {
+            cancel.store(true, Ordering::Relaxed);
+            self.board.decode().requests.schedule([]);
+        } else if self.board.file.dirty || !self.board.idle() {
             self.confirm_close = true;
         } else {
             self.board.discard();
@@ -264,7 +277,7 @@ impl Workspace {
         }
     }
     pub(super) fn new_board(&mut self) -> TabChange {
-        if self.confirm_close {
+        if self.navigation_blocked() {
             return TabChange::None;
         }
         if self.board.scene.is_empty()
@@ -291,7 +304,7 @@ impl Workspace {
         TabChange::None
     }
     pub(super) fn open_in_tab(&mut self, path: std::path::PathBuf) -> TabChange {
-        if self.confirm_close {
+        if self.navigation_blocked() {
             return TabChange::None;
         }
         if std::path::Path::new(&self.board.file.path) == path {
@@ -347,6 +360,7 @@ impl Workspace {
             &request,
             Request::Open(_)
                 | Request::OpenSnapshot(_)
+                | Request::OpenInteractive { .. }
                 | Request::OpenBackup(_)
                 | Request::Restore(_)
                 | Request::ImportBee(_)
@@ -390,24 +404,21 @@ impl Workspace {
         self.board.discard();
     }
     pub(super) fn open_board(&mut self, path: std::path::PathBuf) {
-        if self.board.scene.is_empty()
-            && self.board.intake.in_flight == 0
-            && self.board.intake.pasting == 0
-            && self.board.intake.pending.is_empty()
-            && self.board.intake.waiting.is_empty()
-            && !self.board.file.discarding
-        {
+        if self.board.scene.is_empty() && self.board.idle() && !self.board.file.dirty {
             self.pdf = None;
             self.pdf_waiting.clear();
             self.board.file.conversion = None;
             self.board.notices.conversion_prompt = false;
             self.board.file.path = path.to_string_lossy().into_owned();
-            let request = if self.board.decode().cache().mode() == moth_io::CacheMode::Full {
-                moth_platform::boards::Request::OpenSnapshot(path)
-            } else {
-                moth_platform::boards::Request::Open(path)
-            };
-            self.persist(request);
+            let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let allow_copy = self.board.decode().cache().mode() == moth_io::CacheMode::Full;
+            if self.try_persist(moth_platform::boards::Request::OpenInteractive {
+                path,
+                allow_copy,
+                cancel: cancel.clone(),
+            }) {
+                self.board.intake.open_cancel = Some(cancel);
+            }
         } else {
             self.board.notices.message = moth_ui::Text::OpenEmpty.into();
         }
@@ -417,7 +428,7 @@ impl Workspace {
         original: std::path::PathBuf,
         backup: std::path::PathBuf,
     ) -> TabChange {
-        if self.confirm_close {
+        if self.navigation_blocked() {
             return TabChange::None;
         }
         if !self.board.scene.is_empty()
@@ -439,7 +450,7 @@ impl Workspace {
         TabChange::Switched
     }
     pub(super) fn import_foreign(&mut self, path: std::path::PathBuf) -> TabChange {
-        if self.confirm_close {
+        if self.navigation_blocked() {
             return TabChange::None;
         }
         if !self.board.scene.is_empty() || !self.board.file.path.is_empty() || !self.board.idle() {
@@ -733,6 +744,17 @@ impl Workspace {
                     .pop_front()
                     .map(|item| item.id);
             }
+            if self.board.cancelling_open() {
+                // A completion may already be queued when the user clicks Close.
+                if matches!(
+                    done,
+                    Completion::Loading { .. } | Completion::Opened(..) | Completion::Failed(_)
+                ) {
+                    continue;
+                }
+            } else if matches!(done, Completion::Opened(..) | Completion::Failed(_)) {
+                self.board.intake.open_cancel = None;
+            }
             // A new board starts without the old one's motion; its own may begin now.
             let fresh = match &done {
                 Completion::Loading { .. } => self.board.scene.is_empty(),
@@ -977,6 +999,9 @@ impl Workspace {
                 },
             }
         }
+        if self.board.cancelling_open() && self.board.intake.in_flight == 0 {
+            self.board.discard();
+        }
         for batch in deferred {
             self.persist_batch(batch);
         }
@@ -995,6 +1020,12 @@ impl Workspace {
                     Ok(()) => self.board.file.discarded = true,
                     Err(error) => {
                         self.board.file.discarding = false;
+                        if self.board.cancelling_open() {
+                            self.board.intake.open_cancel = None;
+                            self.board.intake.loading = false;
+                            self.board.file.path.clear();
+                            self.board.file.dirty = !self.board.scene.is_empty();
+                        }
                         self.board.notices.message = error.to_string().into();
                     }
                 },

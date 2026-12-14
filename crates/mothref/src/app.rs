@@ -2848,7 +2848,13 @@ impl App {
                     &enabled,
                     &self.shortcuts.registry,
                 ));
-                if !self.workspace.library && !compact_mode {
+                if !self.workspace.library && self.workspace.board.intake.open_cancel.is_some() {
+                    tools::opening_notice(
+                        ui.ctx(),
+                        self.workspace.board.cancelling_open(),
+                        &mut intents,
+                    );
+                } else if !self.workspace.library && !compact_mode {
                     self.tools.notices(
                         ui.ctx(),
                         &self.workspace.board,

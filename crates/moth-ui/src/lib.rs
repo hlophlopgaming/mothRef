@@ -977,6 +977,12 @@ pub enum Text {
     VideoLimitAuto,
     /// Shown until video memory detection finishes.
     VideoDetecting,
+    /// Opening a saved board in a new tab.
+    OpeningBoard,
+    /// Cancel loading the active board.
+    CancelOpen,
+    /// Waiting for the storage worker to stop.
+    CancellingOpen,
     /// Progress label while a board loads into video memory.
     PreloadProgress,
     /// Warns that the board exceeded the video memory limit.
@@ -1730,6 +1736,9 @@ mod tests {
             Text::VideoLimitIs,
             Text::VideoLimitAuto,
             Text::VideoDetecting,
+            Text::OpeningBoard,
+            Text::CancelOpen,
+            Text::CancellingOpen,
             Text::PreloadProgress,
             Text::PreloadOverflow,
             Text::VideoDetected,

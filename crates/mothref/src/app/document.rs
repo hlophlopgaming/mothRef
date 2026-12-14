@@ -106,6 +106,8 @@ pub(super) struct Intake {
     /// Fit this layout only after its journal batch is acknowledged.
     pub(super) layout_fit: Option<HashSet<Uuid>>,
     pub(super) loading: bool,
+    /// Only a fresh native open may be cancelled without a save prompt.
+    pub(super) open_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(super) loading_bounds: Option<Rect>,
     pub(super) pasting: usize,
     /// Board state of the last whole-board bake offer, so unchanged boards offer nothing.
@@ -758,6 +760,12 @@ impl Document {
         Ok(None)
     }
 
+    pub(super) fn cancelling_open(&self) -> bool {
+        self.intake
+            .open_cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    }
     pub(super) fn idle(&self) -> bool {
         self.intake.in_flight == 0 && self.intake_clear()
     }
@@ -2016,6 +2024,125 @@ mod tests {
         }
     }
 
+    fn board_paused_at_first_reply(
+        root: &std::path::Path,
+    ) -> (
+        Document,
+        crossbeam_channel::Receiver<()>,
+        crossbeam_channel::Sender<()>,
+    ) {
+        let (entered, stalled) = crossbeam_channel::bounded(1);
+        let (resume, waiting) = crossbeam_channel::bounded(1);
+        let first = std::sync::atomic::AtomicBool::new(true);
+        let board = Document::with_storage(
+            Arc::new(moth_platform::DesktopStorage::in_directory(root.to_owned())),
+            Arc::new(move || {
+                if std::thread::current().name() == Some("storage")
+                    && first.swap(false, std::sync::atomic::Ordering::SeqCst)
+                {
+                    entered.send(()).unwrap();
+                    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+                }
+            }),
+            false,
+        )
+        .unwrap();
+        (board, stalled, resume)
+    }
+
+    fn pump(workspace: &mut workspace::Workspace) {
+        workspace.pump(workspace::Pump {
+            format: moth_io::ImageFormat::Rgba8,
+            cursor: None,
+            fallback: [0.; 2],
+            upload: &mut |_| {},
+            events: Vec::new(),
+        });
+    }
+
+    #[test]
+    fn close_partly_loaded_board_then_reopen_without_losing_items() {
+        use moth_format::board;
+        // Cross multiple progress batches without a large binary fixture.
+        let png = include_bytes!("../../../../corpus/images/rows.png");
+        let hash = moth_io::decode(png, 256).unwrap().hash;
+        let mut bytes = Vec::new();
+        board::initialize(&mut bytes).unwrap();
+        let mut offset = board::append(&mut bytes, 16, 1, png).unwrap();
+        let mut ids = Vec::new();
+        for x in 0..130 {
+            let item = Item::image(
+                hash,
+                Rect {
+                    x: x as f32 * 32.,
+                    y: 0.,
+                    width: 30.,
+                    height: 30.,
+                },
+                None,
+            );
+            ids.push(item.id);
+            let record = board::encode(&Command::Insert(item));
+            offset = board::append(&mut bytes, offset, 2, &record).unwrap();
+        }
+        for window in [false, true] {
+            let root = std::env::temp_dir().join(format!("mothref-cancel-{}", Uuid::now_v7()));
+            let (board, stalled, resume) = board_paused_at_first_reply(&root);
+            let journal = board.storage().journal_path().unwrap();
+            let mut workspace = workspace::Workspace::new(board, Arc::new(|| {}));
+            let path = root.join("source.moth");
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            workspace.open_in_tab(path.clone());
+            stalled.recv_timeout(Duration::from_secs(10)).unwrap();
+            pump(&mut workspace);
+            assert!(workspace.board.intake.loading);
+            assert!((1..ids.len()).contains(&workspace.board.scene.len()));
+            workspace.request_close(window);
+            assert!(!workspace.confirm_close);
+            assert!(workspace.board.cancelling_open());
+            // Simulate an interrupted write on a copy, never on the active journal.
+            let mut torn = std::fs::read(&journal).unwrap();
+            torn.extend_from_slice(b"partial next record");
+            let recovered = board::read(&mut std::io::Cursor::new(torn)).unwrap();
+            assert!(recovered.recovered);
+            for item in workspace.board.scene.items() {
+                assert_eq!(recovered.scene.get(item.id), Some(item));
+            }
+            resume.send(()).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !workspace.board.file.discarded {
+                pump(&mut workspace);
+                assert!(Instant::now() < deadline, "close stalled");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(workspace.closing_window, window);
+            workspace.board.boards.finish().unwrap();
+            assert!(!journal.exists(), "cancelled open left a recovery entry");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+            let board = Document::with_storage(
+                Arc::new(moth_platform::DesktopStorage::in_directory(root.clone())),
+                Arc::new(|| {}),
+                false,
+            )
+            .unwrap();
+            let mut reopened = workspace::Workspace::new(board, Arc::new(|| {}));
+            reopened.open_in_tab(path);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !reopened.board.idle() {
+                pump(&mut reopened);
+                assert!(Instant::now() < deadline, "reopen stalled");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(!reopened.board.file.dirty);
+            assert_eq!(reopened.board.scene.len(), ids.len());
+            assert!(ids.iter().all(|id| reopened.board.scene.get(*id).is_some()));
+            reopened.board.boards.finish().unwrap();
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
     #[test]
     fn request_close_preserves_an_unsaved_board_until_confirmed() {
         let root = std::env::temp_dir().join(format!("mothref-close-request-{}", Uuid::now_v7()));
@@ -2061,37 +2188,13 @@ mod tests {
     fn save_progress_is_visible_pending_and_cleared_on_success_or_failure() {
         use moth_platform::boards::SaveProgress;
         let root = std::env::temp_dir().join(format!("mothref-save-progress-{}", Uuid::now_v7()));
-        let (entered, stalled) = crossbeam_channel::bounded(1);
-        let (resume, waiting) = crossbeam_channel::bounded(1);
-        let first = std::sync::atomic::AtomicBool::new(true);
-        let mut board = Document::with_storage(
-            Arc::new(moth_platform::DesktopStorage::in_directory(root.clone())),
-            Arc::new(move || {
-                if std::thread::current().name() == Some("storage")
-                    && first.swap(false, std::sync::atomic::Ordering::SeqCst)
-                {
-                    entered.send(()).unwrap();
-                    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
-                }
-            }),
-            false,
-        )
-        .unwrap();
+        let (mut board, stalled, resume) = board_paused_at_first_reply(&root);
         board.file.path = root.join("saved.moth").to_string_lossy().into_owned();
         board.file.dirty = true;
         board.save();
         assert_eq!(board.file.saving, Some(SaveProgress::Preparing));
         stalled.recv_timeout(Duration::from_secs(10)).unwrap();
         let mut workspace = workspace::Workspace::new(board, Arc::new(|| {}));
-        fn pump(workspace: &mut workspace::Workspace) {
-            workspace.pump(workspace::Pump {
-                format: moth_io::ImageFormat::Rgba8,
-                cursor: None,
-                fallback: [0.; 2],
-                upload: &mut |_| {},
-                events: Vec::new(),
-            });
-        }
         pump(&mut workspace);
         assert_eq!(
             workspace.board.intake.in_flight, 1,

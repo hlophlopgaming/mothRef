@@ -1166,12 +1166,21 @@ const NOTICE_FADE: f32 = 0.35;
 /// What a bottom notice says: work under way, or how it ended.
 enum NoticeContent<'a> {
     Busy(Text),
+    Opening(&'a mut Vec<Intent>),
     /// A spinner with a text that changes as work goes on.
     Progress(String),
     Done {
         message: &'a moth_ui::Message,
         ok: bool,
     },
+}
+pub(super) fn opening_notice(ctx: &egui::Context, cancelling: bool, intents: &mut Vec<Intent>) {
+    let content = if cancelling {
+        NoticeContent::Busy(Text::CancellingOpen)
+    } else {
+        NoticeContent::Opening(intents)
+    };
+    bottom_notice(ctx, "opening_board", 1., false, content);
 }
 /// "Adding images: 240 of 1365" while several files are being added.
 fn import_notice(ctx: &egui::Context, board: &Document, reduced_motion: bool) {
@@ -1254,7 +1263,7 @@ fn bottom_notice(
     let bottom = moth_ui::layout::bottom(ctx, viewport);
     let notice = egui::Area::new(egui::Id::unique(id))
         .order(egui::Order::Foreground)
-        .interactable(false)
+        .interactable(matches!(content, NoticeContent::Opening(_)))
         .constrain_to(viewport)
         .pivot(egui::Align2::CENTER_BOTTOM)
         .fixed_pos(egui::pos2(viewport.center().x, bottom - gap))
@@ -1269,6 +1278,13 @@ fn bottom_notice(
                 ))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| match content {
+                        NoticeContent::Opening(intents) => {
+                            ui.spinner();
+                            ui.label(text(Text::OpeningBoard));
+                            if moth_ui::icons::dialog_button(ui, text(Text::CancelOpen)).clicked() {
+                                intents.push(Intent::Action(Action::CloseTab));
+                            }
+                        }
                         NoticeContent::Busy(label) => {
                             ui.spinner();
                             ui.label(text(label));
@@ -1333,6 +1349,64 @@ fn order_label(i: u8) -> Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn opening_notice_routes_cancel_to_close_tab_and_shows_wait_state() {
+        let ctx = egui::Context::default();
+        moth_ui::theme(&ctx, &moth_ui::Tokens::LIGHT);
+        let mut intents = Vec::new();
+        let mut frame = |cancelling, events| {
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(640., 480.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| opening_notice(ui.ctx(), cancelling, &mut intents),
+            );
+            output
+                .shapes
+                .into_iter()
+                .filter_map(|s| match s.shape {
+                    egui::Shape::Text(t) => Some((
+                        t.galley.text().to_owned(),
+                        t.visual_bounding_rect().center(),
+                    )),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        frame(false, vec![]);
+        let labels = frame(false, vec![]);
+        let pos = labels
+            .iter()
+            .find(|(t, _)| t == text(Text::CancelOpen))
+            .unwrap()
+            .1;
+        for pressed in [true, false] {
+            frame(
+                false,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        let waiting = frame(true, vec![]);
+        assert!(waiting.iter().any(|(t, _)| t == text(Text::CancellingOpen)));
+        assert!(!waiting.iter().any(|(t, _)| t == text(Text::CancelOpen)));
+        assert!(matches!(
+            intents.as_slice(),
+            [Intent::Action(Action::CloseTab)]
+        ));
+    }
     #[test]
     fn export_destinations_get_a_default_extension_only_when_typed_without_one() {
         use moth_platform::export::Target;

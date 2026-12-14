@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Optional filesystem snapshots; unsupported filesystems keep the journal copy path.
-use super::{append_record, error, recovery, sync_directory};
+use super::{AtomicBool, OpenReader, Ordering, append_record, error, recovery, sync_directory};
 use crate::DesktopStorage;
 use moth_format::board;
 use moth_scene::Command;
@@ -21,7 +21,8 @@ pub(super) struct Prepared {
 pub(super) fn prepare(
     storage: &DesktopStorage,
     source: &File,
-    source_path: &Path,
+    copy_from: Option<&Path>,
+    cancel: Option<&AtomicBool>,
 ) -> io::Result<Option<Prepared>> {
     let mut reader = source;
     reader.seek(SeekFrom::Start(0))?;
@@ -32,7 +33,7 @@ pub(super) fn prepare(
     let _span = tracing::info_span!("snapshot_board").entered();
     let (directory, guard) = recovery::prepare(storage)?;
     let temporary = directory.join(format!("opening-{}.tmp", uuid::Uuid::now_v7()));
-    let Some(mut clone) = clone(source, source_path, &temporary)? else {
+    let Some(mut clone) = clone(source, copy_from, &temporary)? else {
         return Ok(None);
     };
     let path = directory.join("board.moth");
@@ -45,7 +46,10 @@ pub(super) fn prepare(
             return Ok(None);
         }
         // Validate the immutable snapshot; malformed input keeps the normal reader path.
-        let loaded = match board::read(&mut clone) {
+        let loaded = match board::read(&mut OpenReader {
+            file: &clone,
+            cancel,
+        }) {
             Ok(loaded) if !loaded.recovered => loaded,
             _ => return Ok(None),
         };
@@ -54,6 +58,9 @@ pub(super) fn prepare(
         let mut originals_end = 16;
         let mut live = HashSet::new();
         for item in loaded.scene.items() {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Ok(None);
+            }
             rebuilt += board::encode(&Command::Insert(item.clone())).len() as u64 + 96;
             if let Some(hash) = item.blob()
                 && live.insert(hash)
@@ -101,7 +108,11 @@ pub(super) fn prepare(
 /// on APFS, ReFS and Dev Drives). `None` when neither works; the caller then stages
 /// originals itself.
 #[cfg(target_os = "linux")]
-pub(super) fn clone(source: &File, source_path: &Path, path: &Path) -> io::Result<Option<File>> {
+pub(super) fn clone(
+    source: &File,
+    copy_from: Option<&Path>,
+    path: &Path,
+) -> io::Result<Option<File>> {
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -112,20 +123,27 @@ pub(super) fn clone(source: &File, source_path: &Path, path: &Path) -> io::Resul
     match rustix::fs::ioctl_ficlone(&file, source) {
         Ok(()) => Ok(Some(file)),
         Err(error) => {
-            tracing::debug!(%error, "filesystem snapshot unavailable; copying the board");
+            tracing::debug!(%error, "filesystem snapshot unavailable");
             drop(file);
             std::fs::remove_file(path)?;
-            copy(source_path, path)
+            copy(copy_from, path)
         }
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(super) fn clone(_source: &File, source_path: &Path, path: &Path) -> io::Result<Option<File>> {
-    copy(source_path, path)
+pub(super) fn clone(
+    _source: &File,
+    copy_from: Option<&Path>,
+    path: &Path,
+) -> io::Result<Option<File>> {
+    copy(copy_from, path)
 }
 
-fn copy(source: &Path, path: &Path) -> io::Result<Option<File>> {
+fn copy(source: Option<&Path>, path: &Path) -> io::Result<Option<File>> {
+    let Some(source) = source else {
+        return Ok(None);
+    };
     let _span = tracing::info_span!("copy_board").entered();
     let copied = std::fs::copy(source, path).and_then(|_| {
         // Recovery files stay private and writable whatever the source allowed.

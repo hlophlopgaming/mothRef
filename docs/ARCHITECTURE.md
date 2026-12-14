@@ -171,17 +171,23 @@ timed autosaves retain their quiet presentation.
 
 The journal is the durable original store. Originals use opaque handles to bounded,
 read-only ranges in the session journal, with independent cursors for decoding,
-export and save; no separate `.source` copies are created. Opening `.moth` copies
+export and save; no separate `.source` copies are created. The fallback for opening `.moth` copies
 live originals in source-offset order, verifying their hashes before journaling.
-In full-resolution mode, `Request::OpenSnapshot` first tries a private Linux
-filesystem snapshot for current-schema, healthy files. It validates the snapshot,
+Each interactive open has its own cancellation flag. Closing an unedited tab
+during loading sets the flag. The storage worker checks it between reads and items, and
+the tab waits for the worker's reply before discarding its private journal.
+Recovery, backup and foreign import requests keep their separate close rules.
+
+Interactive opens on Linux first try a private copy-on-write clone for healthy
+current-schema files. Only full-resolution mode allows an OS copy when cloning
+is unavailable, including on other platforms. The worker validates the snapshot,
 trims obsolete layout checkpoints after the last live original, appends the
 current checkpoint, and syncs the file and both recovery directories before
 publishing. Original offsets stay unchanged. Snapshots that would consume more
-journal headroom than rebuilding are rejected. Unsupported filesystems, old or
-damaged boards, existing journals, backup/recovery opens and other performance
-modes retain the copy path. The mode restriction preserves early previews in
-viewport modes; see [decision 0024](decisions/0024-reflink-opening.md).
+journal headroom than rebuilding are rejected. If no snapshot qualifies,
+the worker stages originals progressively. Backup and recovery opens always
+use that path. See [decision 0037](decisions/0037-interactive-opening.md).
+
 Foreign import journals unique originals directly during parsing. A new blob and
 its insert share one journal sync. Opening/import publishes the first durable item
 and then batches after 64 commands or 32 MiB of original data, allowing visible

@@ -6,6 +6,7 @@ Moved from `ROADMAP.md` on 2026-10-26. Add new lines at the top of the table.
 
 | Date | Decision |
 | --- | --- |
+| 2026-12-14 | [Interactive opening](0037-interactive-opening.md) allows Linux filesystem clones in viewport modes and cancels clean opens on close. |
 | 2026-12-05 | [PDF document pool](0036-pdf-document-pool.md): keep at most two parsed documents resident per board, one page of render cache per worker and picker thumbnails in LRU order; the two-process budget of 0035 still applies. |
 | 2026-12-05 | [PDF page references](0035-pdf-page-references.md) store one original in schema 16 and use bounded Hayro rendering in a child process. |
 | 2026-12-04 | [Image composition guides](0034-image-composition-guides.md) share crop-relative geometry between the canvas and optional scene export. |

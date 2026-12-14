@@ -11,6 +11,7 @@
 > shortcuts that point to the old filename. Older updaters can still use the
 > identical copy published under the old name. ARM64 users need no changes.
 
+- Cancel opening a saved MothRef board from the loading notice, the tab or the window. Closing a clean board during loading no longer asks you to save it.
 - Lower the Linux x86_64 AppImage requirement from glibc 2.39 to 2.35 for Ubuntu 22.04 compatibility.
 
 ## 0.3.0-alpha.7 — 2026-12-14

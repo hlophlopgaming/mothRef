@@ -11,7 +11,10 @@ use std::{
     fs::{File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// Persistence intent; native paths never cross into the core crates.
@@ -38,6 +41,15 @@ pub enum Request {
     Open(PathBuf),
     /// Prefer a private filesystem snapshot when the caller waits for full detail.
     OpenSnapshot(PathBuf),
+    /// Open a saved board in a tab whose user can cancel before editing.
+    OpenInteractive {
+        /// Original board, never modified by cancellation.
+        path: PathBuf,
+        /// Allow copying the entire file if a filesystem clone is unavailable.
+        allow_copy: bool,
+        /// Set by the owning tab when it closes during opening.
+        cancel: Arc<AtomicBool>,
+    },
     /// Copy a backup into a new private journal without retaining its save path.
     OpenBackup(PathBuf),
     /// Restore a validated private journal, retaining its original save destination.
@@ -173,6 +185,28 @@ enum Step {
     Single(Box<Command>),
     Group(Vec<Command>),
 }
+// read_exact retries Interrupted, so cancellation must use a different error.
+struct OpenReader<'a> {
+    file: &'a File,
+    cancel: Option<&'a AtomicBool>,
+}
+
+impl Read for OpenReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(error("Board opening cancelled"));
+        }
+        let len = buf.len().min(256 * 1024);
+        self.file.read(&mut buf[..len])
+    }
+}
+
+impl Seek for OpenReader<'_> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.file.seek(pos)
+    }
+}
+
 struct Progress {
     results: crossbeam_channel::Sender<Completion>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -771,12 +805,13 @@ impl State {
     fn snapshot(
         &mut self,
         source: &File,
-        path: &std::path::Path,
+        copy_from: Option<&std::path::Path>,
+        cancel: Option<&AtomicBool>,
     ) -> io::Result<Option<board::Board>> {
         if self.journal.is_some() {
             return Ok(None);
         }
-        match snapshot::prepare(&self.storage, source, path) {
+        match snapshot::prepare(&self.storage, source, copy_from, cancel) {
             Ok(Some(prepared)) => {
                 self.journal = Some(prepared.journal);
                 self.journal_guard = Some(prepared.guard);
@@ -790,16 +825,21 @@ impl State {
         }
     }
     fn open(&mut self, path: PathBuf) -> io::Result<Completion> {
-        self.open_from(path.clone(), Some(path), false, false)
+        self.open_from(path.clone(), Some(path), false, false, None)
     }
     fn open_from(
         &mut self,
         path: PathBuf,
         destination: Option<PathBuf>,
         restored: bool,
-        snapshot: bool,
+        allow_copy: bool,
+        cancel: Option<&AtomicBool>,
     ) -> io::Result<Completion> {
         let _span = tracing::info_span!("open_board").entered();
+        let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
+        if cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         if !self.scene.is_empty() {
             return Err(error(
                 "Open requires an empty board; save and restart first",
@@ -816,22 +856,30 @@ impl State {
         } else {
             self.destination = None;
         }
-        let mut file = File::open(&path)?;
+        let file = File::open(&path)?;
         if file.metadata()?.len() > 8 * 1024 * 1024 * 1024 {
             return Err(error("MothRef board exceeds 8 GiB file limit"));
         }
-        let snapshot = if snapshot {
-            self.snapshot(&file, &path)?
+        // Viewport modes can clone on Linux, but must never copy the whole file up front.
+        let snapshot = if allow_copy || (cfg!(target_os = "linux") && cancel.is_some()) {
+            self.snapshot(&file, allow_copy.then_some(path.as_path()), cancel)?
         } else {
             None
+        };
+        let mut reader = OpenReader {
+            file: &file,
+            cancel,
         };
         let (loaded, cloned) = match snapshot {
             Some(loaded) => (loaded, true),
             None => {
                 let _span = tracing::info_span!("parse_moth").entered();
-                (board::read(&mut file).map_err(error)?, false)
+                (board::read(&mut reader).map_err(error)?, false)
             }
         };
+        if cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         self.journal()?;
         if let Some(destination) = &self.destination {
             recovery::remember(&self.storage, &destination.path)?;
@@ -852,6 +900,9 @@ impl State {
         let mut copied = HashSet::new();
         let loading = (|| -> io::Result<()> {
             for item in items {
+                if cancelled() {
+                    break;
+                }
                 if let Some(hash) = item.blob()
                     && !copied.contains(&hash)
                 {
@@ -867,11 +918,14 @@ impl State {
                             *blob,
                         )?
                     } else {
-                        file.seek(SeekFrom::Start(blob.offset))?;
+                        reader.seek(SeekFrom::Start(blob.offset))?;
                         let mut bytes = vec![0; blob.length as usize];
-                        file.read_exact(&mut bytes)?;
+                        reader.read_exact(&mut bytes)?;
                         if blake3::hash(&bytes) != hash {
                             return Err(error("Source changed before it could be saved"));
+                        }
+                        if cancelled() {
+                            break;
                         }
                         self.append_original(&bytes)?
                     };
@@ -895,10 +949,17 @@ impl State {
             }
             Ok(())
         })();
+        // The tab will discard its private journal after this request returns.
+        if cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         if !self.poisoned {
             self.publish_loading(&mut batch, true)?;
         }
         loading?;
+        if cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         if !cloned {
             self.commit(3, &board::snapshot(&loaded.scene).map_err(error)?)?;
         }
@@ -1201,8 +1262,20 @@ impl State {
                 Some(path),
                 false,
                 true,
+                None,
             )?)),
-            Request::OpenBackup(path) => Ok(Some(self.open_from(path, None, true, false)?)),
+            Request::OpenInteractive {
+                path,
+                allow_copy,
+                cancel,
+            } => Ok(Some(self.open_from(
+                path.clone(),
+                Some(path),
+                false,
+                allow_copy,
+                Some(&cancel),
+            )?)),
+            Request::OpenBackup(path) => Ok(Some(self.open_from(path, None, true, false, None)?)),
             Request::Restore(path) => {
                 let directory = recovery::validate(&self.storage, &path)?;
                 if directory == self.storage.recovery_directory()? {
@@ -1213,7 +1286,7 @@ impl State {
                     tracing::warn!(%error, "recovery destination unavailable; restoring as an unnamed board");
                     None
                 });
-                let completion = self.open_from(path.clone(), destination, true, false)?;
+                let completion = self.open_from(path.clone(), destination, true, false, None)?;
                 // Keep the source bytes even when a damaged tail was only partially recoverable.
                 let archive = directory.join(format!("restored-{}.moth", uuid::Uuid::now_v7()));
                 if let Err(error) =
@@ -2297,7 +2370,7 @@ mod tests {
         drop(file);
         let bytes = std::fs::read(&source).unwrap();
         let probe = root.join("probe.tmp");
-        let supported = snapshot::clone(&File::open(&source).unwrap(), &source, &probe)
+        let supported = snapshot::clone(&File::open(&source).unwrap(), Some(&source), &probe)
             .unwrap()
             .is_some();
         if probe.exists() {
@@ -2438,7 +2511,10 @@ mod tests {
             }
             let mut file = File::open(&path).unwrap();
             let loaded = board::read(&mut file).unwrap();
-            assert!(opened.snapshot(&file, &path).unwrap().is_none(), "{case}");
+            assert!(
+                opened.snapshot(&file, Some(&path), None).unwrap().is_none(),
+                "{case}"
+            );
             assert!(opened.journal.is_none());
             opened.request(Request::OpenSnapshot(path)).unwrap();
             assert_eq!(opened.scene.len(), loaded.scene.len());
@@ -2560,6 +2636,31 @@ mod tests {
             std::fs::remove_dir_all(root).unwrap();
         }
     }
+    #[test]
+    fn cancel_open_stops_after_first_progress_batch() {
+        let mut state = state();
+        let directory = state.storage.base_directory().unwrap();
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("input.moth");
+        std::fs::write(&path, include_bytes!("../../../corpus/moth/v17.moth")).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let (results, _progress) = crossbeam_channel::bounded(32);
+        state.progress = Some(Progress {
+            results,
+            wake: Arc::new(move || flag.store(true, Ordering::Relaxed)),
+        });
+        let result = state.request(Request::OpenInteractive {
+            path,
+            allow_copy: false,
+            cancel,
+        });
+        assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::Interrupted));
+        assert_eq!(state.scene.len(), 1);
+        drop(state);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn opening_reads_originals_from_its_own_journal() {
         let mut state = state();
