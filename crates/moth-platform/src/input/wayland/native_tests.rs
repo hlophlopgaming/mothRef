@@ -36,9 +36,13 @@ impl Server {
                 .create_resource::<so::WlDataOffer, (), Self>(dh, 3, ())
                 .unwrap();
             device.data_offer(&offer);
+            if self.mime == "text/html" {
+                offer.offer(URI_LIST.into());
+            }
             offer.offer(self.mime.into());
             offer.source_actions(sm::DndAction::Copy);
             device.enter(42, surface, 12., 34., Some(&offer));
+            device.motion(1, 50., 70.);
             self.sent = true;
         }
     }
@@ -151,14 +155,14 @@ impl wayland_server::Dispatch<so::WlDataOffer, ()> for Server {
                 assert_eq!(serial, 42);
                 assert_eq!(
                     mime_type.as_deref(),
-                    (s.mime == URI_LIST).then_some(URI_LIST)
+                    matches!(s.mime, URI_LIST | "text/html").then_some(s.mime)
                 );
             }
             so::Request::SetActions {
                 dnd_actions,
                 preferred_action,
             } => {
-                if s.mime == URI_LIST {
+                if matches!(s.mime, URI_LIST | "text/html") {
                     assert_eq!(dnd_actions, WEnum::Value(sm::DndAction::Copy));
                     assert_eq!(preferred_action, WEnum::Value(sm::DndAction::Copy));
                     offer.action(sm::DndAction::Copy);
@@ -167,8 +171,15 @@ impl wayland_server::Dispatch<so::WlDataOffer, ()> for Server {
                 s.device.as_ref().unwrap().leave();
             }
             so::Request::Receive { mime_type, fd } => {
-                assert_eq!(mime_type, URI_LIST);
-                std::fs::File::from(fd).write_all(b"# Native drop\r\nfile:///tmp/first%20image.png\r\nfile:///tmp/second.png\r\n").unwrap();
+                assert_eq!(mime_type, s.mime);
+                let payload = if s.mime == "text/html" {
+                    "<a href='https://example.org/page'><img src='https://example.org/art.jpg'></a>"
+                } else {
+                    "# Native drop\r\nfile:///tmp/first%20image.png\r\nfile:///tmp/second.png\r\n"
+                };
+                std::fs::File::from(fd)
+                    .write_all(payload.as_bytes())
+                    .unwrap();
             }
             so::Request::Finish => {
                 s.finished.fetch_add(1, Ordering::Release);
@@ -275,7 +286,12 @@ fn drop_session(mime: &'static str) -> (Vec<Event>, usize) {
     while (if mime == "tablet" {
         events.len() < 4
     } else {
-        finished.load(Ordering::Acquire) < if mime == URI_LIST { 11 } else { 10 }
+        finished.load(Ordering::Acquire)
+            < if matches!(mime, URI_LIST | "text/html") {
+                11
+            } else {
+                10
+            }
     }) && Instant::now() < deadline
     {
         queue.roundtrip(&mut state).unwrap();
@@ -381,8 +397,16 @@ fn native_wayland_drop_negotiates_copy_reads_fd_and_finishes_after_leave() {
     assert_eq!(status, 11);
 }
 #[test]
+fn native_wayland_browser_drop_uses_image_inside_link_at_release_position() {
+    let (events, status) = drop_session("text/html");
+    assert_eq!(status, 11);
+    assert!(matches!(events.as_slice(),
+        [Event::DropStarted, Event::ImageDrop(DroppedImage::Url(url), at), Event::DropFinished]
+        if url == "https://example.org/art.jpg" && *at == [50., 70.]));
+}
+#[test]
 fn native_wayland_rejects_unsupported_offer_without_receiving_or_finishing() {
-    let (events, status) = drop_session("text/plain");
+    let (events, status) = drop_session("application/octet-stream");
     assert!(events.is_empty());
     assert_eq!(status, 10);
 }

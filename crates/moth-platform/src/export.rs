@@ -9,6 +9,7 @@ use std::{
     collections::HashMap,
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// Original-backed resets derive geometry on the storage worker, never in a frame.
@@ -393,7 +394,8 @@ fn original(
     }
     Ok(bytes)
 }
-fn raster(
+/// Bounded original image or PDF preview. Call from a decode worker.
+pub fn raster(
     storage: &DesktopStorage,
     sources: &HashMap<BlobId, Handle>,
     item: &Item,
@@ -898,7 +900,7 @@ pub(super) fn run(
         } => {
             let items = picture_items(scene, &ids)?;
             let bounds = bounds(&items, region)?;
-            let svg = svg(storage, sources, &items, bounds, side, with_overlays)?;
+            let svg = svg(storage, sources, &items, bounds, side, with_overlays, None)?;
             write_picture(&path, &svg, overwrite)?;
         }
         Target::EditedImages {
@@ -928,12 +930,255 @@ pub(super) fn run(
                     bounds(&items, None)?,
                     side,
                     with_overlays,
+                    None,
                 )?;
                 write_picture(&directory.join(name), &svg, false)?;
             }
         }
     }
     Ok(String::new())
+}
+
+fn render_picture(svg: &str) -> io::Result<resvg::tiny_skia::Pixmap> {
+    let mut options = resvg::usvg::Options::default();
+    load_note_fonts(&mut options);
+    let tree = resvg::usvg::Tree::from_str(svg, &options).map_err(error)?;
+    let size = tree.size().to_int_size();
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height())
+        .ok_or_else(|| error("Export allocation failed"))?;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::identity(),
+        &mut pixmap.as_mut(),
+    );
+    Ok(pixmap)
+}
+
+/// Hash the inputs used by the preview branch of svg, in paint order. Filenames,
+/// source URLs, marks and composition guides never appear in the rendered PNG.
+fn preview_key(items: &[&Item]) -> blake3::Hash {
+    let mut hash = blake3::Hasher::new();
+    for item in items {
+        let r = item.rect;
+        let t = item.transform;
+        for value in [r.x, r.y, r.width, r.height, t.rotation, t.opacity] {
+            hash.update(&value.to_le_bytes());
+        }
+        if let Some(key) = item.render_key() {
+            hash.update(b"i").update(key.as_bytes());
+            hash.update(&[
+                t.grayscale as u8,
+                t.sampling as u8,
+                t.flip[0] as u8,
+                t.flip[1] as u8,
+            ]);
+            for value in [
+                t.content_scale,
+                t.content_rotation,
+                t.content_offset[0],
+                t.content_offset[1],
+            ] {
+                hash.update(&value.to_le_bytes());
+            }
+        } else if let Some(group) = item.group_style() {
+            hash.update(b"g").update(&group.color.to_le_bytes());
+            hash.update(&group.title.len().to_le_bytes())
+                .update(group.title.as_bytes());
+        } else if let Some(text) = item.note() {
+            hash.update(b"n")
+                .update(&item.note_font_size().to_le_bytes());
+            hash.update(&[t.note_kind as u8, t.note_wrap as u8, t.note_markup as u8]);
+            hash.update(&text.len().to_le_bytes())
+                .update(text.as_bytes());
+        } else if let Some(stroke) = item.stroke() {
+            hash.update(b"s")
+                .update(&stroke.color)
+                .update(&stroke.width.to_le_bytes());
+            hash.update(&[t.flip[0] as u8, t.flip[1] as u8]);
+            hash.update(&stroke.points.len().to_le_bytes());
+            for value in stroke.points.iter().flatten() {
+                hash.update(&value.to_le_bytes());
+            }
+        } else if let Some(gamut) = item.gamut() {
+            hash.update(b"c").update(&gamut.colors.len().to_le_bytes());
+            for (rgb, _) in &gamut.colors {
+                hash.update(rgb);
+            }
+        }
+    }
+    hash.finalize()
+}
+
+// A placeholder should be retried even after the board is reopened.
+const PARTIAL: &[u8] = b"tEXtMothRefPartial\x001";
+
+/// Reuse small rasters between saves. Limit decoded pixels independently of board size.
+#[derive(Default)]
+pub(super) struct PreviewCache {
+    // At most one encoded record (MAX_PREVIEW) per open board.
+    last: Option<(blake3::Hash, Arc<[u8]>)>,
+    incomplete: bool,
+    #[cfg(test)]
+    pub(super) renders: usize,
+    images: HashMap<BlobId, (u64, moth_io::Decoded)>,
+    clock: u64,
+    bytes: usize,
+}
+impl PreviewCache {
+    pub(super) fn restore(&mut self, scene: &Scene, preview: moth_format::board::Preview) {
+        let Some(picture) = preview.composite() else {
+            return;
+        };
+        if preview.items as usize != scene.len()
+            || scene.is_empty()
+            || picture.image[..picture.image.len().min(128)]
+                .windows(PARTIAL.len())
+                .any(|w| w == PARTIAL)
+            || moth_io::decode(&picture.image, 256).is_err()
+        {
+            return;
+        }
+        if let Ok(items) = picture_items(scene, &[])
+            && let Ok(bytes) = moth_format::board::encode_preview(&preview)
+        {
+            self.last = Some((preview_key(&items), bytes.into()));
+        }
+    }
+
+    pub(super) fn record(
+        &mut self,
+        storage: &DesktopStorage,
+        sources: &HashMap<BlobId, Handle>,
+        scene: &Scene,
+    ) -> io::Result<Arc<[u8]>> {
+        use moth_format::board;
+        let items = picture_items(scene, &[])?;
+        let key = preview_key(&items);
+        if let Some((saved, bytes)) = &self.last
+            && *saved == key
+        {
+            return Ok(bytes.clone());
+        }
+        self.incomplete = false;
+        let thumbnails = if items.is_empty() {
+            Vec::new()
+        } else {
+            vec![render_preview(storage, sources, &items, self)?]
+        };
+        let bytes: Arc<[u8]> = board::encode_preview(&board::Preview {
+            items: items.len() as u32,
+            thumbnails,
+        })
+        .map_err(error)?
+        .into();
+        if !self.incomplete {
+            self.last = Some((key, bytes.clone()));
+        }
+        Ok(bytes)
+    }
+
+    fn image(
+        &mut self,
+        item: &Item,
+        side: u32,
+        load: impl FnOnce(u32) -> io::Result<moth_io::Decoded>,
+    ) -> io::Result<&moth_io::Decoded> {
+        let key = item
+            .render_key()
+            .ok_or_else(|| error("Missing preview key"))?;
+        self.clock += 1;
+        if self.images.get(&key).is_none_or(|(_, d)| {
+            let m = &d.mips[0];
+            m.width.max(m.height) < side.min(d.original[0].max(d.original[1]))
+        }) {
+            let mut decoded = if item.pdf_index().is_none() {
+                moth_io::LodCache::shared().lookup(key, moth_io::ImageFormat::Rgba8, side)
+            } else {
+                None
+            }
+            .map(Ok)
+            .unwrap_or_else(|| load(side))?;
+            decoded.mips.truncate(1);
+            let mip = decoded
+                .mips
+                .first()
+                .ok_or_else(|| error("No preview pixels"))?;
+            if let Some((_, old)) = self.images.remove(&key) {
+                self.bytes -= old.mips[0].bytes.len();
+            }
+            self.bytes += mip.bytes.len();
+            while self.bytes > 16 * 1024 * 1024 || self.images.len() >= 4096 {
+                let Some((&old, _)) = self.images.iter().min_by_key(|(_, entry)| entry.0) else {
+                    break;
+                };
+                if let Some((_, d)) = self.images.remove(&old) {
+                    self.bytes -= d.mips[0].bytes.len();
+                }
+            }
+            self.images.insert(key, (self.clock, decoded));
+        }
+        let entry = self
+            .images
+            .get_mut(&key)
+            .ok_or_else(|| error("Missing preview"))?;
+        entry.0 = self.clock;
+        Ok(&entry.1)
+    }
+}
+/// Render the scene bounds independently of camera, selection and window size.
+pub(super) fn board_preview(
+    storage: &DesktopStorage,
+    sources: &HashMap<BlobId, Handle>,
+    scene: &Scene,
+) -> io::Result<moth_format::board::Thumbnail> {
+    render_preview(
+        storage,
+        sources,
+        &picture_items(scene, &[])?,
+        &mut PreviewCache::default(),
+    )
+}
+
+fn render_preview(
+    storage: &DesktopStorage,
+    sources: &HashMap<BlobId, Handle>,
+    items: &[&Item],
+    cache: &mut PreviewCache,
+) -> io::Result<moth_format::board::Thumbnail> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        #[cfg(test)]
+        {
+            cache.renders += 1;
+        }
+        let bounds = bounds(items, None)?;
+        let content = svg(storage, sources, items, bounds, 256, false, Some(cache))?;
+        let pixels = render_picture(&content)?;
+        let (width, height) = (pixels.width(), pixels.height());
+        let mut image = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut image, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            if cache.incomplete {
+                encoder
+                    .add_text_chunk("MothRefPartial".into(), "1".into())
+                    .map_err(error)?;
+            }
+            encoder
+                .add_text_chunk("MothRef".into(), "board-v1".into())
+                .map_err(error)?;
+            encoder
+                .write_header()
+                .map_err(error)?
+                .write_image_data(&pixels.take_demultiplied())
+                .map_err(error)?;
+        }
+        Ok(moth_format::board::Thumbnail {
+            width: width as u16,
+            height: height as u16,
+            image,
+        })
+    }))
+    .unwrap_or_else(|_| Err(error("Board preview failed")))
 }
 
 fn write_picture(path: &Path, svg: &str, overwrite: bool) -> io::Result<()> {
@@ -949,17 +1194,7 @@ fn write_picture(path: &Path, svg: &str, overwrite: bool) -> io::Result<()> {
     if !is_pdf && !is_jpeg && !ext.eq_ignore_ascii_case("png") {
         return Err(error("Choose a .png, .jpg, .jpeg, .svg or .pdf filename"));
     }
-    let mut options = resvg::usvg::Options::default();
-    load_note_fonts(&mut options);
-    let tree = resvg::usvg::Tree::from_str(svg, &options).map_err(error)?;
-    let size = tree.size().to_int_size();
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height())
-        .ok_or_else(|| error("Export allocation failed"))?;
-    resvg::render(
-        &tree,
-        resvg::tiny_skia::Transform::identity(),
-        &mut pixmap.as_mut(),
-    );
+    let pixmap = render_picture(svg)?;
     if is_pdf {
         write_export(path, overwrite, |file| pdf(file, &pixmap))
     } else if is_jpeg {
@@ -1283,10 +1518,15 @@ fn svg(
     bounds: Rect,
     side: u32,
     with_overlays: bool,
+    mut preview: Option<&mut PreviewCache>,
 ) -> io::Result<String> {
     let scale = side.clamp(1, 4096) as f32 / bounds.width.max(bounds.height);
-    let width = (bounds.width * scale).ceil().max(1.) as u32;
-    let height = (bounds.height * scale).ceil().max(1.) as u32;
+    let width = (bounds.width * scale)
+        .ceil()
+        .clamp(1., side.clamp(1, 4096) as f32) as u32;
+    let height = (bounds.height * scale)
+        .ceil()
+        .clamp(1., side.clamp(1, 4096) as f32) as u32;
     let mut svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{width}" height="{height}" viewBox="{} {} {} {}"><defs><filter id="gray" color-interpolation-filters="linearRGB"><feColorMatrix type="saturate" values="0"/></filter></defs>"#,
         bounds.x, bounds.y, bounds.width, bounds.height
@@ -1327,34 +1567,61 @@ fn svg(
         let (cx, cy) = (r.x + r.width / 2., r.y + r.height / 2.);
         svg.push_str(&format!(r#"<g opacity="{}" transform="translate({cx} {cy}) rotate({})"><defs><clipPath id="c{index}"><rect x="{}" y="{}" width="{}" height="{}"/></clipPath></defs><g clip-path="url(#c{index})">"#,t.opacity,t.rotation.to_degrees(),-r.width/2.,-r.height/2.,r.width,r.height));
         if item.blob().is_some() {
-            let decoded = if let Some(page) = item.pdf_index() {
-                let blob = item.blob().ok_or_else(|| error("PDF source unavailable"))?;
-                if pdf.as_ref().is_none_or(|(current, _)| *current != blob) {
-                    drop(pdf.take());
-                    let handle = *sources
-                        .get(&blob)
-                        .ok_or_else(|| error("PDF source unavailable"))?;
-                    pdf = Some((blob, super::pdf::open_stored(storage, handle, None)?));
-                }
-                let (_, document) = pdf.as_mut().expect("PDF has been opened for this page");
-                let dimensions = *document
-                    .pages()
-                    .get(page as usize)
-                    .ok_or_else(|| error("Invalid PDF page"))?;
-                let side = (r.width.max(r.height) * scale * t.content_scale)
-                    .ceil()
-                    .clamp(1., moth_io::MAX_SIDE as f32) as u16;
-                let bitmap = document.render(page, side)?;
-                moth_io::Decoded {
-                    pdf_page: true,
-                    hash: blob,
-                    tile: None,
-                    original: super::pdf::virtual_size(dimensions),
-                    mips: vec![bitmap],
-                    format: moth_io::ImageFormat::Rgba8,
+            let mut load = |side: u32| -> io::Result<moth_io::Decoded> {
+                Ok(if let Some(page) = item.pdf_index() {
+                    let blob = item.blob().ok_or_else(|| error("PDF source unavailable"))?;
+                    if pdf.as_ref().is_none_or(|(current, _)| *current != blob) {
+                        drop(pdf.take());
+                        let handle = *sources
+                            .get(&blob)
+                            .ok_or_else(|| error("PDF source unavailable"))?;
+                        pdf = Some((blob, super::pdf::open_stored(storage, handle, None)?));
+                    }
+                    let (_, document) = pdf.as_mut().expect("PDF has been opened for this page");
+                    let dimensions = *document
+                        .pages()
+                        .get(page as usize)
+                        .ok_or_else(|| error("Invalid PDF page"))?;
+                    let bitmap = document.render(page, side as u16)?;
+                    moth_io::Decoded {
+                        pdf_page: true,
+                        hash: blob,
+                        tile: None,
+                        original: super::pdf::virtual_size(dimensions),
+                        mips: vec![bitmap],
+                        format: moth_io::ImageFormat::Rgba8,
+                    }
+                } else {
+                    raster(storage, sources, item, side)?
+                })
+            };
+            let original;
+            let size = (r.width.max(r.height) * scale * t.content_scale).ceil();
+            let decoded = if let Some(cache) = preview.as_deref_mut() {
+                let side = size.clamp(1., 256.) as u32;
+                match cache.image(item, side.next_power_of_two(), load) {
+                    Ok(decoded) => decoded,
+                    Err(e) => {
+                        cache.incomplete = true;
+                        tracing::debug!(%e,"unavailable image in board preview");
+                        svg.push_str(&format!(
+                            r#"<rect x="{}" y="{}" width="{}" height="{}" fill="gray"/></g></g>"#,
+                            -r.width / 2.,
+                            -r.height / 2.,
+                            r.width,
+                            r.height
+                        ));
+                        continue;
+                    }
                 }
             } else {
-                raster(storage, sources, item, moth_io::MAX_SIDE)?
+                let side = if item.pdf_index().is_some() {
+                    size.clamp(1., moth_io::MAX_SIDE as f32) as u32
+                } else {
+                    moth_io::MAX_SIDE
+                };
+                original = load(side)?;
+                &original
             };
             let mip = decoded
                 .mips
@@ -1425,6 +1692,13 @@ fn svg(
             }
         } else if let Some(text) = item.note() {
             note_svg(&mut svg, item, text, &note_options)?;
+        } else if let Some(gamut) = item.gamut()
+            && preview.is_some()
+        {
+            let width = r.width / gamut.colors.len().max(1) as f32;
+            for (i, ([red, green, blue], _)) in gamut.colors.iter().enumerate() {
+                svg.push_str(&format!(r##"<rect x="{}" y="{}" width="{width}" height="{}" fill="#{red:02x}{green:02x}{blue:02x}"/>"##,i as f32*width-r.width/2.,-r.height/2.,r.height));
+            }
         }
         svg.push_str("</g></g>");
         if svg.len() > 64 * 1024 * 1024 {
@@ -1437,6 +1711,25 @@ fn svg(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_tracks_paint_order_and_crop_but_ignores_image_metadata() {
+        let rect = Rect {
+            x: 0.,
+            y: 0.,
+            width: 100.,
+            height: 100.,
+        };
+        let mut a = Item::image(blake3::hash(b"a"), rect, None);
+        let b = Item::image(blake3::hash(b"b"), rect, Some(&a.z));
+        let key = preview_key(&[&a, &b]);
+        a.name = "renamed".into();
+        a.transform.image_mark = moth_scene::ImageMark::Star;
+        assert_eq!(preview_key(&[&a, &b]), key);
+        assert_ne!(preview_key(&[&b, &a]), key);
+        a.transform.content_scale = 2.;
+        assert_ne!(preview_key(&[&a, &b]), key);
+    }
+
     #[test]
     fn exported_file_names_are_readable_and_unique() {
         let hash = blake3::hash(b"image");
@@ -1548,6 +1841,7 @@ mod tests {
             },
             120,
             false,
+            None,
         )
         .unwrap();
         assert!(content.contains(">Study</tspan>"));

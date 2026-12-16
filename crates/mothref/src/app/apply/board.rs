@@ -86,7 +86,15 @@ impl App {
                     .iter()
                     .filter_map(|id| self.workspace.board.scene.get(*id))
                     .collect();
-                items.sort_unstable_by(|a, b| a.z.cmp(&b.z).then(a.id.cmp(&b.id)));
+                // ZIP decodes complete out of order. Keep the picker's order for rows and columns.
+                if items
+                    .iter()
+                    .all(|item| matches!(item.source, Some(moth_scene::Source::Archive { .. })))
+                {
+                    items.sort_by(|a, b| arrange::by_path(a, b));
+                } else {
+                    items.sort_unstable_by(|a, b| a.z.cmp(&b.z).then(a.id.cmp(&b.id)));
+                }
                 let commands = if matches!(mode, arrange::Arrange::Grid | arrange::Arrange::Optimal)
                 {
                     arrange::arrange(

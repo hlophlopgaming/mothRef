@@ -8,6 +8,10 @@ description: Native reference boards for artists
 homepage: https://github.com/hlophlopgaming/mothRef
 license: GPL-3.0-or-later
 contents:
+  - src: package/moth-thumb
+    dst: /usr/bin/moth-thumb
+  - src: packaging/linux/org.mothref.MothRef.thumbnailer
+    dst: /usr/share/thumbnailers/org.mothref.MothRef.thumbnailer
   - src: package/mothref
     dst: /usr/bin/mothref
   - src: packaging/linux/org.mothref.MothRef.desktop

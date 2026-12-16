@@ -23,14 +23,16 @@ class ReleaseInventory(unittest.TestCase):
                          "mothref-0.1.0alpha.27-1-x86_64.pkg.tar.zst"):
                 (directory / name).write_bytes(b"fixture")
             for platform in ("linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64"):
+                helpers = (["MothRef.app/Contents/PlugIns/MothThumbnail.appex/Contents/MacOS/MothThumbnail"]
+                           if platform.startswith("macos") else ["moth-thumb", "org.mothref.MothRef.thumbnailer"])
                 binary = "MothRef.app/Contents/MacOS/mothref" if platform.startswith("macos") else "mothref"
                 with tarfile.open(directory / f"mothref-{platform}.tar.gz", "w:gz") as archive:
-                    for name in (binary, "LICENSE", "THIRD_PARTY.md"):
+                    for name in (binary, *helpers, "LICENSE", "THIRD_PARTY.md"):
                         info = tarfile.TarInfo(name)
                         info.size = 7
                         archive.addfile(info, io.BytesIO(b"fixture"))
             with zipfile.ZipFile(directory / "mothref-windows-x86_64.zip", "w") as archive:
-                for name in ("mothref.exe", "LICENSE", "THIRD_PARTY.md"):
+                for name in ("mothref.exe", "moth_thumb.dll", "thumbnails.ps1", "LICENSE", "THIRD_PARTY.md"):
                     archive.writestr(name, b"fixture")
             verify(directory)
             for path in directory.iterdir():

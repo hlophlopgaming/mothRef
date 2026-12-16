@@ -33,9 +33,9 @@ impl App {
                 self.workspace.board.view.viewport = egui::Rect::NOTHING;
             }
             Intent::New => self.new_board(),
-            Intent::Open => self.open_files(false, false),
-            Intent::Images => self.open_files(true, false),
-            Intent::PdfFiles => self.open_files(false, true),
+            Intent::Open | Intent::Images | Intent::PdfFiles | Intent::ZipFiles => {
+                self.open_files(intent)
+            }
             Intent::Save => {
                 if !self.finish_note_before_navigation() {
                     return false;

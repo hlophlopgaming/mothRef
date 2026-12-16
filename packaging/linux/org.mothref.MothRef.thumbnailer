@@ -1,0 +1,4 @@
+[Thumbnailer Entry]
+TryExec=moth-thumb
+Exec=moth-thumb %i %o %s
+MimeType=application/x-mothref;

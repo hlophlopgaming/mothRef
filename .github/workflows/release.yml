@@ -81,7 +81,7 @@ jobs:
         run: |
           version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           test "$RELEASE_TAG" = "v$version"
-      - run: cargo build --locked --release -p mothref --target ${{ matrix.target }}
+      - run: cargo build --locked --release -p mothref -p moth-thumb --target ${{ matrix.target }}
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
           MACOSX_DEPLOYMENT_TARGET: '11.0'
@@ -100,6 +100,8 @@ jobs:
           rpm -qp --requires dist/mothref-linux-x86_64.rpm
           rpm -qpl dist/mothref-linux-x86_64.rpm
           sudo apt-get install -y ./dist/mothref-linux-x86_64.deb
+          test -x /usr/bin/moth-thumb
+          test -f /usr/share/thumbnailers/org.mothref.MothRef.thumbnailer
           /usr/bin/mothref --help
           sudo apt-get remove -y mothref
           docker run --rm --volume "$PWD/dist:/packages:ro" fedora:42 bash -ec 'dnf install -y /packages/mothref-linux-x86_64.rpm; mothref --help; rpm -e mothref; test ! -e /usr/bin/mothref'
@@ -113,7 +115,14 @@ jobs:
           $install = Join-Path $env:RUNNER_TEMP 'MothRef install check'
           $setup = Start-Process dist/mothref-windows-x86_64-setup.exe -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$install`"") -Wait -PassThru
           if ($setup.ExitCode -ne 0 -or !(Test-Path "$install/mothref.exe") -or !(Test-Path "$install/mothref.install")) { throw "Setup installation failed" }
+          $key = 'HKCU:\Software\Classes\.moth\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}'
+          $clsid = (Get-Item -LiteralPath $key).GetValue('')
+          $server = "HKCU:\Software\Classes\CLSID\$clsid\InprocServer32"
+          if ((Get-Item -LiteralPath $server).GetValue('') -ne "$install\moth_thumb.dll") { throw "Thumbnail registration failed" }
+          pwsh -NoProfile -Command '$ErrorActionPreference="Stop"; $provider = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([guid]"{61AD8998-7675-4133-B24D-EA0CA2B06747}"))'
+          if ($LASTEXITCODE -ne 0) { throw "Cannot create Explorer provider" }
           $uninstall = Start-Process "$install/unins000.exe" -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+          if (Test-Path -LiteralPath $server) { throw "Thumbnail registration left behind" }
           if ($uninstall.ExitCode -ne 0 -or (Test-Path "$install/mothref.exe") -or (Test-Path "$install/mothref.install")) { throw "Setup uninstallation failed" }
       - uses: actions/upload-artifact@v4
         with:

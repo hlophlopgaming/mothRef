@@ -8,6 +8,7 @@ checkout build `cargo build -p mothref --release`; the executable is
 ```sh
 mothref create references.moth
 mothref add references.moth image-a.jpg image-b.png
+mothref import-zip references.moth sheets.zip --images 1-3,7
 mothref import-pdf references.moth artbook.pdf --pages 1-3,7
 mothref arrange references.moth --mode grid --gap 24
 mothref note references.moth "Lighting references" --at 0,-100
@@ -20,6 +21,18 @@ subcommand or CLI flag selects headless mode before any window/GPU initializatio
 `mothref --help` lists commands; `mothref COMMAND --help` documents flags. A file
 whose name matches a command can be opened as `mothref ./info`, for example.
 `--software` remains a GUI option. Standard shell quoting applies to paths/text.
+
+## Finding and tagging images
+
+```sh
+mothref find references.moth --query lighting --json
+mothref tag references.moth --id "$IMAGE_ID" --tags "lighting, exterior"
+mothref find references.moth --tag exterior --mark star --json
+```
+
+Search matches case-insensitive text in filenames, notes, labels, group titles and web addresses. Use the displayed text of a link in a note. Tags match whole names. Marks accept `star`, `diamond`, `yellow`, `blue`, `green` or `none`. Results contain UUIDs, names, bounds and tags. Increase `--offset` by 1000 for the next page.
+
+`tag` replaces one image’s comma-separated list (1024 bytes maximum). Pass `--tags ""` to clear it. Save the board first. Tags and camera bookmarks live in local library data keyed by the board’s canonical path. They do not travel with a copied or renamed file. They are separate from scene undo and redo.
 
 ## Global options
 
@@ -156,6 +169,10 @@ Scene export chooses PNG/SVG/PDF from the destination extension. `original`
 requires one image UUID; `originals` creates a new directory; `archive` creates ZIP.
 Original exports preserve source bytes. Scene rendering/sample colors use the
 native bounded image previews. Requested scene side is clamped to 1..4096.
+
+`import-zip BOARD ZIP [--images RANGE]` embeds separate images, including those in subfolders.
+Numbers start at 1 in natural ZIP path order (`2.png` before `10.png`), excluding non-image entries. Omit the range to add all images.
+Stored and Deflate entries are supported. Encrypted entries are skipped.
 
 `import-pdf BOARD PDF [--pages RANGE]` imports ascending, unique, one-based pages as separate references. Omit the range or pass `--pages "*"` to import every page. The original PDF is stored once in the board. The JSON operation uses `op: "import-pdf"`, `path` and optional `pages`.
 

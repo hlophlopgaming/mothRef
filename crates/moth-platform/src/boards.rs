@@ -19,6 +19,8 @@ use std::{
 
 /// Persistence intent; native paths never cross into the core crates.
 pub enum Request {
+    /// Read or replace this board's device-local reference record.
+    References(PathBuf, Option<Box<super::library::references::References>>),
     /// Original bytes are copied before the insert is acknowledged.
     Apply(Box<(Command, Option<Handle>)>),
     /// Applies a whole command list as one undo step (synchronous multi-commands).
@@ -82,6 +84,8 @@ impl Request {
 }
 /// Durable results and informational progress share one bounded worker queue.
 pub enum Completion {
+    /// Local metadata has its own error path, separate from board recovery.
+    References(io::Result<Box<super::library::references::References>>),
     /// Informational save progress; does not finish the outstanding save request.
     Saving(SaveProgress),
     /// Durable loading progress; does not finish the outstanding open/import request.
@@ -241,13 +245,8 @@ struct State {
     poisoned: bool,
     clipboard: Option<arboard::Clipboard>,
     undo_limit: usize,
-    /// Encoded preview thumbnails by original, so saving again does not decode again.
-    thumbnails: HashMap<BlobId, board::Thumbnail>,
+    thumbnails: super::export::PreviewCache,
 }
-/// Thumbnails kept between saves; a board preview uses four.
-const MAX_CACHED_THUMBNAILS: usize = 32;
-/// Longest side of a preview thumbnail; the library card draws them at about this size.
-const THUMBNAIL_SIDE: u32 = 128;
 fn error(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
 }
@@ -283,24 +282,6 @@ fn append_record(file: &mut File, kind: u8, bytes: &[u8]) -> io::Result<()> {
     }
     board::append(file, offset, kind, bytes).map_err(error)?;
     Ok(())
-}
-/// One preview thumbnail: the image decoded at most [`THUMBNAIL_SIDE`] wide or high.
-fn thumbnail(bytes: &[u8]) -> io::Result<board::Thumbnail> {
-    let decoded = moth_io::decode(bytes, THUMBNAIL_SIDE).map_err(error)?;
-    thumbnail_pixels(&decoded)
-}
-fn thumbnail_pixels(decoded: &moth_io::Decoded) -> io::Result<board::Thumbnail> {
-    let mip = decoded
-        .mips
-        .first()
-        .ok_or_else(|| error("No preview pixels"))?;
-    let mut image = Vec::new();
-    moth_io::write_png(&mut image, mip.width, mip.height, &mip.bytes).map_err(error)?;
-    Ok(board::Thumbnail {
-        width: u16::try_from(mip.width).map_err(error)?,
-        height: u16::try_from(mip.height).map_err(error)?,
-        image,
-    })
 }
 fn record(file: &mut File, kind: u8, bytes: &[u8]) -> io::Result<()> {
     let _span = tracing::info_span!("durable_record", kind, bytes = bytes.len()).entered();
@@ -444,61 +425,10 @@ impl State {
             },
         )
     }
-    /// The board preview record: the item count and the lowest four distinct images as
-    /// small PNGs. An image that cannot be decoded is left out.
-    fn preview(&mut self) -> io::Result<Vec<u8>> {
+    fn preview(&mut self) -> io::Result<Arc<[u8]>> {
         let _span = tracing::info_span!("board_preview").entered();
-        let mut images: Vec<&Item> = self.scene.items().filter(|i| i.blob().is_some()).collect();
-        images.sort_by(|a, b| a.z.cmp(&b.z).then(a.id.cmp(&b.id)));
-        let mut selected = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for item in images {
-            if let Some(key) = item.render_key()
-                && seen.insert(key)
-            {
-                selected.push((item, key));
-            }
-            if selected.len() == board::MAX_THUMBNAILS {
-                break;
-            }
-        }
-        let mut thumbnails = Vec::with_capacity(selected.len());
-        for (item, key) in selected {
-            if let Some(thumbnail) = self.thumbnails.get(&key) {
-                thumbnails.push(thumbnail.clone());
-                continue;
-            }
-            let thumbnail = if item.pdf_index().is_some() {
-                super::export::pdf_preview(&self.storage, &self.sources, item, THUMBNAIL_SIDE)
-                    .and_then(|decoded| thumbnail_pixels(&decoded))
-            } else {
-                let Some((hash, handle)) = item
-                    .blob()
-                    .and_then(|hash| self.sources.get(&hash).map(|&handle| (hash, handle)))
-                else {
-                    continue;
-                };
-                self.original(hash, handle).and_then(|bytes| {
-                    std::panic::catch_unwind(|| thumbnail(&bytes))
-                        .map_err(|_| error("Preview decoder panicked"))?
-                })
-            };
-            match thumbnail {
-                Ok(thumbnail) => {
-                    if self.thumbnails.len() >= MAX_CACHED_THUMBNAILS {
-                        self.thumbnails.clear();
-                    }
-                    self.thumbnails.insert(key, thumbnail.clone());
-                    thumbnails.push(thumbnail);
-                }
-                Err(e) => tracing::debug!(%e, "image left out of the board preview"),
-            }
-        }
-        board::encode_preview(&board::Preview {
-            items: self.scene.len().min(u32::MAX as usize) as u32,
-            thumbnails,
-        })
-        .map_err(error)
+        self.thumbnails
+            .record(&self.storage, &self.sources, &self.scene)
     }
     /// Moves the checkpoint just written at `checkpoint` back to `at`, over history
     /// nothing reads any more, and cuts the file behind it. A crash at any point leaves
@@ -965,6 +895,11 @@ impl State {
         }
         self.sources.retain(|hash, _| copied.contains(hash));
         self.blobs = copied;
+        if !loaded.recovered
+            && let Ok(Some(preview)) = board::peek_preview(&mut reader)
+        {
+            self.thumbnails.restore(&self.scene, preview);
+        }
         self.undo.clear();
         self.redo.clear();
         if let Some(destination) = &self.destination
@@ -1322,6 +1257,14 @@ impl State {
                     commands.into_iter().map(|c| (c, None)).collect(),
                 ))
             }
+            Request::References(path, data) => {
+                let result = match data {
+                    Some(data) => data.save(&self.storage, &path).map(|()| data),
+                    None => super::library::references::References::load(&self.storage, &path)
+                        .map(Box::new),
+                };
+                Ok(Some(Completion::References(result)))
+            }
             Request::Preferences(values) => {
                 super::settings::save_all(&self.storage.base_directory()?, &values)?;
                 if let Some(value) = values.get("undo_limit") {
@@ -1519,7 +1462,7 @@ impl Worker {
                     poisoned: false,
                     clipboard: None,
                     undo_limit: 256,
-                    thumbnails: HashMap::new(),
+                    thumbnails: Default::default(),
                 };
                 state.undo_limit = state
                     .storage
@@ -1831,7 +1774,7 @@ mod tests {
             poisoned: false,
             clipboard: None,
             undo_limit: 256,
-            thumbnails: HashMap::new(),
+            thumbnails: Default::default(),
         }
     }
     /// The corpus board with every item kind, grouped and loose, survives each path
@@ -2046,10 +1989,10 @@ mod tests {
             .unwrap()
             .expect("a saved board ends with its preview");
         assert_eq!(preview.items, 1);
-        assert_eq!(preview.thumbnails.len(), 1);
+        assert!(preview.composite().is_some());
         assert_eq!(
             (preview.thumbnails[0].width, preview.thumbnails[0].height),
-            (1, 1)
+            (192, 256)
         );
         let old_size = std::fs::metadata(&path).unwrap().len();
         let h = state.storage.register(path.clone()).unwrap();
@@ -3199,7 +3142,12 @@ mod tests {
         let ids: Vec<_> = (0..8).map(|n| add(&mut state, n)).collect();
         let path = root.join("board.moth");
         state.save(path.clone(), true).unwrap();
-        let size = || std::fs::metadata(&path).unwrap().len();
+        // Moving items changes the compressed composite, not the retained history.
+        let size = || {
+            board::trailing_preview(&mut File::open(&path).unwrap())
+                .unwrap()
+                .unwrap()
+        };
         let first = size();
         for (n, id) in ids.iter().enumerate() {
             let mut rect = state.scene.get(*id).unwrap().rect;
@@ -3225,11 +3173,17 @@ mod tests {
         for id in &ids {
             assert_eq!(loaded.scene.get(*id), state.scene.get(*id));
         }
-        assert!(
-            board::peek_preview(&mut File::open(&path).unwrap())
-                .unwrap()
-                .is_some_and(|preview| preview.items == 9)
-        );
+        let preview = board::peek_preview(&mut File::open(&path).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(preview.items, 9);
+        // The ninth image is far to the right of the first eight.
+        let pixels = image::load_from_memory(&preview.composite().unwrap().image)
+            .unwrap()
+            .to_rgba8();
+        assert_eq!(pixels.dimensions(), (256, 3));
+        assert_eq!(pixels.get_pixel(128, 1)[3], 0);
+        assert!(pixels.get_pixel(254, 1)[3] > 0);
         // Removing most originals strands them until a full rewrite pays off.
         let removed = ids.iter().map(|id| (Command::Remove(*id), None)).collect();
         state.request(Request::ApplyBatch(removed)).unwrap();
@@ -3243,6 +3197,75 @@ mod tests {
         state.journal_guard = None;
         state.storage.discard().unwrap();
         drop(state);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unchanged_saves_reuse_the_composite_even_after_reopening() {
+        let mut writer = state();
+        let root = writer.storage.base_directory().unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("preview.moth");
+        let note = Item::text(
+            "first",
+            Rect {
+                x: 0.,
+                y: 0.,
+                width: 120.,
+                height: 40.,
+            },
+            None,
+        );
+        let id = note.id;
+        writer
+            .request(Request::apply(Command::Insert(note), None))
+            .unwrap();
+        writer.request(Request::Save(path.clone())).unwrap();
+        writer
+            .request(Request::apply(
+                Command::SetText {
+                    id,
+                    text: "temporary".into(),
+                },
+                None,
+            ))
+            .unwrap();
+        writer.request(Request::Undo).unwrap();
+        writer.request(Request::Autosave(path.clone())).unwrap();
+        assert_eq!(writer.thumbnails.renders, 1);
+        let saved = board::peek_preview(&mut File::open(&path).unwrap())
+            .unwrap()
+            .unwrap();
+        drop(writer);
+
+        let mut reader = state();
+        let other = reader.storage.base_directory().unwrap();
+        reader.request(Request::Open(path.clone())).unwrap();
+        reader.request(Request::Save(path.clone())).unwrap();
+        assert_eq!(reader.thumbnails.renders, 0);
+        assert_eq!(
+            board::peek_preview(&mut File::open(&path).unwrap()).unwrap(),
+            Some(saved.clone())
+        );
+        reader
+            .request(Request::apply(
+                Command::SetText {
+                    id,
+                    text: "second".into(),
+                },
+                None,
+            ))
+            .unwrap();
+        reader.request(Request::Autosave(path.clone())).unwrap();
+        assert_eq!(reader.thumbnails.renders, 1);
+        assert_ne!(
+            board::peek_preview(&mut File::open(&path).unwrap())
+                .unwrap()
+                .unwrap(),
+            saved
+        );
+        drop(reader);
+        std::fs::remove_dir_all(other).unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 

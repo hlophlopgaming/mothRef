@@ -6,6 +6,76 @@ use std::{
     path::PathBuf,
 };
 
+/// A worker can preview several entries without reopening the ZIP directory.
+pub struct ZipImages(zip::ZipArchive<File>);
+
+impl ZipImages {
+    fn archive(file: File) -> io::Result<Self> {
+        if file.metadata()?.len() > moth_io::MAX_INPUT_BYTES * 4 {
+            return Err(io::Error::other("ZIP archive exceeds 1 GiB"));
+        }
+        zip::ZipArchive::new(file)
+            .map(Self)
+            .map_err(io::Error::other)
+    }
+
+    /// List supported entries in archive order without extracting files to disk.
+    pub fn open(path: &std::path::Path) -> io::Result<(Self, Vec<String>)> {
+        let archive = Self::archive(File::open(path)?)?;
+        let mut names = Vec::new();
+        for index in 0..archive.0.len() {
+            let entry = archive.0.by_index_data(index).map_err(io::Error::other)?;
+            let Ok(name) = entry.name() else { continue };
+            if entry.is_file()
+                && !entry.encrypted()
+                && entry.size() <= moth_io::MAX_INPUT_BYTES
+                && entry.enclosed_name().is_some()
+                && matches!(
+                    entry.compression(),
+                    zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated
+                )
+                && !name
+                    .split('/')
+                    .any(|part| part == "__MACOSX" || part.starts_with("._"))
+                && std::path::Path::new(name.as_ref())
+                    .extension()
+                    .is_some_and(|ext| {
+                        crate::IMAGE_EXTENSIONS
+                            .iter()
+                            .any(|suffix| ext.eq_ignore_ascii_case(suffix))
+                    })
+            {
+                if names.len() >= crate::MAX_IMPORT_FILES {
+                    return Err(io::Error::other("too many images in ZIP"));
+                }
+                names.push(name.into_owned());
+            }
+        }
+        if names.is_empty() {
+            return Err(io::Error::other("no supported images in ZIP"));
+        }
+        Ok((archive, names))
+    }
+
+    /// Bound both advertised and actual decompressed size.
+    pub fn read(&mut self, member: &str) -> io::Result<Vec<u8>> {
+        let mut entry = self.0.by_name(member).map_err(io::Error::other)?;
+        if entry.is_dir() || entry.size() > moth_io::MAX_INPUT_BYTES {
+            return Err(io::Error::other(
+                "ZIP image exceeds input limit or is a directory",
+            ));
+        }
+        let mut bytes = Vec::new();
+        (&mut entry)
+            .take(moth_io::MAX_INPUT_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > moth_io::MAX_INPUT_BYTES {
+            return Err(io::Error::other("ZIP image exceeds input limit"));
+        }
+        Ok(bytes)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Source {
     pub path: PathBuf,
@@ -24,23 +94,7 @@ impl Source {
     pub fn open(&self) -> io::Result<Box<dyn moth_format::ReadSeek>> {
         let mut file = File::open(&self.path)?;
         if let Some(member) = &self.member {
-            if file.metadata()?.len() > moth_io::MAX_INPUT_BYTES * 4 {
-                return Err(io::Error::other("ZIP archive exceeds 1 GiB"));
-            }
-            let mut archive = zip::ZipArchive::new(file).map_err(io::Error::other)?;
-            let mut entry = archive.by_name(member).map_err(io::Error::other)?;
-            if entry.is_dir() || entry.size() > moth_io::MAX_INPUT_BYTES {
-                return Err(io::Error::other(
-                    "ZIP image exceeds input limit or is a directory",
-                ));
-            }
-            let mut bytes = Vec::new();
-            (&mut entry)
-                .take(moth_io::MAX_INPUT_BYTES + 1)
-                .read_to_end(&mut bytes)?;
-            if bytes.len() as u64 > moth_io::MAX_INPUT_BYTES {
-                return Err(io::Error::other("ZIP image exceeds input limit"));
-            }
+            let bytes = ZipImages::archive(file)?.read(member)?;
             return Ok(Box::new(io::Cursor::new(bytes)));
         }
         let Some(range) = self.range else {
@@ -113,6 +167,15 @@ mod tests {
             .compression_method(zip::CompressionMethod::Deflated);
         archive.start_file("folder/кот#.png", options).unwrap();
         archive.write_all(b"original image bytes").unwrap();
+        for name in [
+            "notes.txt",
+            "folder/001.WEBP",
+            "__MACOSX/._001.png",
+            "../bad.png",
+        ] {
+            archive.start_file(name, options).unwrap();
+            archive.write_all(b"data").unwrap();
+        }
         archive.start_file("large.png", options).unwrap();
         io::copy(
             &mut io::repeat(0).take(moth_io::MAX_INPUT_BYTES + 1),
@@ -120,6 +183,8 @@ mod tests {
         )
         .unwrap();
         archive.finish().unwrap();
+        let (_, names) = ZipImages::open(&path).unwrap();
+        assert_eq!(names, ["folder/кот#.png", "folder/001.WEBP"]);
         let store = crate::DesktopStorage::default();
         let handle = store
             .register_zip(path.clone(), "folder/кот#.png".into())

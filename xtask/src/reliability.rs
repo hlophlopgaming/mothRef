@@ -506,6 +506,7 @@ impl Soak {
                     anyhow::bail!("unexpected export completion")
                 }
                 Completion::Imported(_, _, _) => anyhow::bail!("unexpected import completion"),
+                Completion::References(_) => anyhow::bail!("unexpected references completion"),
             }
         }
         Ok(())

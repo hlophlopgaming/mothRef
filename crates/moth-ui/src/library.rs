@@ -24,8 +24,8 @@ pub struct Card {
     pub backups: Option<bool>,
     /// The library has read the file at least once, so its count and size are real.
     pub known: bool,
-    /// Previews were asked for and have not arrived yet.
-    pub loading: bool,
+    /// Remember an empty result until the file changes or the card is evicted.
+    pub preview_requested: bool,
     /// Scene item count.
     pub count: usize,
     /// File size.
@@ -40,7 +40,7 @@ pub struct Card {
     pub tags: Vec<String>,
     /// Failed files remain accessible for error inspection.
     pub error: Option<String>,
-    /// At most four thumbnails per card, freed when the catalog closes.
+    /// One whole-board preview per card, freed when the catalog closes.
     pub previews: Vec<egui::TextureHandle>,
 }
 /// An app folder as the sidebar shows it.
@@ -653,7 +653,7 @@ impl Library {
                             row.iter()
                                 .filter(|&&i| {
                                     cards[i].previews.is_empty()
-                                        && !cards[i].loading
+                                        && !cards[i].preview_requested
                                         && !cards[i].missing
                                 })
                                 .map(|&i| cards[i].path.clone()),
@@ -702,31 +702,9 @@ impl Library {
                                                 crate::tokens(ui.ctx()).text_muted,
                                             );
                                         }
-                                        for (i, texture) in c.previews.iter().enumerate() {
-                                            let area = if i == 0 {
-                                                egui::Rect::from_min_max(
-                                                    rect.min + egui::vec2(12., 12.),
-                                                    egui::pos2(
-                                                        rect.center().x - 4.,
-                                                        rect.bottom() - 12.,
-                                                    ),
-                                                )
-                                            } else {
-                                                let h = (rect.height()
-                                                    - 24.
-                                                    - 8. * (c.previews.len().saturating_sub(2))
-                                                        as f32)
-                                                    / (c.previews.len() - 1) as f32;
-                                                egui::Rect::from_min_size(
-                                                    egui::pos2(
-                                                        rect.center().x + 4.,
-                                                        rect.top()
-                                                            + 12.
-                                                            + (i - 1) as f32 * (h + 8.),
-                                                    ),
-                                                    egui::vec2(rect.width() / 2. - 16., h),
-                                                )
-                                            };
+                                        if let Some(texture) = c.previews.first() {
+                                            let area =
+                                                rect.shrink(if self.list { 4. } else { 10. });
                                             let size = texture.size_vec2();
                                             let fitted = size
                                                 * (area.width() / size.x)
@@ -1166,7 +1144,7 @@ mod tests {
             backup_available: false,
             backups: None,
             known: true,
-            loading: false,
+            preview_requested: false,
             count,
             bytes,
             modified: Some(now - std::time::Duration::from_secs(age)),
@@ -1209,7 +1187,7 @@ mod tests {
                 backup_available: false,
                 backups: None,
                 known: true,
-                loading: false,
+                preview_requested: false,
                 count: 11,
                 bytes: 100,
                 modified: None,

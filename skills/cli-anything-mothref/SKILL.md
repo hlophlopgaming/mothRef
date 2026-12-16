@@ -2,6 +2,10 @@
 name: cli-anything-mothref
 description: Create, inspect, arrange, annotate and export MothRef reference boards using the native mothref binary, ordinary subcommands and a stateful JSON-lines transport.
 ---
+## Find references on an existing board
+
+Use `mothref find BOARD --query TEXT --json` to get item IDs and bounds. Combine `--tag NAME` and `--mark star` to narrow results. Page with `--offset 1000`. Use `mothref tag BOARD --id UUID --tags "one, two"` to replace the entire local tag list on a saved image. Preserve existing tags when asked to add one. Tags and bookmarks are device-local and tied to the board path.
+
 ## Find and collect visual references
 
 When the user gives a topic, use the available image search or browser.
@@ -41,6 +45,7 @@ commands auto-save successful board edits; query commands leave board files alon
 ```sh
 mothref create references.moth
 mothref add references.moth image-a.jpg image-b.png
+mothref import-zip references.moth sheets.zip --images 1-3,7
 mothref import-pdf references.moth artbook.pdf --pages 1-3,7
 mothref arrange references.moth --mode grid --gap 24
 mothref note references.moth "Lighting study" --at 0,-100

@@ -54,7 +54,7 @@ Priorities: **P0** = no release without it, **P1** = required for 1.0, **P2** = 
 | Trackpad gestures | PureRef 2.0 | P1 | M3 |
 | Start screen with board previews | MothRef, BeeRef | P0 | M5 |
 | Stacks (folders) and tags, smart collections | MothRef | P1 | M5 |
-| File manager thumbnails (#152) | MothRef | P1 | M5 |
+| Whole-board thumbnails for `.moth` (#152) | MothRef | P1 | M4 |
 | Milanote-style elements (see the Milanote checklist) | Milanote | P1 | M4–M6 |
 | Web build | MothRef | P2 | M8 |
 | Real-time collaboration | MothRef | P2 | M9 |
@@ -264,8 +264,9 @@ Inventory of [Milanote](https://milanote.com) features from its [help center](ht
 - [ ] **Item labels**: colored labels on any item, rename updates everywhere, usage count, find all items with a label. Same tag system as board tags in the library (M6)
 - [ ] **Synced notes**: duplicate a note as a linked copy that stays in sync, within one board file (M6); across board files (after 1.0)
 - ~~Item **trash**~~: dropped by the maintainer on 2026-10-30; deleting a board goes to the OS trash, and undo covers items inside a board
-- [ ] **Templates**: "convert board to template", start a new board from a template (M5)
-- [ ] Search across boards and inside them: note text, captions, labels, link titles; jump to the item (M5)
+- [ ] **Templates**: "convert board to template", start a new board from a template (M4)
+- [ ] Search inside a board by filename, note text, caption, label or link title and jump to the item (M4, native qualification pending)
+- [ ] Extend board search across the library (M5)
 - [ ] Navigation: back / forward history, go to parent board, recent boards (M6)
 
 ### Viewing and presenting
@@ -295,3 +296,12 @@ Inventory of [Milanote](https://milanote.com) features from its [help center](ht
 ### Mobile and tablet (future Android port)
 - [ ] Share-sheet target ("Share to MothRef") instead of the browser extension
 - [ ] Touch gestures: double-tap canvas for a note, long-press to drag, pinch to zoom, three-finger swipe undo/redo, long-press + drag to multi-select
+
+### Whole-board thumbnails
+
+Save a board in the desktop app to refresh its embedded preview. The system may
+cache previews outside MothRef. Library can also render old files without saving.
+
+- Windows x64 Setup registers the Explorer provider for your account. For the portable ZIP, extract the complete archive to a permanent folder and run `.\thumbnails.ps1` in PowerShell. Run `.\thumbnails.ps1 -Remove` before moving or deleting it. Portable in-app updates replace only the executable.
+- KDE Dolphin needs previews enabled and support for freedesktop thumbnailers. See [Linux integration](../packaging/linux/README.md).
+- macOS ships the Quick Look extension inside MothRef.app. Enable the extension and Finder icon previews if disabled.

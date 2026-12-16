@@ -70,6 +70,7 @@ impl View {
 }
 pub(super) struct Document {
     pub(super) view: View,
+    pub(super) refs: references::State,
     pub(super) gif: super::gif::Player,
     pub(super) appearance: super::window_mode::Appearance,
     pub(super) motion: super::item_motion::Items,
@@ -225,6 +226,7 @@ impl Document {
     /// Every image joins the player's probe queue, so GIFs on a reopened board
     /// start playing without being added again.
     pub(super) fn replace_scene(&mut self, scene: Scene) {
+        self.refs = Default::default();
         self.image_count = scene.items().filter(|item| item.blob().is_some()).count();
         self.gamut_count = scene.items().filter(|item| item.gamut().is_some()).count();
         self.stroke_count = scene.items().filter(|item| item.stroke().is_some()).count();
@@ -258,6 +260,7 @@ impl Document {
                 .or_else(|| self.scene.get(id).cloned())
         });
         let inverse = self.scene.apply(command)?;
+        self.refs.hits = None;
         if image_delta > 0
             && !self.intake.loading
             && let Some(id) = id
@@ -465,7 +468,9 @@ impl Document {
         let (viewport, camera) = image_residency::request_view(
             self.view.viewport,
             self.view.camera,
-            stage.map(|s| s.clip.unwrap_or(self.view.viewport)),
+            stage
+                .map(|s| s.clip.unwrap_or(self.view.viewport))
+                .or_else(|| self.refs.quick.map(|_| self.view.viewport)),
             target,
         );
         let mode = self.decode.cache().mode();
@@ -483,6 +488,7 @@ impl Document {
         let mut scheduling = visible.to_vec();
         if !library
             && stage.is_none()
+            && self.refs.quick.is_none()
             && (target.zoom != self.view.camera.zoom || target.origin != self.view.camera.origin)
         {
             let ids: HashSet<_> = visible.iter().map(|item| item.id).collect();
@@ -697,6 +703,7 @@ impl Document {
         };
         Ok(Self {
             view: View::default(),
+            refs: Default::default(),
             gif: super::gif::Player::default(),
             appearance: super::window_mode::Appearance::default(),
             motion: super::item_motion::Items::default(),

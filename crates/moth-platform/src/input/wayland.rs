@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Supplements winit on its existing connection; never opens a second Wayland client.
-use super::{Kind, NativeEvent as Event, Phase, Pointer};
+use super::{DroppedImage, Kind, NativeEvent as Event, Phase, Pointer};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use std::{
     collections::HashMap,
@@ -31,6 +31,20 @@ use winit::{
 
 const LIMIT: usize = 64;
 const URI_LIST: &str = "text/uri-list";
+// Prefer actual pixels, then the image inside a link over the link destination.
+const FORMATS: &[&str] = &[
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+    "image/bmp",
+    "text/html",
+    "text/html;charset=utf-8",
+    URI_LIST,
+    "text/plain;charset=utf-8",
+    "text/plain",
+];
 const MAX_URI_BYTES: usize = 64 * 1024 * 1024;
 
 pub struct Native {
@@ -253,7 +267,8 @@ impl Tool {
 }
 struct Offer {
     proxy: wl_data_offer::WlDataOffer,
-    uri: bool,
+    format: Option<usize>,
+    position: [f32; 2],
     copy: bool,
 }
 struct State {
@@ -273,7 +288,7 @@ struct State {
     tablets: Vec<tablet::ZwpTabletV2>,
     offers: HashMap<wl_data_offer::WlDataOffer, Offer>,
     drags: HashMap<wl_data_device::WlDataDevice, wl_data_offer::WlDataOffer>,
-    transfer: Sender<(wl_data_offer::WlDataOffer, UnixStream)>,
+    transfer: Sender<(Offer, UnixStream)>,
     drop_thread: Option<std::thread::JoinHandle<()>>,
 }
 impl State {
@@ -285,7 +300,7 @@ impl State {
         display: Option<winit::event_loop::OwnedDisplayHandle>,
         shutdown: Receiver<()>,
     ) -> io::Result<Self> {
-        let (transfer, requests) = bounded::<(wl_data_offer::WlDataOffer, UnixStream)>(1);
+        let (transfer, requests) = bounded::<(Offer, UnixStream)>(1);
         let notify = wake.clone();
         let output = send.clone();
         let drop_thread = std::thread::Builder::new()
@@ -306,7 +321,11 @@ impl State {
                     let Ok((offer, stream)) = request else {
                         break;
                     };
-                    match read_uris(stream) {
+                    let mime =
+                        FORMATS[offer.format.expect("only accepted offers reach the worker")];
+                    let result = read_drop(stream, mime, offer.position);
+                    let offer = offer.proxy;
+                    match result {
                         Ok(paths) => {
                             if offer.version() >= 3 {
                                 offer.finish();
@@ -418,7 +437,7 @@ impl Drop for State {
         }
     }
 }
-fn read_uris(mut stream: UnixStream) -> io::Result<Vec<Event>> {
+fn read_drop(mut stream: UnixStream, mime: &str, position: [f32; 2]) -> io::Result<Vec<Event>> {
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut bytes = Vec::new();
     loop {
@@ -448,7 +467,7 @@ fn read_uris(mut stream: UnixStream) -> io::Result<Vec<Event>> {
             break;
         }
         if bytes.len() + n > MAX_URI_BYTES {
-            return Err(io::Error::other("Wayland URI list exceeds 64 MiB"));
+            return Err(io::Error::other("Wayland drop exceeds 64 MiB"));
         }
         bytes.extend_from_slice(&block[..n]);
         if Instant::now() >= deadline {
@@ -458,16 +477,41 @@ fn read_uris(mut stream: UnixStream) -> io::Result<Vec<Event>> {
             ));
         }
     }
-    let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+    if mime.starts_with("image/") {
+        return Ok(vec![Event::ImageDrop(DroppedImage::Bytes(bytes), position)]);
+    }
+    let text = std::str::from_utf8(&bytes)
+        .map_err(io::Error::other)?
+        .trim_end_matches('\0');
+    let web_image = |html, text| {
+        let url = crate::clipboard_web::source(html, text).map_err(io::Error::other)?;
+        Ok(vec![Event::ImageDrop(
+            DroppedImage::Url(url.into()),
+            position,
+        )])
+    };
+    if mime.starts_with("text/html") {
+        return web_image(Some(text), None);
+    }
+    if mime != URI_LIST {
+        return web_image(None, Some(text));
+    }
     let mut paths = Vec::new();
-    for line in text
+    let mut lines = text
         .lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
+        .filter(|l| !l.is_empty() && !l.starts_with('#'));
+    while let Some(line) = lines.next() {
         let url = url::Url::parse(line).map_err(io::Error::other)?;
         if paths.len() == crate::MAX_IMPORT_FILES {
             return Err(io::Error::other("Wayland drop exceeds 100000 files"));
+        }
+        // A single drag must never trigger a batch of network requests.
+        if matches!(url.scheme(), "http" | "https") {
+            if !paths.is_empty() || lines.next().is_some() {
+                return Err(io::Error::other("Expected a single image URL"));
+            }
+            return web_image(None, Some(line));
         }
         if !matches!(url.scheme(), "file" | "zip")
             || url.query().is_some()
@@ -766,8 +810,12 @@ impl Dispatch<wl_data_offer::WlDataOffer, ()> for State {
     ) {
         if let Some(offer) = s.offers.get_mut(proxy) {
             match event {
-                wl_data_offer::Event::Offer { mime_type } if mime_type == URI_LIST => {
-                    offer.uri = true
+                wl_data_offer::Event::Offer { mime_type } => {
+                    if let Some(rank) = FORMATS.iter().position(|&mime| mime == mime_type)
+                        && offer.format.is_none_or(|old| rank < old)
+                    {
+                        offer.format = Some(rank);
+                    }
                 }
                 wl_data_offer::Event::Action {
                     dnd_action: WEnum::Value(action),
@@ -793,7 +841,8 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for State {
                         id.clone(),
                         Offer {
                             proxy: id,
-                            uri: false,
+                            format: None,
+                            position: [0.; 2],
                             copy: false,
                         },
                     );
@@ -804,27 +853,36 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for State {
             wl_data_device::Event::Enter {
                 serial,
                 surface,
+                x,
+                y,
                 id,
                 ..
             } => {
                 if let Some(offer) = id.as_ref() {
-                    let accept = surface.id().as_ptr() as usize == s.surface
-                        && s.offers.get(offer).is_some_and(|o| o.uri);
-                    offer.accept(serial, accept.then(|| URI_LIST.into()));
+                    let format = s.offers.get_mut(offer).and_then(|o| {
+                        o.position = [x as f32, y as f32];
+                        if surface.id().as_ptr() as usize != s.surface {
+                            o.format = None;
+                        }
+                        o.format
+                    });
+                    offer.accept(serial, format.map(|i| FORMATS[i].into()));
                     if offer.version() >= 3 {
-                        let action = if accept {
+                        let action = if format.is_some() {
                             wl_data_device_manager::DndAction::Copy
                         } else {
                             wl_data_device_manager::DndAction::empty()
                         };
                         offer.set_actions(action, action);
                     }
-                    if !accept && let Some(offer) = s.offers.get_mut(offer) {
-                        offer.uri = false;
-                    }
                 }
                 if let Some(offer) = id {
                     s.drags.insert(device.clone(), offer);
+                }
+            }
+            wl_data_device::Event::Motion { x, y, .. } => {
+                if let Some(o) = s.drags.get(device).and_then(|id| s.offers.get_mut(id)) {
+                    o.position = [x as f32, y as f32];
                 }
             }
             wl_data_device::Event::Leave => {
@@ -836,18 +894,22 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for State {
             }
             wl_data_device::Event::Drop => {
                 if let Some(offer) = s.drags.remove(device) {
-                    let supported = s
+                    let Some(data) = s
                         .offers
                         .remove(&offer)
-                        .is_some_and(|o| o.uri && (offer.version() < 3 || o.copy));
-                    if !supported {
+                        .filter(|o| offer.version() < 3 || o.copy)
+                    else {
                         offer.destroy();
                         return;
-                    }
+                    };
+                    let Some(format) = data.format else {
+                        offer.destroy();
+                        return;
+                    };
                     match UnixStream::pair() {
                         Ok((read, write)) => {
-                            offer.receive(URI_LIST.into(), write.as_fd());
-                            if s.transfer.try_send((offer.clone(), read)).is_err() {
+                            offer.receive(FORMATS[format].into(), write.as_fd());
+                            if s.transfer.try_send((data, read)).is_err() {
                                 offer.destroy();
                                 s.emit(Event::Error("Wayland drop worker is busy".into()));
                             }
@@ -930,32 +992,42 @@ mod tests {
     }
 
     #[test]
-    fn native_uri_list_preserves_local_paths_and_rejects_remote_or_malformed_data() {
-        fn decode(bytes: &[u8]) -> io::Result<Vec<PathBuf>> {
+    fn native_drop_accepts_one_web_image_or_a_local_file_list() {
+        fn decode(mime: &str, bytes: &[u8]) -> io::Result<Vec<Event>> {
             let (read, mut write) = UnixStream::pair()?;
             write.write_all(bytes)?;
             drop(write);
-            read_uris(read)?
-                .into_iter()
-                .map(|event| match event {
-                    Event::Drop(path) => Ok(path),
-                    _ => Err(io::Error::other("Expected local file")),
-                })
-                .collect()
+            read_drop(read, mime, [0.; 2])
         }
-        assert_eq!(
-            decode(b"# files\r\nfile:///tmp/a%20b.png\r\nfile://localhost/tmp/c.png\r\n").unwrap(),
-            vec![PathBuf::from("/tmp/a b.png"), PathBuf::from("/tmp/c.png")]
+        let files = decode(
+            URI_LIST,
+            b"# files\r\nfile:///tmp/a%20b.png\r\nfile://localhost/tmp/c.png\r\n",
+        )
+        .unwrap();
+        assert!(
+            matches!(files.as_slice(), [Event::Drop(a), Event::Drop(b)] if a == &PathBuf::from("/tmp/a b.png") && b == &PathBuf::from("/tmp/c.png"))
+        );
+        for mime in [URI_LIST, "text/plain"] {
+            let events = decode(mime, b"https://example.com/a.png?q=1#part\r\n").unwrap();
+            assert!(
+                matches!(events.as_slice(), [Event::ImageDrop(DroppedImage::Url(url), _)] if url == "https://example.com/a.png?q=1")
+            );
+        }
+        let bytes = decode("image/png", b"\x89PNG\0").unwrap();
+        assert!(
+            matches!(bytes.as_slice(), [Event::ImageDrop(DroppedImage::Bytes(data), _)] if data == b"\x89PNG\0")
         );
         for input in [
-            b"https://example.com/a.png".as_slice(),
+            b"https://user:pass@example.com/a.png".as_slice(),
+            b"https://example.com/a.png\nhttps://example.com/b.png",
+            b"file:///tmp/a\nhttps://example.com/b.png",
             b"file://other/tmp/a",
             b"file:///tmp/%00",
             b"file:///tmp/a?query",
             b"\xff",
             b"not a URL",
         ] {
-            assert!(decode(input).is_err(), "{input:?}");
+            assert!(decode(URI_LIST, input).is_err(), "{input:?}");
         }
     }
     #[test]
@@ -963,7 +1035,7 @@ mod tests {
         let (read, mut write) = UnixStream::pair().unwrap();
         write.write_all(b"zip:/tmp/refs%20art.ZIP/folder/%D0%BA%D0%BE%D1%82%23.png\r\nfile:///tmp/local.png\r\n").unwrap();
         drop(write);
-        let events = read_uris(read).unwrap();
+        let events = read_drop(read, URI_LIST, [0.; 2]).unwrap();
         assert!(matches!(&events[0], Event::ZipDrop { archive, member }
             if archive == &PathBuf::from("/tmp/refs art.ZIP") && member == "folder/кот#.png"));
         assert!(
@@ -994,7 +1066,7 @@ mod tests {
             let writer = std::thread::spawn(move || {
                 let _ = write.write_all("file:///tmp/a.png\r\n".repeat(count).as_bytes());
             });
-            let result = read_uris(read);
+            let result = read_drop(read, URI_LIST, [0.; 2]);
             writer.join().unwrap();
             if count <= crate::MAX_IMPORT_FILES {
                 let events = result.unwrap();
@@ -1015,18 +1087,26 @@ mod tests {
                 &mut write,
             );
         });
-        assert!(read_uris(read).unwrap_err().to_string().contains("64 MiB"));
+        assert!(
+            read_drop(read, URI_LIST, [0.; 2])
+                .unwrap_err()
+                .to_string()
+                .contains("64 MiB")
+        );
         writer.join().unwrap();
         let (read, write) = UnixStream::pair().unwrap();
         read.shutdown(std::net::Shutdown::Read).unwrap();
         drop(write);
         // An empty transfer has no paths and never fabricates an import.
-        assert!(read_uris(read).unwrap().is_empty());
+        assert!(read_drop(read, URI_LIST, [0.; 2]).unwrap().is_empty());
     }
     #[test]
     fn an_unresponsive_drop_source_times_out() {
         let (read, _source) = UnixStream::pair().unwrap();
-        assert_eq!(read_uris(read).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(
+            read_drop(read, URI_LIST, [0.; 2]).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
     }
     #[test]
     fn tablet_frame_preserves_pressure_and_contact_end_before_proximity_out() {

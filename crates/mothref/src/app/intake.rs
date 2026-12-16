@@ -114,15 +114,13 @@ impl Workspace {
         true
     }
     pub(super) fn paste(&mut self) {
+        self.stage_paste(moth_platform::ClipboardRequest::Paste);
+    }
+    pub(super) fn stage_paste(&mut self, request: moth_platform::ClipboardRequest) {
         if !self.prepare_intake() {
             return;
         }
-        match self
-            .board
-            .clipboard()
-            .requests
-            .try_send(moth_platform::ClipboardRequest::Paste)
-        {
+        match self.board.clipboard().requests.try_send(request) {
             Ok(()) => self.board.intake.pasting += 1,
             Err(_) => self.board.notices.message = moth_ui::Text::ClipboardBusy.into(),
         }

@@ -20,6 +20,9 @@
   "Images": {
     "operation": "add"
   },
+  "ZipFiles": {
+    "operation": "import-zip"
+  },
   "PdfFiles": {
     "operation": "import-pdf"
   },
@@ -571,7 +574,6 @@
   },
   "ToggleSnapGrid": {
     "gui_only": "Changes how pointer drags snap; the CLI places items at exact coordinates."
-
   },
   "GroupOrigin": {
     "operation": "group-origin"
@@ -704,5 +706,95 @@
   },
   "CopyItemLink": {
     "gui_only": "Copies a selected item UUID as an in-board link to the clipboard. The CLI exposes UUIDs through info."
+  },
+  "FindBoard": {
+    "operation": "find"
+  },
+  "ImageTags": {
+    "operation": "tag"
+  },
+  "Bookmarks": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "Compare": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "HistoryBack": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "HistoryForward": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "QuickPreview": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "ApplyTags": {
+    "operation": "tag"
+  },
+  "CloseReferences": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "SwapImages": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "PickPoints": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "ResetCompare": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "SaveView1": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "SaveView2": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "SaveView3": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "SaveView4": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "SaveView5": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "SaveView6": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "SaveView7": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "SaveView8": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "SaveView9": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "RecallView1": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "RecallView2": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "RecallView3": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "RecallView4": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "RecallView5": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "RecallView6": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "RecallView7": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "RecallView8": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "RecallView9": {
+    "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
   }
 }

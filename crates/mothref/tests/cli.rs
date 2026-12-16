@@ -264,10 +264,34 @@ fn create_multiple_images_arrange_and_export_without_python() {
     }
     let archive = cli.root.join("originals.zip");
     cli.op("export", &[archive.to_str().unwrap(), "--kind", "archive"]);
-    let bytes = fs::read(archive).unwrap();
+    let bytes = fs::read(&archive).unwrap();
     assert!(bytes.starts_with(b"PK\x03\x04"));
     let original = fs::read(image).unwrap();
     assert!(bytes.windows(original.len()).any(|chunk| chunk == original));
+
+    let imported = Native::new();
+    imported.op("create", &[]);
+    let result = imported.op(
+        "import-zip",
+        &[archive.to_str().unwrap(), "--images", "1,1"],
+    );
+    assert_eq!(result["results"][0]["imported_images"], 1);
+    fs::remove_file(archive).unwrap();
+    let info = imported.info();
+    assert_eq!(info["items_total"], 1);
+    assert_eq!(info["items"][0]["kind"], "image");
+    let output = imported.root.join("recovered.png");
+    imported.op(
+        "export",
+        &[
+            output.to_str().unwrap(),
+            "--kind",
+            "original",
+            "--id",
+            info["items"][0]["id"].as_str().unwrap(),
+        ],
+    );
+    assert_eq!(fs::read(output).unwrap(), original);
 }
 
 #[test]
@@ -1274,4 +1298,33 @@ fn native_gif_frame_exports_png_and_adds_an_independent_still() {
     assert_eq!(cli.info()["items"].as_array().unwrap().len(), 2);
     // The original is still animated after saving and reopening the board.
     assert_eq!(cli.op("gif-info", &["--id", id])["results"][0]["frames"], 4);
+}
+
+#[test]
+fn find_and_tag_use_local_data_without_editing_the_board() {
+    let cli = Native::new();
+    cli.op("create", &[]);
+    let image = cli.image();
+    let result = cli.op("add", &[image.to_str().unwrap()]);
+    let id = result["results"][0]["item"]["id"].as_str().unwrap();
+    cli.op("note", &["Вечерний свет"]);
+    let original = fs::read(&cli.board).unwrap();
+    cli.op("tag", &["--id", id, "--tags", " Light, свет, LIGHT "]);
+    let hits = cli.op("find", &["--tag", "СВЕТ"]);
+    assert_eq!(hits["results"][0]["items"][0]["id"], id);
+    assert_eq!(hits["results"][0]["items"][0]["tags"], "Light, свет");
+    assert_eq!(
+        cli.op("find", &["--query", "вечер"])["results"][0]["total"],
+        1
+    );
+    assert_eq!(
+        cli.op("find", &["--tag", "light", "--mark", "star"])["results"][0]["total"],
+        0
+    );
+    cli.op("tag", &["--id", id, "--tags", ""]);
+    assert_eq!(
+        cli.op("find", &["--tag", "light"])["results"][0]["total"],
+        0
+    );
+    assert_eq!(fs::read(&cli.board).unwrap(), original);
 }

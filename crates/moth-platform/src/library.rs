@@ -3,13 +3,16 @@
 //! pins, tags and app folders) and reads board previews, separate from journal writes.
 use moth_format::board;
 use std::{
+    collections::VecDeque,
     fs::File,
-    io::{Read, Seek, SeekFrom},
-    path::PathBuf,
-    sync::Arc,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
 mod catalog;
+/// Local tags and camera bookmarks.
+pub mod references;
 use catalog::Catalog;
 pub use catalog::{FOLDER_COLORS, Folder, MAX_FOLDER_NAME, MAX_FOLDERS};
 
@@ -64,8 +67,10 @@ pub enum Update {
     Cards(Vec<Entry>),
     /// A board's card, new or refreshed after its file changed.
     Entry(Entry),
-    /// Up to four small images for a card the screen shows.
-    Previews(PathBuf, Vec<moth_io::Mip>),
+    /// A full-board thumbnail for a visible card.
+    Previews(PathBuf, Option<Arc<moth_io::Mip>>),
+    /// The file changed during rendering. Ask for the new version if still visible.
+    PreviewChanged(PathBuf),
     /// A board's pins, tags or folders changed; its previews did not.
     Meta(PathBuf, Meta),
     /// The app folders, after a refresh or any folder change.
@@ -279,56 +284,57 @@ fn summarize(path: &std::path::Path) -> Lookup {
         Err(error) => Lookup::Failed(error.to_string()),
     }
 }
-/// Up to four small images for a card: the preview's thumbnails, or for an older board
-/// the first originals decoded small.
-fn previews(path: &std::path::Path) -> Vec<moth_io::Mip> {
-    let decode = |bytes: &[u8]| {
-        std::panic::catch_unwind(|| moth_io::decode(bytes, 128))
-            .ok()
-            .and_then(Result::ok)
-            .and_then(|mut image| (!image.mips.is_empty()).then(|| image.mips.remove(0)))
-    };
-    let result = (|| -> Result<Vec<moth_io::Mip>, Box<dyn std::error::Error>> {
-        let mut file = File::open(path)?;
-        if let Some(preview) = board::peek_preview(&mut file)? {
-            return Ok(preview
-                .thumbnails
-                .iter()
-                .filter_map(|thumbnail| decode(&thumbnail.image))
-                .collect());
-        }
-        let board = board::read(&mut file)?;
-        let mut images: Vec<_> = board.scene.items().filter(|i| i.blob().is_some()).collect();
-        images.sort_by(|a, b| a.z.cmp(&b.z).then(a.id.cmp(&b.id)));
-        let mut hashes = Vec::new();
-        for hash in images.into_iter().filter_map(|item| item.blob()) {
-            if !hashes.contains(&hash) {
-                hashes.push(hash);
-            }
-            if hashes.len() == board::MAX_THUMBNAILS {
-                break;
-            }
-        }
-        let mut mips = Vec::new();
-        for hash in hashes {
-            let Some(blob) = board.blobs.get(&hash) else {
-                continue;
-            };
-            if blob.length > moth_io::MAX_INPUT_BYTES {
-                continue;
-            }
-            file.seek(SeekFrom::Start(blob.offset))?;
-            let mut bytes = Vec::with_capacity(blob.length as usize);
-            (&mut file).take(blob.length).read_to_end(&mut bytes)?;
-            mips.extend(decode(&bytes));
-        }
-        Ok(mips)
-    })();
-    result.unwrap_or_else(|error| {
-        tracing::debug!(%error, "board previews unavailable");
-        Vec::new()
-    })
+// Keep CPU pixels across visits while the screen releases its GPU textures.
+// 64 RGBA thumbnails at 256² use at most 16 MiB.
+type Stamp = (u64, u64);
+#[derive(Default)]
+struct CardCache {
+    ready: VecDeque<(PathBuf, Stamp, Arc<moth_io::Mip>)>,
+    pending: std::collections::HashSet<(PathBuf, Stamp)>,
 }
+impl CardCache {
+    fn get(&mut self, path: &Path, version: Stamp) -> Option<Arc<moth_io::Mip>> {
+        let i = self.ready.iter().position(|(p, _, _)| p == path)?;
+        let entry = self.ready.remove(i)?;
+        if entry.1 != version || version.1 == 0 {
+            return None;
+        }
+        let pixels = entry.2.clone();
+        self.ready.push_back(entry);
+        Some(pixels)
+    }
+    fn put(&mut self, path: &Path, version: Stamp, mip: &Arc<moth_io::Mip>) {
+        self.ready.retain(|(p, _, _)| p != path);
+        if self.ready.len() >= MAX_PREVIEW_REQUEST {
+            self.ready.pop_front();
+        }
+        self.ready
+            .push_back((path.to_owned(), version, mip.clone()));
+    }
+}
+
+fn decode_card(image: &[u8]) -> Option<Arc<moth_io::Mip>> {
+    let mip = moth_io::decode(image, 256).ok()?.mips.into_iter().next()?;
+    Some(Arc::new(mip))
+}
+
+/// Only older boards need to read originals. Run this outside the catalog worker.
+fn render_card(path: &Path) -> Option<Arc<moth_io::Mip>> {
+    let board = board::read(&mut File::open(path).ok()?).ok()?;
+    if board.scene.is_empty() {
+        return None;
+    }
+    let storage = super::DesktopStorage::default();
+    let sources = board
+        .blobs
+        .into_iter()
+        .map(|(hash, range)| Ok((hash, storage.register_range(path.to_owned(), range)?)))
+        .collect::<std::io::Result<_>>()
+        .ok()?;
+    let picture = super::export::board_preview(&storage, &sources, &board.scene).ok()?;
+    decode_card(&picture.image)
+}
+
 /// A card from what the library file remembers.
 fn entry(storage: &super::DesktopStorage, board: &catalog::Board, read: Option<&Lookup>) -> Entry {
     let summary = match read {
@@ -369,6 +375,39 @@ impl Worker {
     ) -> std::io::Result<Self> {
         let (requests, rx) = crossbeam_channel::bounded::<Request>(8);
         let (tx, results) = crossbeam_channel::bounded(2);
+        let cache = Arc::new(Mutex::new(CardCache::default()));
+        let (render, jobs) = crossbeam_channel::bounded::<(PathBuf, Stamp)>(MAX_PREVIEW_REQUEST);
+        let rendered = tx.clone();
+        let repaint = wake.clone();
+        let completed = cache.clone();
+        std::thread::Builder::new()
+            .name("library-preview".into())
+            .spawn(move || {
+                for (path, version) in jobs {
+                    let pixels = if stamp(&path).ok() == Some(version) {
+                        render_card(&path)
+                    } else {
+                        None
+                    };
+                    let current = stamp(&path).ok() == Some(version);
+                    {
+                        let mut cache = completed.lock().unwrap_or_else(|e| e.into_inner());
+                        cache.pending.remove(&(path.clone(), version));
+                        if current && let Some(mip) = &pixels {
+                            cache.put(&path, version, mip);
+                        }
+                    }
+                    let update = if current {
+                        Update::Previews(path, pixels)
+                    } else {
+                        Update::PreviewChanged(path)
+                    };
+                    if rendered.send(Ok(update)).is_err() {
+                        break;
+                    }
+                    repaint();
+                }
+            })?;
         std::thread::Builder::new()
             .name("library-index".into())
             .spawn(move || {
@@ -495,14 +534,49 @@ impl Worker {
                             }
                             continue;
                         }
-                        Request::Previews(paths) => Ok(paths
-                            .into_iter()
-                            .take(MAX_PREVIEW_REQUEST)
-                            .map(|path| {
-                                let mips = previews(&path);
-                                Update::Previews(path, mips)
-                            })
-                            .collect()),
+                        Request::Previews(paths) => {
+                            for path in paths.into_iter().take(MAX_PREVIEW_REQUEST) {
+                                let Ok(version) = stamp(&path) else {
+                                    if !send(Ok(Update::Previews(path, None))) {
+                                        return;
+                                    }
+                                    continue;
+                                };
+                                let job = (path.clone(), version);
+                                let cached = {
+                                    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+                                    if cache.pending.contains(&job) {
+                                        continue;
+                                    }
+                                    cache.get(&path, version)
+                                };
+                                let pixels = cached.or_else(|| {
+                                    let mut file = File::open(&path).ok()?;
+                                    let preview = board::peek_preview(&mut file).ok()??;
+                                    let mip = decode_card(&preview.composite()?.image)?;
+                                    cache
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .put(&path, version, &mip);
+                                    Some(mip)
+                                });
+                                if let Some(pixels) = pixels {
+                                    if !send(Ok(Update::Previews(path, Some(pixels)))) {
+                                        return;
+                                    }
+                                } else {
+                                    cache
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .pending
+                                        .insert(job.clone());
+                                    if render.send(job).is_err() {
+                                        return;
+                                    }
+                                }
+                            }
+                            continue;
+                        }
                         Request::Reveal(path) => super::reveal(&path)
                             .map(|()| Vec::new())
                             .map_err(|e| e.to_string()),
@@ -636,7 +710,6 @@ pub(crate) fn backups_enabled(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
     #[test]
     fn backup_overrides_inherit_and_missing_cards_offer_existing_copies() {
         let root =
@@ -719,11 +792,40 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn revisiting_a_legacy_card_reuses_pixels_and_a_changed_file_invalidates_them() {
+        let root = std::env::temp_dir().join(format!("mothref-revisit-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("legacy.moth");
+        std::fs::write(&path, include_bytes!("../../../corpus/moth/v7.moth")).unwrap();
+        let storage = Arc::new(super::super::DesktopStorage::in_directory(root.clone()));
+        let worker = Worker::new(storage, Arc::new(|| {})).unwrap();
+        let visit = || {
+            worker
+                .requests
+                .send(Request::Previews(vec![path.clone()]))
+                .unwrap();
+            let Ok(Ok(Update::Previews(_, Some(mip)))) = worker
+                .results
+                .recv_timeout(std::time::Duration::from_secs(10))
+            else {
+                panic!("expected a whole-board preview")
+            };
+            mip
+        };
+        let first = visit();
+        assert!(Arc::ptr_eq(&first, &visit()));
+        std::fs::write(&path, include_bytes!("../../../corpus/moth/v6.moth")).unwrap();
+        assert!(!Arc::ptr_eq(&first, &visit()));
+        drop(worker);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn cards_come_from_the_preview_or_the_whole_board_and_missing_files_say_so() {
         let path = std::env::temp_dir().join(format!("missing-{}.moth", uuid::Uuid::now_v7()));
         assert!(matches!(summarize(&path), Lookup::Missing));
-        assert!(previews(&path).is_empty());
-        // The schema-7 fixture answers from its preview; the schema-6 one is read whole.
+        assert!(render_card(&path).is_none());
+        // Both legacy samples and boards without a preview need a whole-scene render.
         let root = std::env::temp_dir().join(format!("mothref-cards-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&root).unwrap();
         for (name, bytes) in [
@@ -743,7 +845,8 @@ mod tests {
             };
             assert_eq!(summary.items, 6, "{name}");
             assert_eq!(summary.size, bytes.len() as u64);
-            assert_eq!(previews(&path).len(), 1, "{name}");
+            assert!(render_card(&path).is_some(), "{name}");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
         }
         std::fs::remove_dir_all(root).unwrap();
     }

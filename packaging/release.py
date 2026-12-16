@@ -63,7 +63,10 @@ def stage(target, name, dist):
         offset = struct.unpack_from("<I", pe, 0x3c)[0]
         assert pe[offset:offset + 4] == b"PE\0\0"
         assert struct.unpack_from("<H", pe, offset + 24 + 68)[0] == 2, "GUI subsystem required"
+        shutil.copy2(binary.with_name("moth_thumb.dll"), package)
+        shutil.copy2("packaging/windows/thumbnails.ps1", package)
         shutil.make_archive(str(dist / f"mothref-{name}"), "zip", package)
+        (package / "thumbnails.ps1").unlink()
         # Setup alone installs this marker so the same binary can select its update artifact.
         (package / "mothref.install").write_text("inno-setup\n", encoding="utf-8")
     elif "apple" in target:
@@ -73,19 +76,41 @@ def stage(target, name, dist):
         shutil.move(package / executable, contents / "MacOS" / executable)
         shutil.copy2("assets/icons/moth.icns", contents / "Resources/MothRef.icns")
         notices(contents / "Resources")
+        uti = "org.mothref.board"
         info = dict(CFBundleExecutable="mothref", CFBundleIdentifier="org.mothref.MothRef",
                     CFBundleName="MothRef", CFBundlePackageType="APPL", CFBundleIconFile="MothRef.icns",
                     CFBundleShortVersionString=version().split("-")[0], CFBundleVersion="1",
                     NSHighResolutionCapable=True,
+                    UTExportedTypeDeclarations=[dict(UTTypeIdentifier=uti, UTTypeConformsTo=["public.data"],
+                        UTTypeDescription="MothRef board", UTTypeTagSpecification={"public.filename-extension": ["moth"]})],
                     CFBundleDocumentTypes=[dict(CFBundleTypeName="MothRef board",
-                        CFBundleTypeExtensions=["moth"], CFBundleTypeRole="Editor",
+                        LSItemContentTypes=[uti], CFBundleTypeExtensions=["moth"], CFBundleTypeRole="Editor",
                         CFBundleTypeIconFile="MothRef.icns")])
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         assert (contents / "MacOS/mothref").stat().st_mode & 0o111
         assert (contents / "Resources/MothRef.icns").read_bytes().startswith(b"icns")
         run("plutil", "-lint", contents / "Info.plist")
+        extension = contents / "PlugIns/MothThumbnail.appex"
+        macos = extension / "Contents/MacOS"
+        macos.mkdir(parents=True)
+        metadata = dict(CFBundleExecutable="MothThumbnail", CFBundleName="MothThumbnail",
+            CFBundleIdentifier="org.mothref.MothRef.Thumbnail", CFBundlePackageType="XPC!",
+            CFBundleVersion=info["CFBundleVersion"], CFBundleShortVersionString=info["CFBundleShortVersionString"],
+            NSExtension=dict(NSExtensionPointIdentifier="com.apple.quicklook.thumbnail",
+                NSExtensionPrincipalClass="MothThumbnailProvider",
+                NSExtensionAttributes=dict(QLSupportedContentTypes=[uti], QLThumbnailMinimumDimension=16)))
+        (extension / "Contents/Info.plist").write_bytes(plistlib.dumps(metadata))
+        arch = "arm64" if target.startswith("aarch64") else "x86_64"
+        run("xcrun", "--sdk", "macosx", "clang", "-arch", arch, "-mmacosx-version-min=11.0",
+            "-fobjc-arc", "-fblocks", "-fapplication-extension", "-e", "_NSExtensionMain",
+            "packaging/macos/ThumbnailProvider.m", binary.with_name("libmoth_thumb.a"),
+            "-framework", "QuickLookThumbnailing", "-framework", "AppKit", "-framework", "Foundation",
+            "-framework", "Security", "-framework", "CoreFoundation", "-liconv", "-o", macos / "MothThumbnail")
+        entitlements = binary.with_name("thumbnail.entitlements")
+        entitlements.write_bytes(plistlib.dumps({"com.apple.security.app-sandbox": True}))
+        run("codesign", "--force", "--sign", "-", "--entitlements", entitlements, extension)
         # Ad-hoc sign the complete bundle, including the cross-compiled Intel executable.
-        run("codesign", "--force", "--deep", "--sign", "-", package / "MothRef.app")
+        run("codesign", "--force", "--sign", "-", package / "MothRef.app")
         run("codesign", "--verify", "--deep", "--strict", package / "MothRef.app")
         archive(dist / f"mothref-{name}.tar.gz", package)
         (package / "Applications").symlink_to("/Applications", target_is_directory=True)
@@ -93,6 +118,7 @@ def stage(target, name, dist):
             "-ov", "-format", "UDZO", dist / f"mothref-{name}.dmg")
         run("hdiutil", "verify", dist / f"mothref-{name}.dmg")
     else:
+        shutil.copy2(binary.with_name("moth-thumb"), package)
         for source in Path("packaging/linux").glob("org.mothref.MothRef.*"):
             shutil.copy2(source, package)
         shutil.copy2("docs/assets/icon/mothref-icon-512.png", package / "org.mothref.MothRef.png")

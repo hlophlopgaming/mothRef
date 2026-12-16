@@ -161,6 +161,11 @@ impl Shortcuts {
                             | Action::UndoAdded
                             | Action::DismissAdded
                             | Action::UpdateComposition
+                            | Action::CloseReferences
+                            | Action::SwapImages
+                            | Action::PickPoints
+                            | Action::ResetCompare
+                            | Action::ApplyTags
                     )
                     && (text(a.label()).to_lowercase().contains(&query)
                         || a.id().to_lowercase().contains(&query)

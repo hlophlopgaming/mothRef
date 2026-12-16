@@ -6,6 +6,8 @@ Moved from `ROADMAP.md` on 2026-10-26. Add new lines at the top of the table.
 
 | Date | Decision |
 | --- | --- |
+| 2026-12-16 | Bring whole-board `.moth` thumbnails into M4 for Library, Windows Explorer first, KDE Dolphin and macOS Finder. Reuse the optional preview record. |
+| 2026-12-16 | Move in-board search and templates from M5 and image comparison from M11 into M4 alongside the reference workflow improvements. Cross-board search stays in M5. |
 | 2026-12-14 | [Interactive opening](0037-interactive-opening.md) allows Linux filesystem clones in viewport modes and cancels clean opens on close. |
 | 2026-12-05 | [PDF document pool](0036-pdf-document-pool.md): keep at most two parsed documents resident per board, one page of render cache per worker and picker thumbnails in LRU order; the two-process budget of 0035 still applies. |
 | 2026-12-05 | [PDF page references](0035-pdf-page-references.md) store one original in schema 16 and use bounded Hayro rendering in a child process. |

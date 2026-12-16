@@ -70,6 +70,14 @@ pub enum Input {
         continuous: bool,
     },
 }
+/// A single external image, without reading or changing the system clipboard.
+#[derive(Debug)]
+pub enum DroppedImage {
+    /// Encoded image supplied directly by another application.
+    Bytes(Vec<u8>),
+    /// An explicit image URL, validated again before download.
+    Url(String),
+}
 /// Native extensions feed the same pointer and import paths as winit.
 #[derive(Debug)]
 pub enum NativeEvent {
@@ -81,6 +89,8 @@ pub enum NativeEvent {
     DropFinished,
     /// Hands a local path to the existing background import worker.
     Drop(std::path::PathBuf),
+    /// Surface coordinates at release, before the asynchronous import.
+    ImageDrop(DroppedImage, [f32; 2]),
     /// Keeps archive reads on the existing background import workers.
     ZipDrop {
         /// Local archive; never fetched from the network.

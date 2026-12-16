@@ -140,6 +140,12 @@ thumbnail count (at most 4), then per thumbnail u16 width and u16 height (1–25
 pixels each), u32 byte length and that many bytes of an encoded image (PNG). The
 whole payload is at most 1 MiB, and anything malformed is rejected as a whole.
 
+Current desktop saves write one aspect-fitted PNG of the entire nonempty board.
+Its PNG header carries a `tEXt` chunk with keyword `MothRef` and value `board-v1`
+in the first 128 bytes. Legacy samples lack this marker, even on single-image
+boards. Library renders those scenes in the background. Shell handlers only
+read the embedded composite and can show it after the next desktop save.
+
 The scene never reads a preview: readers verify its footer and checksums like any
 record and skip it. A schema-6 or older file with a kind-4 record is invalid. Every
 desktop save appends a fresh preview as the last record, after compaction, so a

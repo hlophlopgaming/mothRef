@@ -9,6 +9,17 @@ impl App {
         intent: Intent,
         _event_loop: &ActiveEventLoop,
     ) -> bool {
+        if matches!(
+            intent,
+            Intent::Fit
+                | Intent::FitSelection
+                | Intent::Focus(_)
+                | Intent::JumpToItem(_)
+                | Intent::FocusItem(_)
+                | Intent::ResetCamera
+        ) {
+            self.workspace.board.refs.separate_jump();
+        }
         match intent {
             Intent::View(mut view) => {
                 if let Some(bounds) = self.window.resize_bounds.take() {

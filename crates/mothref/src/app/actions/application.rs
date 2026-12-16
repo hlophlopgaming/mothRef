@@ -17,7 +17,7 @@ impl App {
                 self.workspace.library && self.library_screen.catalog.backup_target.is_some()
             }
             Save => self.workspace.board.idle(),
-            PdfFiles => !self.workspace.board.locked,
+            ZipFiles | PdfFiles => !self.workspace.board.locked,
             PdfAdd => self
                 .workspace
                 .pdf
@@ -85,6 +85,7 @@ impl App {
             Open => Intent::Open,
             Images => Intent::Images,
             PdfFiles => Intent::PdfFiles,
+            ZipFiles => Intent::ZipFiles,
             PdfAdd | PdfAll | PdfNone | PdfCancel => {
                 let answer = match action {
                     PdfAdd => pdf::Answer::Add,
@@ -92,7 +93,7 @@ impl App {
                     PdfNone => pdf::Answer::None,
                     _ => pdf::Answer::Cancel,
                 };
-                self.workspace.pdf_answer(answer);
+                self.workspace.pdf_answer(answer, self.image_format());
                 return None;
             }
             Save => Intent::Save,

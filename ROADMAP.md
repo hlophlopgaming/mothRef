@@ -47,7 +47,7 @@ Latest release: **0.3.0-alpha.7** (2026-12-14). The first public alpha was 0.3.0
 | M2.5 Zoom performance and memory modes | ✅ done | Measurements on reference hardware ([Qualification](#qualification)) |
 | M2.6 UI architecture | ✅ done | Native and CI screenshot qualification ([Qualification](#qualification)) |
 | M3 Everyday usability, window, overlay | ✅ done | Native window qualification ([Qualification](#qualification)) |
-| M4 PureRef 2 parity | 🟡 started | Minimap, groups and drawing sessions done; GIF playback shipped. Drawing refinements, rich notes and composition overlays open |
+| M4 PureRef 2 parity | 🟡 started | Minimap, groups and drawing sessions done; GIF playback shipped. Drawing refinements, rich notes, composition overlays and reference workflows open |
 | M5 Library | 🟡 first slice | Start screen, search, tags, pins and folder stacks exist; index, previews, health open |
 | M6 Milanote-style elements | ⚪ not started | |
 | M7 Import compatibility and 1.0 qualification | ⚪ not started | |
@@ -88,7 +88,9 @@ M0 and M1 are complete; the open qualification runs are listed under [Qualificat
 - [x] Instanced quad rendering, texture arrays, mip selection by on-screen size, VRAM budget with LRU eviction
 - [x] Decode pool, JPEG DCT downscaling, LOD pyramid generation
 - [x] Pan, zoom, rubber-band selection, file drag-and-drop (X11 / Windows / macOS), paste from clipboard
+- [x] Drag a web image or encoded image from another application onto the canvas on Wayland.
 - [x] Native Wayland file drag-and-drop (TD-09; native protocol tests and Dolphin two-file drop validated)
+- [x] Pick images from a local ZIP by thumbnail or range and embed them as ordinary images.
 - [x] Accept local ZIP-entry drops from KDE viewers on Wayland through background image import (native Gwenview validation pending).
 - [x] Benchmark boards and measurement harness
 - [x] UI skeleton on egui: custom theme, color tokens, transition animations
@@ -331,6 +333,33 @@ Open:
 - [ ] Slideshow (incl. random order), embedded ICC profiles
 - [ ] All parity- and Milanote-checklist items tagged M4 (presentation mode, note formatting and markdown shortcuts, sketch card, drawing shortcuts, GIF frame tools, drawing details, locked groups, hierarchy tools, note parenting and links)
 
+**Finding and comparing references**
+
+Implemented below, pending native qualification on desktop. Check large boards, shortcut presets, hold and release across focus changes, and reopening local tags and named views. Comparison uses original previews up to 2048 px. Tags and bookmarks are local to the board path.
+
+- [ ] Qualify whole-board previews in Library and for saved `.moth` files on Windows Explorer first, then KDE Dolphin and macOS Finder. Check old boards, changed layouts, large boards and uninstall.
+- [ ] Find on board (Ctrl/⌘+F) searches filenames, note text, captions, labels and link titles. Jump to a result on the canvas. Add thumbnails to Layers so unnamed images are easy to tell apart.
+- [ ] Tag images from the selection bar and filter board results by tag, color mark or star.
+- [ ] View › Bookmarks saves named camera positions with zoom and thumbnail previews. Offer rebindable shortcuts to save (Ctrl/⌘+1…9) and recall (1…9) a view.
+- [ ] Selection bar › Compare shows two images at equal display size with synchronized pan and zoom, a swipe divider or an adjustable-opacity overlay. Support swapping and point alignment. Exit restores the previous view and leaves the board layout intact.
+- [ ] View › Back and Forward revisits recently viewed references and camera positions.
+- [ ] Hold the View › Quick preview shortcut over an image to enlarge it temporarily. Release to return to the exact previous view.
+
+**Working alongside a drawing app**
+
+- [ ] Settings › Canvas lets users dock the selection bar at the top and hide rarely used buttons. Float it over free space when possible and let users dismiss it without clearing the selection.
+- [ ] View › Clean view hides selection outlines, dimensions and routine notifications. Offer an edit lock that prevents accidental moves and resizes while keeping navigation available.
+- [ ] Window › New view opens another region of the same board with independent pan and zoom. Restore window placement and each view after restart.
+- [ ] Drawing session › Practice history shows time spent drawing and the references practiced across sessions.
+
+**Organizing references**
+
+- [ ] Library › Smart collections automatically groups images by saved rules for tags, dominant colors and other image properties.
+- [ ] Library › Find similar images shows likely visual duplicates side by side for review, including copies at different resolutions.
+- [ ] Board › Watched folders automatically imports new images from folders the user chooses for that board.
+- [ ] Library › Favorites gathers individual references starred across boards and links back to each original item.
+- [ ] Library › New from template offers character, environment and moodboard layouts. Let users save a board as a reusable template and start an independent copy.
+
 <details>
 <summary>Done</summary>
 
@@ -373,12 +402,12 @@ A first slice shipped early ([decision 0004](docs/decisions/0004-reference-works
   - [x] Home button beside the MothRef menu opens the library while keeping board tabs open
 - [ ] Start screen: card grid with board previews; folders with a color; tags; search; pinning — grid, previews, tags, search, pins and folder colors exist; a fan of previews per folder open
 - [x] Folders made in the app group boards by path; the files stay where they are; one level; a board can be in several; boards whose file moved are marked and can be found again ([decision 0022](docs/decisions/0022-library-folders.md), replacing "stacks are real folders on disk"); "smart collections" are saved tag filters
-- [x] Board preview stored as a rebuildable record (schema 7, kind 4): item count and four 128 px thumbnails written last by every save on the storage worker; the library reads it from the end of the file. A rendered composite of the whole board remains an option for file-manager thumbnails and the note-app sidecar (M12)
+- [x] Board preview stored as a rebuildable record (schema 7, kind 4): item count and a single 256 px whole-board preview written last by the storage worker. Library renders legacy boards on demand.
 - [ ] Library sidebar (All boards, Pinned, Stacks and Smart collections exist): All boards, Recent, Pinned, Stacks, Smart collections. No in-app trash: deleting a board moves it straight to the OS trash (maintainer, 2026-10-30); counts next to each entry; an icon per entry (pin for Pinned); folder colors picked from a palette and repeated as a dot on the board cards — all exist except a dedicated Smart collections editor
 - [x] Library view options: sort by last opened, last edited, name, item count or size; grid / list view; tag filter chips above the grid
 - [x] Board cards show item count, last edited time, file size, pinned state and an "unsaved" badge when a recovery journal is pending; the library header shows totals
 - [ ] Library health: boards with missing linked files (with relink), duplicate images across boards by content hash, largest boards
-- [ ] All Milanote-checklist items tagged M5 (templates, search inside boards)
+- [ ] Search across boards and jump to a matching item (extends Find on board from M4)
 
 ### M6 — Milanote-style elements
 
@@ -463,7 +492,6 @@ For art directors who collect references and give feedback on work in progress. 
 
 - [ ] Redline annotations: a drawing layer attached to an image (moves and scales with it), shown or hidden per image and for the whole board
 - [ ] Review status on items: "approved", "needs work", "rejected" as a preset label set (built on item labels from M6), with a filter to show one status
-- [ ] Compare two images: side by side, swipe slider, or onion skin with adjustable opacity; swap and align by a picked point
 - [ ] Client presentation: hide notes, comments, labels and annotations with one switch; a chosen item order for stepping through (extends presentation mode from M4)
 - [ ] Pitch sheet export: a board or a selection to a paginated PDF or a high-resolution PNG with a title, optional captions and optional notes
 
@@ -553,7 +581,7 @@ An isolated Linux prototype with Hayro 0.9.0 rendered all 82 pages of [David Rev
 
 - Link to files on disk instead of embedding them (moved out of M5 on 2026-11-06: the maintainer is not sure it is needed). A board must still open everywhere: if it returns, it needs embedded previews, a "file not found" placeholder with bulk relink, "Embed into the board" and "Save a copy for sharing", and stays off by default, for plain files only (never ZIP members, pastes or URLs).
 - [ ] **2.0 candidate only:** 3D model reference items; scope, formats, interaction and resource budgets remain open. Do not start before 1.0.
-- File manager thumbnails for `.moth` and `.bee` (BeeRef #152): Windows `IThumbnailProvider`, freedesktop thumbnailer, macOS Quick Look extension. Moved out of M5 on 2026-11-08 (not needed for now, maintainer); the schema-7 board preview is what they would show.
+- File manager thumbnails for `.bee` (BeeRef #152). Native `.moth` thumbnails moved to M4.
 - Android port: portability rules are built in from M0 (see [AGENTS.md](AGENTS.md)); no milestone yet. Mobile items are listed in [FEATURES.md](docs/FEATURES.md#mobile-and-tablet-future-android-port).
 - Checks and ideas moved out of M3 on 2026-10-26: [docs/DEFERRED.md](docs/DEFERRED.md).
 

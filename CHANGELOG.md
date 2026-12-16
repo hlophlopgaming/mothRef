@@ -11,6 +11,14 @@
 > shortcuts that point to the old filename. Older updaters can still use the
 > identical copy published under the old name. ARM64 users need no changes.
 
+- Show Library previews as they become ready and keep the last 64 in memory across visits. Older boards render separately so they no longer hold up the catalog.
+- Reuse the whole-board preview on save and autosave when the visible content and layout are unchanged.
+- See the entire board in Library cards and `.moth` thumbnails in Windows Explorer, KDE Dolphin and macOS Finder. Save older boards once to embed their preview for file managers.
+- Find references with Ctrl/⌘+F, filter by image tags and marks, and see thumbnails in Layers. The native CLI adds `find` and `tag`.
+- Save nine named views per board, step through camera history and hold Q over a reference to preview it. Tags and bookmarks are local to the board path on this device.
+- Select two images to compare their originals side by side, with a swipe divider or as an overlay. Pan and zoom together or pick matching points to align them.
+- Choose images from a ZIP by thumbnail or range and add them to the board without unpacking it. The CLI supports `import-zip`.
+- On Wayland, drag an image from a browser or another app onto the board. MothRef accepts image data, HTML images and direct HTTP(S) image links.
 - Show a timed drawing session beside a blank Krita canvas in both READMEs.
 - Cancel opening a saved MothRef board from the loading notice, the tab or the window. Closing a clean board during loading no longer asks you to save it.
 - Lower the Linux x86_64 AppImage requirement from glibc 2.39 to 2.35 for Ubuntu 22.04 compatibility.

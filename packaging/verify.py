@@ -28,11 +28,13 @@ def verify(directory):
     for platform in ("linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64"):
         with tarfile.open(directory / f"mothref-{platform}.tar.gz") as archive:
             entries = set(archive.getnames())
+            helpers = (["MothRef.app/Contents/PlugIns/MothThumbnail.appex/Contents/MacOS/MothThumbnail"]
+                       if platform.startswith("macos") else ["moth-thumb", "org.mothref.MothRef.thumbnailer"])
             binary = "MothRef.app/Contents/MacOS/mothref" if platform.startswith("macos") else "mothref"
-            if not {binary, "LICENSE", "THIRD_PARTY.md"} <= entries:
+            if not {binary, *helpers, "LICENSE", "THIRD_PARTY.md"} <= entries:
                 raise ValueError(f"Missing executable or notices in {platform}")
     with zipfile.ZipFile(directory / "mothref-windows-x86_64.zip") as archive:
-        if not {"mothref.exe", "LICENSE", "THIRD_PARTY.md"} <= set(archive.namelist()):
+        if not {"mothref.exe", "moth_thumb.dll", "thumbnails.ps1", "LICENSE", "THIRD_PARTY.md"} <= set(archive.namelist()):
             raise ValueError("Missing Windows executable or notices")
         if "mothref.install" in archive.namelist():
             raise ValueError("Windows portable ZIP contains the setup marker")

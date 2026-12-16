@@ -617,7 +617,7 @@ fn selection(
     }
 }
 
-fn hit_at<'a>(
+pub(super) fn hit_at<'a>(
     board: &'a super::document::Document,
     view: &View,
     pos: egui::Pos2,

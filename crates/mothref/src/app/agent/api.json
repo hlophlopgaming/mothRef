@@ -15,6 +15,14 @@
     "description": "Inspect z-sorted items, frame/rotated bounds and centers, global board bounds, coordinate conventions, blobs and recovery state.",
     "parameters": "offset?=0, limit?=1000 (maximum 1000)"
   },
+  "find": {
+    "description": "Find board items by text, tag and image mark.",
+    "parameters": "query?, tag?, mark? (star, diamond, yellow, blue, green, none), offset? (1000 items per page)"
+  },
+  "tag": {
+    "description": "Replace local tags on one image in a saved board. Empty tags clear them.",
+    "parameters": "id, tags (comma-separated, maximum 1024 bytes)"
+  },
   "check": {
     "description": "Validate the board through the native reader; recovered tails fail.",
     "parameters": "none"
@@ -22,6 +30,10 @@
   "add": {
     "description": "Add a local image or explicitly download an HTTP(S) image.",
     "parameters": "path OR url, at?=[x,y]; omitted at places right of board bounds with a 24-unit gap. Explicit URLs use native bounded HTTP/TLS download. group_origin?=false groups this image with its source folder. The item keeps its source (absolute path or URL) in `source`."
+  },
+  "import-zip": {
+    "description": "Import selected ZIP entries as ordinary embedded images in path order.",
+    "parameters": "path, images?=* (1-based ranges, e.g. 1-3,7; * means every image)"
   },
   "import-pdf": {
     "description": "Import PDF pages as separate references with one stored original and one undo step.",

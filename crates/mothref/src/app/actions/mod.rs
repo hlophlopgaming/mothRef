@@ -26,6 +26,7 @@ pub(super) enum Area {
     Application,
     Window,
     View,
+    References,
     Edit,
     Composition,
     Group,
@@ -46,10 +47,17 @@ pub(super) fn area(action: Action) -> Area {
         Palette | Shortcuts | BindingSettings | Settings | New | Open | Images | Save | Library
         | CloseTab | NextTab | CloseWindow | ClearDiskCache | ShellIntegration | OpenBackup
         | UpdateDownload | UpdateInstall | UpdateLater | UpdateSkip | UpdateWhatsNew
-        | UpdateShowOffer | PdfFiles | PdfAdd | PdfCancel | PdfAll | PdfNone => Area::Application,
+        | UpdateShowOffer | ZipFiles | PdfFiles | PdfAdd | PdfCancel | PdfAll | PdfNone => {
+            Area::Application
+        }
         WindowBar | Overlay | Pin | ClickThrough | OverlaySelection | Bottom | LockWindow
         | ResizeSelection | ResizeAll | OpacityUp | OpacityDown | MoveWindow | Fullscreen
         | Minimize | Maximize => Area::Window,
+        FindBoard | ImageTags | Bookmarks | Compare | HistoryBack | HistoryForward
+        | QuickPreview | ApplyTags | CloseReferences | SwapImages | PickPoints | ResetCompare
+        | SaveView1 | SaveView2 | SaveView3 | SaveView4 | SaveView5 | SaveView6 | SaveView7
+        | SaveView8 | SaveView9 | RecallView1 | RecallView2 | RecallView3 | RecallView4
+        | RecallView5 | RecallView6 | RecallView7 | RecallView8 | RecallView9 => Area::References,
         Select | Deselect | SelectAll | Fit | Focus | Previous | Next | ZoomIn | ZoomOut
         | ZoomReset | PanLeft | PanRight | PanUp | PanDown | ResetCamera | ToggleView | Lock
         | Grayscale | Layers | ToggleGrid | ToggleSnapGrid | ToggleSnapPoints | DrawPen
@@ -113,13 +121,18 @@ pub(super) fn gate(action: Action) -> Gate {
         | NoteClearFormatting | SaveNoteDraft | CancelNoteDraft | PdfAdd | PdfCancel | PdfAll
         | PdfNone | UpdateDownload | UpdateInstall | UpdateLater | UpdateSkip | UpdateWhatsNew
         | UpdateShowOffer => Gate::None,
+        FindBoard | ImageTags | Bookmarks | Compare | HistoryBack | HistoryForward
+        | QuickPreview | ApplyTags | CloseReferences | SwapImages | PickPoints | ResetCompare
+        | SaveView1 | SaveView2 | SaveView3 | SaveView4 | SaveView5 | SaveView6 | SaveView7
+        | SaveView8 | SaveView9 | RecallView1 | RecallView2 | RecallView3 | RecallView4
+        | RecallView5 | RecallView6 | RecallView7 | RecallView8 | RecallView9 => Gate::Board,
         Layers | DrawingSession | ClickThrough => Gate::NoSession,
         GifPlay | GifPrevious | GifNext | GifLoop | GifCopy | GifAdd => Gate::Board,
         Palette | BindingSettings | Shortcuts | Settings | CloseWindow | New | Open | Images
         | Library | CloseTab | NextTab | Overlay | Minimize | Maximize | Fullscreen | WindowBar
         | OpenBackup | ShellIntegration | ClearDiskCache | MoveWindow | LockWindow
         | OverlaySelection | ResizeSelection | ResizeAll | OpacityUp | OpacityDown | Pin
-        | Bottom | PdfFiles => Gate::NotEditing,
+        | Bottom | ZipFiles | PdfFiles => Gate::NotEditing,
         PanLeft | PanRight | PanUp | PanDown | Fit | Focus | Previous | Next | ZoomIn | ZoomOut
         | ZoomReset | ResetCamera | Select | ToggleView | Deselect | SelectAll | Lock
         | Grayscale | Save | ExportScene | ExportSelection | ExportEditedImage
@@ -187,6 +200,7 @@ impl App {
                 Area::Application => self.application_enabled(action),
                 Area::Window => self.window_enabled(action),
                 Area::View => self.view_enabled(action),
+                Area::References => self.reference_enabled(action),
                 Area::Edit => self.edit_enabled(action),
                 Area::Composition => self.composition_enabled(action),
                 Area::Group => self.group_enabled(action),
@@ -206,6 +220,10 @@ impl App {
             Area::Application => self.run_application(action, event_loop),
             Area::Window => self.run_window(action, event_loop),
             Area::View => self.run_view(action, event_loop),
+            Area::References => {
+                self.reference_action(action);
+                None
+            }
             Area::Edit => self.run_edit(action, event_loop),
             Area::Composition => self.run_composition(action),
             Area::Group => self.run_group(action, event_loop),

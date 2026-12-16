@@ -10,8 +10,28 @@ use std::{
     },
 };
 
+pub(super) fn zip_images(path: &Path) -> std::io::Result<(moth_platform::ZipImages, Vec<String>)> {
+    let (archive, mut names) = moth_platform::ZipImages::open(path)?;
+    names.sort_by(|a, b| arrange::natural(a, b));
+    Ok((archive, names))
+}
+
+pub(super) enum Selection {
+    Pdf(Original),
+    Zip(PathBuf, Arc<Vec<String>>),
+}
+
+impl Selection {
+    fn len(&self) -> usize {
+        match self {
+            Self::Pdf(original) => original.pages.len(),
+            Self::Zip(_, names) => names.len(),
+        }
+    }
+}
+
 enum Preview {
-    Opened(Original),
+    Opened(Selection),
     Page(usize, moth_io::Mip),
     Unavailable(usize),
     Failed,
@@ -26,7 +46,8 @@ pub(super) enum Answer {
 
 pub(super) struct Picker {
     pub board: Uuid,
-    pub original: Option<Original>,
+    pub original: Option<Selection>,
+    zip: bool,
     name: String,
     input: crossbeam_channel::Sender<Vec<usize>>,
     previews: crossbeam_channel::Receiver<Preview>,
@@ -48,6 +69,9 @@ impl Picker {
         board: Uuid,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> std::io::Result<Self> {
+        let zip = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
         let name = path
             .file_name()
             .unwrap_or_default()
@@ -58,37 +82,53 @@ impl Picker {
         let cancel = Arc::new(AtomicBool::new(false));
         let cancelled = cancel.clone();
         std::thread::Builder::new()
-            .name("pdf-page-picker".into())
+            .name("import-picker".into())
             .spawn(move || {
                 let send_preview = |message| {
                     let result = send.send(message);
                     wake();
                     result.is_ok()
                 };
-                let Ok((original, mut document)) =
-                    Original::open_cancellable(&path, Some(cancelled))
-                else {
-                    send_preview(Preview::Failed);
-                    return;
-                };
-                if !send_preview(Preview::Opened(original)) {
-                    return;
-                }
-                while let Ok(indices) = requests.recv() {
-                    for index in indices {
-                        let preview = match document.render(index as u32, 192) {
-                            Ok(bitmap) => Preview::Page(index, bitmap),
-                            Err(_) => Preview::Unavailable(index),
-                        };
-                        if !send_preview(preview) {
-                            return;
+                let run = |source, render: &mut dyn FnMut(usize) -> Option<moth_io::Mip>| {
+                    if !send_preview(Preview::Opened(source)) {
+                        return;
+                    }
+                    while let Ok(indices) = requests.recv() {
+                        for index in indices {
+                            let preview = match render(index) {
+                                Some(bitmap) => Preview::Page(index, bitmap),
+                                None => Preview::Unavailable(index),
+                            };
+                            if !send_preview(preview) {
+                                return;
+                            }
                         }
                     }
+                };
+                if zip {
+                    let Ok((mut archive, names)) = zip_images(&path) else {
+                        send_preview(Preview::Failed);
+                        return;
+                    };
+                    let names = Arc::new(names);
+                    run(Selection::Zip(path, names.clone()), &mut |index| {
+                        let bytes = archive.read(names.get(index)?).ok()?;
+                        moth_io::decode(&bytes, 192).ok()?.mips.into_iter().next()
+                    });
+                } else if let Ok((original, mut document)) =
+                    Original::open_cancellable(&path, Some(cancelled))
+                {
+                    run(Selection::Pdf(original), &mut |index| {
+                        document.render(index as u32, 192).ok()
+                    });
+                } else {
+                    send_preview(Preview::Failed);
                 }
             })?;
         Ok(Self {
             board,
             original: None,
+            zip,
             name,
             input,
             previews,
@@ -114,10 +154,7 @@ impl Picker {
     }
 
     pub(super) fn select_all(&mut self, all: bool) {
-        let count = self
-            .original
-            .as_ref()
-            .map_or(0, |source| source.pages.len());
+        let count = self.original.as_ref().map_or(0, Selection::len);
         self.selection = if all {
             (0..count).collect()
         } else {
@@ -153,9 +190,6 @@ impl Picker {
                 Preview::Opened(original) => self.original = Some(original),
                 Preview::Page(index, bitmap) => {
                     self.requested.remove(&index);
-                    if self.thumbnails.len() >= 96 {
-                        continue;
-                    }
                     if let std::collections::hash_map::Entry::Vacant(slot) =
                         self.thumbnails.entry(index)
                     {
@@ -164,7 +198,7 @@ impl Picker {
                             &bitmap.bytes,
                         );
                         slot.insert(ctx.load_texture(
-                            format!("PDF page {index}"),
+                            format!("Import preview {index}"),
                             image,
                             egui::TextureOptions::LINEAR,
                         ));
@@ -184,11 +218,22 @@ impl Picker {
         let modal = moth_ui::theme::dialog(ctx, egui::Id::unique("pdf-page-picker"));
         let dialog = modal.show(ctx, |ui| {
             ui.set_width((cell * 5.0).min(ctx.content_rect().width() * 0.9));
-            moth_ui::icons::dialog_title(ui, text(Text::ImportPdf));
+            moth_ui::icons::dialog_title(
+                ui,
+                text(if self.zip {
+                    Text::ImportZip
+                } else {
+                    Text::ImportPdf
+                }),
+            );
             ui.label(&self.name);
             if self.failed {
-                ui.label(text(Text::PdfOpenFailed));
-            } else if let Some(count) = self.original.as_ref().map(|source| source.pages.len()) {
+                ui.label(text(if self.zip {
+                    Text::ZipOpenFailed
+                } else {
+                    Text::PdfOpenFailed
+                }));
+            } else if let Some(count) = self.original.as_ref().map(Selection::len) {
                 ui.horizontal_wrapped(|ui| {
                     if ui.button(text(Text::SelectAll)).clicked() {
                         answer = Some(Answer::All);
@@ -200,7 +245,11 @@ impl Picker {
                 });
                 if ui
                     .add(
-                        egui::TextEdit::singleline(&mut self.range).hint_text(text(Text::PdfRange)),
+                        egui::TextEdit::singleline(&mut self.range).hint_text(text(if self.zip {
+                            Text::ZipRange
+                        } else {
+                            Text::PdfRange
+                        })),
                     )
                     .changed()
                 {
@@ -216,12 +265,16 @@ impl Picker {
                     }
                 }
                 if self.invalid {
-                    ui.label(text(Text::PdfRangeInvalid));
+                    ui.label(text(if self.zip {
+                        Text::ZipRangeInvalid
+                    } else {
+                        Text::PdfRangeInvalid
+                    }));
                 }
                 let columns = ((ui.available_width() / cell) as usize).max(1);
                 let mut visible = Vec::new();
                 egui::ScrollArea::vertical()
-                    .max_height(ctx.content_rect().height() * 0.55)
+                    .max_height((ctx.content_rect().height() * 0.55).min(cell * 16.0))
                     .show_rows(ui, cell, count.div_ceil(columns), |ui, rows| {
                         for row in rows {
                             ui.horizontal(|ui| {
@@ -242,14 +295,14 @@ impl Picker {
                                             ui.allocate_space(egui::vec2(cell * 0.75, cell * 0.69));
                                             false
                                         };
-                                        if ui
-                                            .selectable_label(
-                                                self.selection.contains(&index),
-                                                (index + 1).to_string(),
-                                            )
-                                            .clicked()
-                                            || clicked
-                                        {
+                                        let label = ui.selectable_label(
+                                            self.selection.contains(&index),
+                                            (index + 1).to_string(),
+                                        );
+                                        if let Some(Selection::Zip(_, names)) = &self.original {
+                                            label.clone().on_hover_text(&names[index]);
+                                        }
+                                        if label.clicked() || clicked {
                                             if ui.input(|input| input.modifiers.shift)
                                                 && let Some(anchor) = self.anchor
                                             {
@@ -266,17 +319,7 @@ impl Picker {
                             });
                         }
                     });
-                // Keep the budget but not only the visible pages: scrolling back
-                // shows the already rendered thumbnail instead of asking the
-                // worker to rasterize the page again.
-                while self.thumbnails.len() > 96 {
-                    let Some(oldest) = self.order.pop_front() else {
-                        break;
-                    };
-                    if visible.contains(&oldest) {
-                        self.order.push_back(oldest);
-                        break;
-                    }
+                for oldest in evict_previews(&mut self.order, &visible) {
                     self.thumbnails.remove(&oldest);
                 }
                 let missing = visible
@@ -296,7 +339,14 @@ impl Picker {
             }
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(self.can_add(), egui::Button::new(text(Text::PdfAddPages)))
+                    .add_enabled(
+                        self.can_add(),
+                        egui::Button::new(text(if self.zip {
+                            Text::ZipAddImages
+                        } else {
+                            Text::PdfAddPages
+                        })),
+                    )
                     .clicked()
                 {
                     answer = Some(Answer::Add);
@@ -308,6 +358,19 @@ impl Picker {
         });
         answer.or_else(|| dialog.should_close().then_some(Answer::Cancel))
     }
+}
+
+fn evict_previews<'a>(
+    order: &'a mut VecDeque<usize>,
+    visible: &[usize],
+) -> impl Iterator<Item = usize> + 'a {
+    for index in visible {
+        if let Some(position) = order.iter().position(|key| key == index) {
+            order.remove(position);
+            order.push_back(*index);
+        }
+    }
+    order.drain(..order.len().saturating_sub(96))
 }
 
 impl Drop for Picker {
@@ -430,6 +493,14 @@ pub(super) fn pages(range: &str, count: usize) -> Option<Vec<usize>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scrolling_past_the_preview_budget_keeps_visible_images() {
+        let mut order = (0..100).collect();
+        let removed: Vec<_> = super::evict_previews(&mut order, &[0, 98, 99]).collect();
+        assert_eq!(removed, [1, 2, 3, 4]);
+        assert_eq!(order.len(), 96);
+    }
+
     #[test]
     fn pdf_range_is_one_based_sorted_unique_and_bounded() {
         assert_eq!(super::pages(" 4, 1-3, 2 ", 4), Some(vec![0, 1, 2, 3]));

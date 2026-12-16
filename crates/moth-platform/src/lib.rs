@@ -35,6 +35,9 @@ pub mod shortcuts;
 /// Short sound cues for drawing sessions.
 pub mod sound;
 mod source;
+pub use source::ZipImages;
+/// File types offered by the image and ZIP pickers.
+pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"];
 /// Desktop release discovery and installation.
 pub mod update;
 mod viewer;
@@ -704,6 +707,8 @@ pub(crate) fn wayland(window: &winit::window::Window) -> bool {
 pub enum ClipboardRequest {
     /// Capture the clipboard on the worker.
     Paste,
+    /// Stage a native drop at its original board position.
+    DropImage(input::DroppedImage, [f32; 2]),
     /// Settings › Adding › Reduce large images: add a smaller copy of this file when
     /// its longer side exceeds the limit, else add the file itself.
     Reduce(PathBuf, u32),
@@ -718,6 +723,8 @@ pub enum ClipboardCompletion {
     Pasted(Result<(Handle, moth_io::Decoded), PlatformError>),
     /// A staged still and its drop point, retained across the asynchronous decode.
     GifFrame(Result<(Handle, moth_io::Decoded), PlatformError>, [f32; 2]),
+    /// An external image staged at its release point. Failures use the paste error path.
+    Dropped((Handle, moth_io::Decoded), [f32; 2]),
     /// Native file lists use the same bounded import path as dropped files.
     Files(Vec<PathBuf>),
     /// A reduced copy of an added file, staged like a pasted image.
@@ -847,6 +854,17 @@ impl ClipboardWorker {
                         continue;
                     }
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        if let ClipboardRequest::DropImage(image, point) = request {
+                            let result = match image {
+                                input::DroppedImage::Bytes(bytes) => {
+                                    storage.stage_labelled(&bytes, None, None)
+                                }
+                                input::DroppedImage::Url(url) => {
+                                    clipboard_web::import(&storage, &url)
+                                }
+                            };
+                            return Ok(ClipboardCompletion::Dropped(result?, point));
+                        }
                         let mut clipboard = arboard::Clipboard::new()?;
                         if let Ok(paths) = clipboard.get().file_list()
                             && !paths.is_empty()

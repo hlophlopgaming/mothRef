@@ -5,7 +5,7 @@ use crate::app::{arrange, groups};
 use moth_scene::{FractionalIndex, ImageMark, Sampling, Uuid};
 use std::collections::HashSet;
 
-fn all_pdf_pages() -> String {
+fn all_entries() -> String {
     "*".to_owned()
 }
 
@@ -49,6 +49,27 @@ pub(super) enum Operation {
         #[arg(long, default_value_t = 1000)]
         limit: usize,
     },
+    #[command(about = "Find board items by text, tag and image mark")]
+    Find {
+        #[serde(default)]
+        #[arg(long, default_value = "")]
+        query: String,
+        #[serde(default)]
+        #[arg(long, default_value = "")]
+        tag: String,
+        #[arg(long)]
+        mark: Option<String>,
+        #[serde(default)]
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+    },
+    #[command(about = "Replace local tags on an image in a saved board")]
+    Tag {
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        tags: String,
+    },
     #[command(about = "Validate the board through the native reader; recovered tails fail.")]
     Check,
     #[command(about = "Add a local image or explicitly download an HTTP(S) image.")]
@@ -63,11 +84,18 @@ pub(super) enum Operation {
         #[arg(long, value_parser = super::cli::pair, allow_hyphen_values = true)]
         at: Option<[f32; 2]>,
     },
+    #[command(about = "Add images from a ZIP in path order, optionally by one-based range.")]
+    ImportZip {
+        path: PathBuf,
+        #[arg(long, default_value = "*")]
+        #[serde(default = "all_entries")]
+        images: String,
+    },
     #[command(about = "Add selected PDF pages as separate references, keeping the original PDF.")]
     ImportPdf {
         path: PathBuf,
         #[arg(long, default_value = "*")]
-        #[serde(default = "all_pdf_pages")]
+        #[serde(default = "all_entries")]
         pages: String,
     },
     #[command(about = "Add a formatted text note sized to its content.")]
@@ -400,6 +428,7 @@ impl Operation {
             | PreviewLatest { .. }
             | Sample { .. }
             | Open { .. }
+            | Find { .. }
             | Info { .. }
             | Check
             | Export { .. }
@@ -407,8 +436,10 @@ impl Operation {
             | PixelInfo { .. } => false,
             GifFrame { path, .. } => path.is_none(),
             Create { .. }
+            | Tag { .. }
             | Save { .. }
             | Add { .. }
+            | ImportZip { .. }
             | ImportPdf { .. }
             | Gamut { .. }
             | Note { .. }
@@ -594,6 +625,63 @@ impl Session {
                 Ok(result)
             }
             Info { offset, limit } => Ok(self.info(offset, limit)),
+            Find {
+                query,
+                tag,
+                mark,
+                offset,
+            } => {
+                let data = match &self.path {
+                    Some(path) if path.try_exists()? => {
+                        moth_platform::library::references::References::load(&self.storage, path)?
+                    }
+                    _ => Default::default(),
+                };
+                let mark = mark
+                    .map(|name| {
+                        ImageMark::ALL
+                            .into_iter()
+                            .find(|m| m.name() == name)
+                            .context("unknown image mark")
+                    })
+                    .transpose()?;
+                let q = query.trim().to_lowercase();
+                let tag = tag.trim().to_lowercase();
+                let mut hits: Vec<_> = self
+                    .scene
+                    .items()
+                    .filter(|item| crate::app::references::matches(item, &data, &q, &tag, mark))
+                    .collect();
+                hits.sort_by_key(|i| i.id);
+                Ok(
+                    json!({"total":hits.len(),"items":hits.into_iter().skip(offset).take(1000).map(|i|json!({"id":i.id.to_string(),"name":i.name,"tags":data.tags.get(&i.id.to_string()),"bounds":rect_json(moth_scene::footprint(i))})).collect::<Vec<_>>()}),
+                )
+            }
+            Tag { id: identity, tags } => {
+                let path = self
+                    .path
+                    .as_ref()
+                    .context("save the board before tagging")?;
+                let item = self
+                    .scene
+                    .get(id(&identity)?)
+                    .context("item does not exist")?;
+                ensure!(item.blob().is_some(), "select an image");
+                let mut data =
+                    moth_platform::library::references::References::load(&self.storage, path)?;
+                let tags = crate::app::references::clean_tags(&tags);
+                ensure!(tags.len() <= 1024, "tags exceed 1024 bytes");
+                let key = item.id.to_string();
+                if tags.is_empty() {
+                    data.tags.remove(&key);
+                } else {
+                    data.tags.insert(key.clone(), tags.clone());
+                }
+                if !dry_run {
+                    data.save(&self.storage, path)?;
+                }
+                Ok(json!({"id":key,"tags":tags}))
+            }
             Check => {
                 // Opening verifies chunks and original hashes through the native storage path.
                 ensure!(
@@ -659,6 +747,34 @@ impl Session {
                 Ok(
                     json!({"id":identity.to_string(),"item":self.scene.get(identity).map(item_json)}),
                 )
+            }
+            ImportZip { path, images } => {
+                let path = std::path::absolute(path)?;
+                let (mut archive, names) = crate::app::pdf::zip_images(&path)?;
+                let selected = crate::app::pdf::pages(&images, names.len())
+                    .context("invalid ZIP image range")?;
+                let [mut x, y] = self.next_anchor();
+                let mut z = self.top();
+                let mut batch = Vec::with_capacity(selected.len());
+                for index in selected {
+                    let name = &names[index];
+                    let bytes = archive.read(name)?;
+                    let [width, height] = moth_io::tiles::dimensions(&bytes)?;
+                    let mut item = Item::image(
+                        moth_io::content_hash(&bytes),
+                        rect([x, y, width as f32, height as f32])?,
+                        z.as_ref(),
+                    );
+                    let handle = self.storage.register_zip(path.clone(), name.clone())?;
+                    item.name = self.storage.source_name(handle);
+                    item.source = self.storage.source_of(handle);
+                    x += item.rect.width + PLACEMENT_GAP;
+                    z = Some(item.z.clone());
+                    batch.push((Command::Insert(item), Some(handle)));
+                }
+                let count = batch.len();
+                self.request(Request::ApplyBatch(batch))?;
+                Ok(json!({"imported_images": count}))
             }
             ImportPdf { path, pages } => {
                 let (original, _) = crate::app::pdf::Original::open(&path)?;

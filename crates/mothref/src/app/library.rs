@@ -11,7 +11,7 @@ use moth_platform::library::{Request, Update};
 use moth_ui::library::{Card, Folder, View};
 
 /// Cards that keep their preview textures; scrolling further gives the oldest back
-/// (about 16 MiB of 128-pixel previews).
+/// (about 16 MiB of 256-pixel previews).
 pub(super) const MAX_PREVIEW_CARDS: usize = 64;
 
 /// What the workspace knows about boards, for building cards.
@@ -65,8 +65,7 @@ impl LibraryScreen {
     pub(super) fn parts(&mut self) -> (&mut moth_ui::library::Library, &[Card], &[Folder]) {
         (&mut self.catalog, &self.cards, &self.folders)
     }
-    /// Leaving the screen gives every preview texture back; the next visit asks the
-    /// worker again.
+    /// Release GPU textures. The worker keeps recent CPU pixels across visits.
     pub(super) fn hide(&mut self) {
         self.cards.clear();
         self.preview_order.clear();
@@ -76,7 +75,7 @@ impl LibraryScreen {
     pub(super) fn send(&self, request: Request) -> bool {
         self.worker.requests.try_send(request).is_ok()
     }
-    /// Asks for the previews of the cards on screen, marking them as loading.
+    /// Asks for the previews of the cards on screen, marking the requests.
     pub(super) fn request_previews(&mut self, paths: Vec<PathBuf>) {
         let paths: Vec<_> = paths
             .into_iter()
@@ -86,7 +85,7 @@ impl LibraryScreen {
         if self.send(Request::Previews(paths.clone())) {
             for card in &mut self.cards {
                 if paths.contains(&card.path) {
-                    card.loading = true;
+                    card.preview_requested = true;
                 }
             }
         }
@@ -221,15 +220,23 @@ impl LibraryScreen {
                     None => self.cards.push(card(entry, None, boards)),
                 }
             }
-            Update::Previews(path, mips) => {
+            Update::PreviewChanged(path) => {
+                if let Some(card) = self
+                    .cards
+                    .iter_mut()
+                    .find(|c| c.path == path && c.previews.is_empty())
+                {
+                    card.preview_requested = false;
+                }
+            }
+            Update::Previews(path, mip) => {
                 let card = self.cards.iter_mut().find(|c| c.path == path)?;
-                card.loading = false;
-                card.previews = mips
+                card.preview_requested = true;
+                card.previews = mip
                     .into_iter()
-                    .enumerate()
-                    .map(|(i, mip)| {
+                    .map(|mip| {
                         textures.load_texture(
-                            format!("library-{}-{i}", path.display()),
+                            format!("library-{}", path.display()),
                             egui::ColorImage::from_rgba_unmultiplied(
                                 [mip.width as usize, mip.height as usize],
                                 &mip.bytes,
@@ -246,6 +253,7 @@ impl LibraryScreen {
                         && let Some(card) = self.cards.iter_mut().find(|c| c.path == oldest)
                     {
                         card.previews.clear();
+                        card.preview_requested = false;
                     }
                 }
             }
@@ -264,9 +272,14 @@ fn card(entry: moth_platform::library::Entry, previous: Option<Card>, boards: &B
         .and_then(|n| n.to_str())
         .unwrap_or(moth_ui::text(moth_ui::Text::Untitled))
         .to_owned();
-    let (previews, loading) = match previous {
-        Some(card) if card.modified == entry.modified && !entry.missing => {
-            (card.previews, card.loading)
+    let (previews, preview_requested) = match previous {
+        Some(card)
+            if card.modified == entry.modified
+                && card.bytes == entry.bytes
+                && !card.missing
+                && !entry.missing =>
+        {
+            (card.previews, card.preview_requested)
         }
         _ => (Vec::new(), false),
     };
@@ -280,7 +293,7 @@ fn card(entry: moth_platform::library::Entry, previous: Option<Card>, boards: &B
         backup_available: entry.backup_available,
         backups: entry.meta.backups,
         known: entry.count.is_some(),
-        loading,
+        preview_requested,
         count: entry.count.unwrap_or(0),
         bytes: entry.bytes,
         modified: entry.modified,
@@ -323,11 +336,11 @@ mod tests {
     fn preview(path: &str) -> Update {
         Update::Previews(
             PathBuf::from(path),
-            vec![moth_io::Mip {
+            Some(std::sync::Arc::new(moth_io::Mip {
                 width: 1,
                 height: 1,
                 bytes: vec![255; 4],
-            }],
+            })),
         )
     }
     const BOARDS: Boards<'static> = Boards {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Only an explicit paste reaches this module; HTML never executes or loads a page.
+//! Only explicit imports reach this module; HTML never executes or loads a page.
 use crate::{DesktopStorage, PlatformError};
 use scraper::{Html, Selector};
 use std::{

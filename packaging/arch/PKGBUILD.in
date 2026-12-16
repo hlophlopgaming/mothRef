@@ -23,12 +23,14 @@ prepare() {
 
 build() {
   cd "mothref-@VERSION@"
-  cargo build --frozen --release -p mothref --target x86_64-unknown-linux-gnu
+  cargo build --frozen --release -p mothref -p moth-thumb --target x86_64-unknown-linux-gnu
 }
 
 package() {
   cd "mothref-@VERSION@"
   install -Dm755 target/x86_64-unknown-linux-gnu/release/mothref "$pkgdir/usr/bin/mothref"
+  install -Dm755 target/x86_64-unknown-linux-gnu/release/moth-thumb "$pkgdir/usr/bin/moth-thumb"
+  install -Dm644 packaging/linux/org.mothref.MothRef.thumbnailer "$pkgdir/usr/share/thumbnailers/org.mothref.MothRef.thumbnailer"
   install -Dm644 packaging/linux/org.mothref.MothRef.desktop "$pkgdir/usr/share/applications/org.mothref.MothRef.desktop"
   install -Dm644 packaging/linux/org.mothref.MothRef.xml "$pkgdir/usr/share/mime/packages/org.mothref.MothRef.xml"
   install -Dm644 docs/assets/icon/mothref-icon-512.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/org.mothref.MothRef.png"

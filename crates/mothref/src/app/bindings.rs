@@ -26,6 +26,7 @@ actions! {
     OpenBackup, OpenBackup, "", None;
     Open, Open, "", Some(moth_ui::icons::Icon::Folder);
     Images, InsertImages, "", Some(moth_ui::icons::Icon::ImagePlus);
+    ZipFiles, ImportZip, "", None;
     PdfFiles, ImportPdf, "", None;
     PdfAdd, PdfAddPages, "", None;
     PdfCancel, Cancel, "", None;
@@ -256,6 +257,36 @@ actions! {
     CopyItemLink, CopyItemLink, "", None;
     NoteClearFormatting, NoteClearFormatting, "", None;
 
+    FindBoard, FindBoard, "Cmd+F", None;
+    ImageTags, ImageTags, "", None;
+    Bookmarks, Bookmarks, "", None;
+    Compare, Compare, "", None;
+    HistoryBack, HistoryBack, "Cmd+Alt+ArrowLeft", None;
+    HistoryForward, HistoryForward, "Cmd+Alt+ArrowRight", None;
+    QuickPreview, QuickPreview, "Q", None;
+    ApplyTags, ApplyTags, "", None;
+    CloseReferences, CloseReferences, "", None;
+    SwapImages, SwapImages, "", None;
+    PickPoints, PickPoints, "", None;
+    ResetCompare, ResetCompare, "", None;
+    SaveView1, SaveView1, "Cmd+1", None;
+    SaveView2, SaveView2, "Cmd+2", None;
+    SaveView3, SaveView3, "Cmd+3", None;
+    SaveView4, SaveView4, "Cmd+4", None;
+    SaveView5, SaveView5, "Cmd+5", None;
+    SaveView6, SaveView6, "Cmd+6", None;
+    SaveView7, SaveView7, "Cmd+7", None;
+    SaveView8, SaveView8, "Cmd+8", None;
+    SaveView9, SaveView9, "Cmd+9", None;
+    RecallView1, RecallView1, "1", None;
+    RecallView2, RecallView2, "2", None;
+    RecallView3, RecallView3, "3", None;
+    RecallView4, RecallView4, "4", None;
+    RecallView5, RecallView5, "5", None;
+    RecallView6, RecallView6, "6", None;
+    RecallView7, RecallView7, "7", None;
+    RecallView8, RecallView8, "8", None;
+    RecallView9, RecallView9, "9", None;
 }
 /// Backdrop colors in palette-code order.
 pub(super) const GROUP_COLORS: [Action; moth_scene::GROUP_COLORS as usize] = [
@@ -316,6 +347,12 @@ impl Action {
     pub fn category(self) -> Text {
         use Action::*;
         match self {
+            FindBoard | ImageTags | Bookmarks | Compare | HistoryBack | HistoryForward
+            | QuickPreview | ApplyTags | CloseReferences | SwapImages | PickPoints
+            | ResetCompare | SaveView1 | SaveView2 | SaveView3 | SaveView4 | SaveView5
+            | SaveView6 | SaveView7 | SaveView8 | SaveView9 | RecallView1 | RecallView2
+            | RecallView3 | RecallView4 | RecallView5 | RecallView6 | RecallView7 | RecallView8
+            | RecallView9 => Text::CategoryView,
             MoveDrag | ExtendDrag | ToggleDrag | DuplicateDrag | PanDrag | PanSpaceDrag
             | PanAltDrag | ZoomDrag => Text::CategoryPointer,
             PanLeft | PanRight | PanUp | PanDown | Select | Fit | Focus | Previous | Next
@@ -630,6 +667,16 @@ impl Registry {
             }
             if !candidate.entries.contains(&shortcut) {
                 candidate.entries[edge as usize] = shortcut;
+            }
+        }
+        // Preserve user bindings when an upgrade introduces a new default chord.
+        for (left, right) in candidate.conflicts() {
+            for action in [left, right] {
+                if !values.contains_key(&format!("binding_{}", action.id()))
+                    && super::actions::area(action) == super::actions::Area::References
+                {
+                    candidate.entries[action as usize] = None;
+                }
             }
         }
         if !candidate.conflicts().is_empty() {

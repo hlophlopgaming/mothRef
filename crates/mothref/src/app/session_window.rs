@@ -43,15 +43,32 @@ impl App {
     /// Slides a running session or its summary draws instead of the board: copies of
     /// board items placed in screen points, their clip and the stage color.
     pub(super) fn session_stage(&self) -> Option<(Vec<moth_scene::Item>, egui::Rect, wgpu::Color)> {
-        let state = self
-            .workspace
-            .board
-            .session
-            .as_ref()
-            .filter(|s| s.covers_board())?;
+        let ctx = self.shell.context();
         let scene = &self.workspace.board.scene;
-        let items = state
-            .draws
+        let quick;
+        let (draws, clip) = if let Some(id) = self.workspace.board.refs.quick
+            && !self.workspace.library
+            && !self.workspace.confirm_close
+        {
+            let item = scene.get(id)?;
+            let e = item.rect.rotated_envelope(item.transform.rotation);
+            let size = egui::vec2(e.upper()[0] - e.lower()[0], e.upper()[1] - e.lower()[1]);
+            let room = ctx.content_rect();
+            quick = [(
+                id,
+                egui::Rect::from_center_size(room.center(), size * (room.size() / size).min_elem()),
+            )];
+            (&quick[..], room)
+        } else {
+            let state = self
+                .workspace
+                .board
+                .session
+                .as_ref()
+                .filter(|s| s.covers_board())?;
+            (&state.draws[..], state.clip.unwrap_or(ctx.content_rect()))
+        };
+        let items = draws
             .iter()
             .filter_map(|(id, target)| {
                 let mut item = scene.get(*id)?.clone();
@@ -67,7 +84,6 @@ impl App {
                 item.rect.valid().then_some(item)
             })
             .collect();
-        let ctx = self.shell.context();
         let [r, g, b, _] = moth_ui::tokens(ctx).theater.to_array();
         let color = wgpu::Color {
             r: r as f64 / 255.,
@@ -75,7 +91,7 @@ impl App {
             b: b as f64 / 255.,
             a: 1.,
         };
-        Some((items, state.clip.unwrap_or(ctx.content_rect()), color))
+        Some((items, clip, color))
     }
     /// Plans under "My plans": built-ins, then the user's.
     pub(super) fn session_plans(&self) -> Vec<session_ui::Plan> {

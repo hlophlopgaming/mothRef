@@ -2316,6 +2316,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "png",
  "resvg",
  "ring",
  "rustix 1.1.6",
@@ -2368,6 +2369,16 @@ dependencies = [
  "rstar",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "moth-thumb"
+version = "0.3.0-alpha.7"
+dependencies = [
+ "image",
+ "moth-format",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

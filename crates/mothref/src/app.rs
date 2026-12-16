@@ -33,7 +33,7 @@ pub enum Wake {
 enum Pending {
     Import,
     Paste,
-    GifFrame([f32; 2]),
+    Positioned([f32; 2]),
 }
 /// Inline note editor state; the draft is committed (or discarded) on focus loss.
 struct Editing {
@@ -85,6 +85,7 @@ mod note_edit;
 mod overlay;
 mod panes;
 mod pdf;
+mod references;
 mod resize;
 mod selection;
 mod session;
@@ -464,7 +465,8 @@ impl App {
             && !self.workspace.board.intake.preload_ready
     }
     fn canvas_keys_blocked(&self) -> bool {
-        self.modal.dialog.is_some()
+        self.workspace.board.refs.active()
+            || self.modal.dialog.is_some()
             || self.workspace.board.notices.conversion_prompt
             || self.workspace.confirm_close
             || self.workspace.board.intake.burst.prompt().is_some()
@@ -491,6 +493,7 @@ impl App {
         self.input.native_pressed = None;
         // A recreated device starts with empty video memory.
         self.workspace.board.reset_preload();
+        self.workspace.board.refs.textures.get_mut().clear();
         self.library_screen.hide();
         self.workspace.refresh_library = self.workspace.library;
     }
@@ -500,26 +503,23 @@ impl App {
         self.rebuild_window_surfaces();
         Ok(())
     }
-    fn open_files(&mut self, images: bool, pdf: bool) {
+    fn open_files(&mut self, intent: Intent) {
         if self.workspace.confirm_close || self.window.file_picker.is_some() {
             return;
         }
-        let dialog = rfd::FileDialog::new().set_title(moth_ui::text(if pdf {
-            moth_ui::Text::ImportPdf
-        } else if images {
-            moth_ui::Text::InsertImages
-        } else {
-            moth_ui::Text::Open
-        }));
-        let dialog = if pdf {
-            dialog.add_filter("PDF", &["pdf"])
-        } else if images {
-            dialog.add_filter(
-                moth_ui::text(moth_ui::Text::Images),
-                &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"],
-            )
-        } else {
-            dialog
+        use moth_ui::{Text, text};
+        let dialog = rfd::FileDialog::new();
+        let dialog = match intent {
+            Intent::PdfFiles => dialog
+                .set_title(text(Text::ImportPdf))
+                .add_filter("PDF", &["pdf"]),
+            Intent::ZipFiles => dialog
+                .set_title(text(Text::ImportZip))
+                .add_filter("ZIP", &["zip"]),
+            Intent::Images => dialog
+                .set_title(text(Text::InsertImages))
+                .add_filter(text(Text::Images), moth_platform::IMAGE_EXTENSIONS),
+            _ => dialog.set_title(text(Text::Open)),
         };
         let Some(window) = self.shell.window.clone() else {
             return;
@@ -1266,7 +1266,10 @@ impl App {
         let animate = match intent {
             Intent::Action(action) => {
                 self.run_action(action, event_loop);
-                true
+                !matches!(
+                    action,
+                    bindings::Action::HistoryBack | bindings::Action::HistoryForward
+                )
             }
             Intent::GifSeek(frame) => {
                 self.gif_seek(frame);
@@ -1322,6 +1325,7 @@ impl App {
             | Intent::New
             | Intent::Open
             | Intent::Images
+            | Intent::ZipFiles
             | Intent::PdfFiles
             | Intent::Save
             | Intent::OpenPath(..)
@@ -1410,6 +1414,12 @@ impl App {
                     self.workspace.board.intake.burst.files_received();
                     self.redraw();
                 }
+                NativeEvent::ImageDrop(image, position) => {
+                    let position = position.map(|v| v / self.shell.context().zoom_factor());
+                    let at = self.workspace.board.cursor_point(Some(position), position);
+                    self.workspace
+                        .stage_paste(moth_platform::ClipboardRequest::DropImage(image, at));
+                }
                 NativeEvent::Drop(path) => self.import(path),
                 NativeEvent::ZipDrop { archive, member } => {
                     let change = self
@@ -1454,6 +1464,7 @@ impl App {
             Input::Pointer(p) => p.position,
         });
         if self.workspace.confirm_close
+            || self.workspace.board.refs.active()
             || self.workspace.board.session.is_some()
             || self.workspace.board.notices.conversion_prompt
             || self.workspace.library
@@ -2660,6 +2671,15 @@ impl App {
         {
             ctx.all_styles_mut(|style| style.animation_time = animation_time);
         }
+        let b = &mut self.workspace.board;
+        b.refs.textures.get_mut().begin();
+        if !self.workspace.library
+            && !b.intake.loading
+            && !b.view.needs_fit
+            && b.view.viewport.is_positive()
+        {
+            b.refs.observe(self.camera_motion.target(b.view.camera));
+        }
         self.shortcuts.registry.publish(&ctx);
         let enabled: Vec<_> = bindings::ACTIONS
             .iter()
@@ -2719,6 +2739,15 @@ impl App {
                     .is_some_and(session_ui::State::covers_board);
                 if covered {
                     self.workspace.board.show_session(ui, &plans, &mut intents);
+                    return;
+                }
+                if !self.workspace.library
+                    && self.workspace.board.refs.stage()
+                    && !self.workspace.confirm_close
+                {
+                    self.workspace
+                        .board
+                        .reference_ui(ui, &self.shortcuts.registry, &mut intents);
                     return;
                 }
                 let (catalog, cards, folders) = self.library_screen.parts();
@@ -2811,6 +2840,14 @@ impl App {
                     ));
                 }
                 intents.extend(chrome);
+                if !self.workspace.library
+                    && self.workspace.board.refs.active()
+                    && !self.workspace.confirm_close
+                {
+                    self.workspace
+                        .board
+                        .reference_ui(ui, &self.shortcuts.registry, &mut intents);
+                }
                 if self.modal.dialog.is_none()
                     && !self.workspace.board.notices.conversion_prompt
                     && !self.workspace.confirm_close
@@ -3487,6 +3524,9 @@ impl App {
                         &mut self.input.native_pressed,
                     );
                 }
+                if self.workspace.board.refs.held.is_some() {
+                    self.workspace.board.refs.close();
+                }
                 self.input.native_pressed = None;
                 self.cancel_drag();
                 self.input.gestures.cancel();
@@ -3501,6 +3541,16 @@ impl App {
                 let Some(key) = input::key(&event) else {
                     return;
                 };
+                if self.workspace.board.refs.active() && !self.workspace.confirm_close {
+                    if event.state == ElementState::Released {
+                        self.input.held.remove(&key);
+                        if self.workspace.board.refs.held == Some(key) {
+                            self.workspace.board.refs.close();
+                        }
+                    }
+                    self.redraw();
+                    return;
+                }
                 // A drawing session reads its own keys (Space, arrows, Esc) from egui.
                 if self.workspace.board.session.is_some() {
                     self.redraw();
@@ -3565,6 +3615,11 @@ impl App {
                             self.shortcuts.feedback(action, Instant::now());
                         }
                         self.run_action(action, event_loop);
+                        if action == bindings::Action::QuickPreview
+                            && self.workspace.board.refs.stage()
+                        {
+                            self.workspace.board.refs.held = Some(key);
+                        }
                     }
                     self.redraw();
                 }

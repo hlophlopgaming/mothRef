@@ -37,6 +37,10 @@ Name: "{group}\MothRef"; Filename: "{app}\mothref.exe"
 Name: "{autodesktop}\MothRef"; Filename: "{app}\mothref.exe"; Tasks: desktopicon
 
 [Registry]
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{61AD8998-7675-4133-B24D-EA0CA2B06747}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{61AD8998-7675-4133-B24D-EA0CA2B06747}\InprocServer32"; ValueType: string; ValueData: "{app}\moth_thumb.dll"
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{61AD8998-7675-4133-B24D-EA0CA2B06747}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"
+Root: HKCU; Subkey: "Software\Classes\.moth\ShellEx\{{E357FCCD-A995-4576-B01F-234630154E96}"; ValueType: string; ValueData: "{{61AD8998-7675-4133-B24D-EA0CA2B06747}"; Flags: createvalueifdoesntexist
 Root: HKCU; Subkey: "Software\Classes\.moth\OpenWithProgids"; ValueType: string; ValueName: "MothRef.Board"; ValueData: ""; Flags: uninsdeletevalue; Tasks: associate
 Root: HKCU; Subkey: "Software\Classes\MothRef.Board"; ValueType: string; ValueData: "MothRef board"; Flags: uninsdeletekey; Tasks: associate
 Root: HKCU; Subkey: "Software\Classes\MothRef.Board\DefaultIcon"; ValueType: string; ValueData: "{app}\mothref.exe,0"; Tasks: associate
@@ -44,3 +48,18 @@ Root: HKCU; Subkey: "Software\Classes\MothRef.Board\shell\open\command"; ValueTy
 
 [Run]
 Filename: "{app}\mothref.exe"; Description: "{cm:LaunchProgram,MothRef}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+const
+  Handler = 'Software\Classes\.moth\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}';
+var
+  Provider: String;
+begin
+  if (Step = usUninstall) and RegQueryStringValue(HKCU, Handler, '', Provider) and
+      (Provider = '{61AD8998-7675-4133-B24D-EA0CA2B06747}') then
+  begin
+    RegDeleteValue(HKCU, Handler, '');
+    RegDeleteKeyIfEmpty(HKCU, Handler);
+  end;
+end;

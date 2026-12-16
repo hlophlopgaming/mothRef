@@ -51,6 +51,7 @@ pub(super) enum Intent {
     /// Browse for images to insert into the current board.
     Images,
     PdfFiles,
+    ZipFiles,
     /// Save the active board, prompting for a path first if needed.
     Save,
     /// Journal undo.

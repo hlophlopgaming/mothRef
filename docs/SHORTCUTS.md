@@ -18,6 +18,11 @@ An action being present in a menu does not mean its PureRef binding is implement
 | Task | Current control |
 | --- | --- |
 | Select | Always active; `V` and the bottom-toolbar Select button |
+| Find on board | Ctrl/⌘+F, then type a filename or note fragment. Combine an exact tag with a mark. Enter jumps to the first result. |
+| Quick preview | Hold Q over an image and release to return. View › Quick preview also works on a selection. |
+| Bookmarks | Ctrl/⌘+1…9 saves the current camera in a slot. Press 1…9 to recall it. Use View › Bookmarks to name and preview slots. |
+| Camera history | Ctrl/⌘+Alt+Left or Right goes back or forward in the current tab. |
+| Compare originals | Select two images and choose Compare. Drag to pan, scroll to zoom, or choose Align by points and click the same detail on the left and right. Esc returns to the board. |
 | Pan | MMB-drag or Space+LMB-drag; two-contact touch pan |
 | Zoom | Wheel at cursor, bottom-toolbar `−` / percentage / `+`; pinch / continuous trackpad zoom |
 | Fit entire board | `Home`, Fit board button |

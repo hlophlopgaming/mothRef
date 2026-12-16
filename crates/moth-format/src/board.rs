@@ -120,6 +120,26 @@ pub struct Preview {
     /// Up to [`MAX_THUMBNAILS`] thumbnails, in the board's order.
     pub thumbnails: Vec<Thumbnail>,
 }
+impl Preview {
+    /// A complete board rendering, distinguished from older samples by PNG metadata.
+    pub fn composite(&self) -> Option<&Thumbnail> {
+        let [picture] = self.thumbnails.as_slice() else {
+            return None;
+        };
+        let png = &picture.image;
+        if !png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+            || png.get(16..20)? != u32::from(picture.width).to_be_bytes()
+            || png.get(20..24)? != u32::from(picture.height).to_be_bytes()
+        {
+            return None;
+        }
+        const MARK: &[u8] = b"tEXtMothRef\0board-v1";
+        png[..png.len().min(128)]
+            .windows(MARK.len())
+            .any(|w| w == MARK)
+            .then_some(picture)
+    }
+}
 /// One encoded preview image; the format crate never decodes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thumbnail {
@@ -199,7 +219,9 @@ pub fn decode_preview(bytes: &[u8]) -> Result<Preview, Error> {
 /// from the end without scanning or hashing the originals. `None` when the board has
 /// no preview, changed after it, or the record does not check out: the caller then
 /// reads the board in full.
-pub fn peek_preview(reader: &mut dyn ReadSeek) -> Result<Option<Preview>, Error> {
+pub fn peek_preview(
+    reader: &mut (impl io::Read + io::Seek + ?Sized),
+) -> Result<Option<Preview>, Error> {
     reader.seek(SeekFrom::Start(0))?;
     let mut header = [0; 16];
     reader.read_exact(&mut header)?;

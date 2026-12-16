@@ -575,7 +575,7 @@ fn rows(scene: &Scene, collapsed: &HashSet<Uuid>) -> Vec<Row> {
     }
     out
 }
-fn row_label(item: &Item) -> String {
+pub(super) fn row_label(item: &Item) -> String {
     use moth_ui::{Text, text};
     if let Some(style) = item.group_style() {
         return if style.title.is_empty() {
@@ -800,13 +800,17 @@ fn layer_row(
         } else {
             Icon::Image
         };
-        icons::paint(
-            ui,
-            egui::Rect::from_center_size(egui::pos2(x + icon / 2., mid), egui::Vec2::splat(icon)),
-            kind,
-            tokens.text_muted,
-        );
-        x += icon + tokens.space_s as f32;
+        let side = if item.blob().is_some() {
+            row_height - 4.
+        } else {
+            icon
+        };
+        let area =
+            egui::Rect::from_center_size(egui::pos2(x + side / 2., mid), egui::Vec2::splat(side));
+        if !board.thumbnail(ui, item.id, area) {
+            icons::paint(ui, area, kind, tokens.text_muted);
+        }
+        x += side + tokens.space_s as f32;
     }
     let label = board
         .group_style(item.id)

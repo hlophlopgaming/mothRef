@@ -60,17 +60,25 @@ impl Workspace {
         if self.pdf.is_none()
             && let Some(path) = self.pdf_waiting.pop_front()
         {
+            let zip = path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
             match pdf::Picker::open(path, self.board.ui_id(), self.wake.clone()) {
                 Ok(picker) => self.pdf = Some(picker),
                 Err(error) => {
-                    tracing::warn!(%error, "could not start PDF picker");
-                    self.board.notices.message = moth_ui::Text::PdfOpenFailed.into();
+                    tracing::warn!(%error, "could not start import picker");
+                    self.board.notices.message = if zip {
+                        moth_ui::Text::ZipOpenFailed
+                    } else {
+                        moth_ui::Text::PdfOpenFailed
+                    }
+                    .into();
                 }
             }
         }
     }
 
-    pub(super) fn pdf_answer(&mut self, answer: pdf::Answer) {
+    pub(super) fn pdf_answer(&mut self, answer: pdf::Answer, format: moth_io::ImageFormat) {
         let Some(picker) = &mut self.pdf else { return };
         match answer {
             pdf::Answer::All => picker.select_all(true),
@@ -79,8 +87,37 @@ impl Workspace {
             pdf::Answer::Add
                 if picker.can_add() && !self.board.locked && picker.board == self.board.ui_id() =>
             {
-                let Some(original) = &picker.original else {
-                    return;
+                let original = match &picker.original {
+                    Some(pdf::Selection::Pdf(original)) => original,
+                    Some(pdf::Selection::Zip(path, names)) => {
+                        let selected = picker.selected();
+                        let path = path.clone();
+                        let names = names.clone();
+                        if selected.len() + self.board.intake.waiting.len() > MAX_WAITING {
+                            self.board.notices.message = moth_ui::Text::ImportBusy.into();
+                            return;
+                        }
+                        if self.board.scene.len()
+                            + self.board.intake.waiting.len()
+                            + self.board.intake.pending.len()
+                            + selected.len()
+                            > 1_000_000
+                        {
+                            self.board.notices.message = moth_ui::Text::BoardFull.into();
+                            return;
+                        }
+                        if !self.prepare_intake() {
+                            return;
+                        }
+                        self.pdf = None;
+                        for index in selected {
+                            self.import_zip(path.clone(), names[index].clone(), format);
+                        }
+                        self.board.intake.burst.files_received();
+                        self.next_pdf();
+                        return;
+                    }
+                    None => return,
                 };
                 let view = &self.board.view;
                 let center = view.viewport.center();
@@ -483,7 +520,7 @@ impl Workspace {
     ) -> TabChange {
         if path
             .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf") || ext.eq_ignore_ascii_case("zip"))
         {
             if !self.board.locked
                 && !self.board.intake.loading
@@ -647,7 +684,7 @@ impl Workspace {
         };
         let paste = !matches!(pending, Pending::Import);
         let point = match pending {
-            Pending::GifFrame(point) => point,
+            Pending::Positioned(point) => point,
             _ => point,
         };
         match done.result {
@@ -821,6 +858,9 @@ impl Workspace {
                         .map_or_else(String::new, |path| path.to_string_lossy().into_owned());
                     let progressed = self.board.intake.loading_bounds.take().is_some();
                     self.board.intake.loading = false;
+                    if !self.board.file.path.is_empty() {
+                        self.board.reference_data(None);
+                    }
                     if let Some(journal) = self.board.file.restart_journal.take() {
                         self.persist(moth_platform::boards::Request::DiscardRecovery(journal));
                     }
@@ -861,6 +901,10 @@ impl Workspace {
                 Change::Saved => {
                     self.board.file.backup_origin = None;
                     self.board.file.saving = None;
+                    if self.board.refs.unsaved {
+                        self.board
+                            .reference_data(Some(Box::new(self.board.refs.data.clone())));
+                    }
                     if active {
                         pump.events.push(Event::Saved);
                     }
@@ -887,6 +931,33 @@ impl Workspace {
                         if self.recent_paths.is_empty() {
                             self.recent_paths = paths;
                             self.refresh_library = true;
+                        }
+                    }
+                    Completion::References(result) => {
+                        self.board.refs.pending = false;
+                        let saved_view = std::mem::take(&mut self.board.refs.saving_view);
+                        self.board.refs.hits = None;
+                        match result {
+                            Ok(data) => {
+                                self.board.refs.data = *data;
+                                if saved_view {
+                                    self.board.notices.flash = Some((
+                                        moth_ui::Text::BookmarkSaved.into(),
+                                        true,
+                                        Instant::now(),
+                                    ));
+                                }
+                                self.board.refs.unsaved = false;
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error,"local references unavailable");
+                                self.board.refs.failed = true;
+                                self.board.notices.flash = Some((
+                                    moth_ui::Text::LocalFailure.into(),
+                                    false,
+                                    Instant::now(),
+                                ));
+                            }
                         }
                     }
                     Completion::Preferences(values) => {
@@ -1030,13 +1101,15 @@ impl Workspace {
                     }
                 },
                 completion @ (moth_platform::ClipboardCompletion::Pasted(Ok(_))
+                | moth_platform::ClipboardCompletion::Dropped(_, _)
                 | moth_platform::ClipboardCompletion::GifFrame(Ok(_), _)) => {
                     let ((handle, image), pending) = match completion {
                         moth_platform::ClipboardCompletion::Pasted(Ok(image)) => {
                             (image, Pending::Paste)
                         }
-                        moth_platform::ClipboardCompletion::GifFrame(Ok(image), at) => {
-                            (image, Pending::GifFrame(at))
+                        moth_platform::ClipboardCompletion::Dropped(image, at)
+                        | moth_platform::ClipboardCompletion::GifFrame(Ok(image), at) => {
+                            (image, Pending::Positioned(at))
                         }
                         _ => unreachable!("successful image staging matched above"),
                     };

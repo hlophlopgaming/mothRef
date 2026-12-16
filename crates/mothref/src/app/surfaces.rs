@@ -65,6 +65,7 @@ const ALIGN: &[Slot] = &[
 const INSERT: &[Slot] = &[
     A(Images),
     A(PdfFiles),
+    A(ZipFiles),
     A(Paste),
     S,
     A(AddLabel),
@@ -84,6 +85,12 @@ const WINDOW_MODES: &[Slot] = &[
     A(OpacityDown),
 ];
 pub(super) const VIEW: &[Slot] = &[
+    A(FindBoard),
+    A(Bookmarks),
+    A(HistoryBack),
+    A(HistoryForward),
+    A(QuickPreview),
+    S,
     A(DrawingSession),
     A(WindowBar),
     A(Layers),
@@ -214,6 +221,7 @@ pub(super) enum SelectionKind {
     Group(usize),
 }
 const IMAGE_BAR: &[Slot] = &[
+    A(ImageTags),
     G(Text::ImageSampling, SAMPLING),
     G(Text::ImageMark, IMAGE_MARK),
     G(Text::Composition, COMPOSITION),
@@ -225,6 +233,8 @@ const IMAGE_BAR: &[Slot] = &[
     A(ArrangeOptions),
 ];
 const MULTI_BAR: &[Slot] = &[
+    A(Compare),
+    A(ImageTags),
     G(Text::Composition, COMPOSITION),
     A(Group),
     A(DrawingSession),
@@ -664,6 +674,12 @@ pub(super) fn menu_bar(
         A(Settings),
     ];
     const MENU_VIEW: &[Slot] = &[
+        A(FindBoard),
+        A(Bookmarks),
+        A(HistoryBack),
+        A(HistoryForward),
+        A(QuickPreview),
+        S,
         A(ZoomIn),
         A(ZoomOut),
         A(ZoomReset),
