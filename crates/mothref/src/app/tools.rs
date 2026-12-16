@@ -1355,7 +1355,7 @@ mod tests {
         moth_ui::theme(&ctx, &moth_ui::Tokens::LIGHT);
         let mut intents = Vec::new();
         let mut frame = |cancelling, events| {
-            let output = ctx.run_ui(
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -1366,6 +1366,7 @@ mod tests {
                 },
                 |ui| opening_notice(ui.ctx(), cancelling, &mut intents),
             );
+            output.textures_delta.clear();
             output
                 .shapes
                 .into_iter()

@@ -11,6 +11,7 @@
 > shortcuts that point to the old filename. Older updaters can still use the
 > identical copy published under the old name. ARM64 users need no changes.
 
+- Keep generated Library previews of older boards in the disk cache across restarts. Clearing the cache removes these copies.
 - Show Library previews as they become ready and keep the last 64 in memory across visits. Older boards render separately so they no longer hold up the catalog.
 - Reuse the whole-board preview on save and autosave when the visible content and layout are unchanged.
 - See the entire board in Library cards and `.moth` thumbnails in Windows Explorer, KDE Dolphin and macOS Finder. Save older boards once to embed their preview for file managers.

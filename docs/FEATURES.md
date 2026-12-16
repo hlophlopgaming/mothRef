@@ -300,7 +300,10 @@ Inventory of [Milanote](https://milanote.com) features from its [help center](ht
 ### Whole-board thumbnails
 
 Save a board in the desktop app to refresh its embedded preview. The system may
-cache previews outside MothRef. Library can also render old files without saving.
+cache previews outside MothRef. Library renders older files without saving and keeps the result in the disk
+cache across launches unless caching is disabled. A changed path, file size or
+modification time invalidates that copy. Clearing the disk cache removes it.
+Boards with an embedded whole-board preview supply their own thumbnail.
 
 - Windows x64 Setup registers the Explorer provider for your account. For the portable ZIP, extract the complete archive to a permanent folder and run `.\thumbnails.ps1` in PowerShell. Run `.\thumbnails.ps1 -Remove` before moving or deleting it. Portable in-app updates replace only the executable.
 - KDE Dolphin needs previews enabled and support for freedesktop thumbnailers. See [Linux integration](../packaging/linux/README.md).

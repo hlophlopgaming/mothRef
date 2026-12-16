@@ -313,13 +313,47 @@ impl CardCache {
     }
 }
 
-fn decode_card(image: &[u8]) -> Option<Arc<moth_io::Mip>> {
-    let mip = moth_io::decode(image, 256).ok()?.mips.into_iter().next()?;
-    Some(Arc::new(mip))
+/// A disk hit requires only a file access check, even for an old multi-GB board.
+fn ready_card(cache: &moth_io::LodCache, path: &Path, version: Stamp) -> Option<Arc<moth_io::Mip>> {
+    let mut file = File::open(path).ok()?;
+    if let Some(mip) = stored_card(cache, path, version) {
+        return Some(mip);
+    }
+    let preview = board::peek_preview(&mut file).ok()??;
+    let decoded = moth_io::decode(&preview.composite()?.image, 256).ok()?;
+    decoded.mips.into_iter().next().map(Arc::new)
+}
+
+/// Match the catalog's file identity without reading any originals. Bump the
+/// domain when the appearance of generated cards changes.
+fn card_key(path: &Path, (size, modified): Stamp) -> blake3::Hash {
+    let mut h = blake3::Hasher::new_derive_key("MothRef Library whole-board preview v1");
+    h.update(&size.to_le_bytes());
+    h.update(&modified.to_le_bytes());
+    h.update(path.as_os_str().as_encoded_bytes());
+    h.finalize()
+}
+
+fn stored_card(
+    cache: &moth_io::LodCache,
+    path: &Path,
+    version: Stamp,
+) -> Option<Arc<moth_io::Mip>> {
+    if version.1 == 0 {
+        return None;
+    }
+    let key = card_key(path, version);
+    let decoded = cache.lookup(key, moth_io::ImageFormat::Rgba8, 256)?;
+    let mip = decoded.mips.into_iter().next()?;
+    (mip.width.max(mip.height) <= 256).then(|| Arc::new(mip))
 }
 
 /// Only older boards need to read originals. Run this outside the catalog worker.
-fn render_card(path: &Path) -> Option<Arc<moth_io::Mip>> {
+fn render_card(
+    path: &Path,
+    version: Stamp,
+    cache: &moth_io::LodCache,
+) -> Option<Arc<moth_io::Mip>> {
     let board = board::read(&mut File::open(path).ok()?).ok()?;
     if board.scene.is_empty() {
         return None;
@@ -331,8 +365,17 @@ fn render_card(path: &Path) -> Option<Arc<moth_io::Mip>> {
         .map(|(hash, range)| Ok((hash, storage.register_range(path.to_owned(), range)?)))
         .collect::<std::io::Result<_>>()
         .ok()?;
-    let picture = super::export::board_preview(&storage, &sources, &board.scene).ok()?;
-    decode_card(&picture.image)
+    let (picture, complete) =
+        super::export::board_preview(&storage, &sources, &board.scene).ok()?;
+    let mut decoded = moth_io::decode(&picture.image, 256).ok()?;
+    if complete && !board.recovered && version.1 != 0 && stamp(path).ok() == Some(version) {
+        decoded.hash = card_key(path, version);
+        // Library only ever asks for the top level. The shared store handles
+        // checksums, atomic writes, eviction, clearing and the NoCache setting.
+        decoded.mips.truncate(1);
+        decoded = cache.keep(decoded, 256);
+    }
+    decoded.mips.into_iter().next().map(Arc::new)
 }
 
 /// A card from what the library file remembers.
@@ -385,7 +428,7 @@ impl Worker {
             .spawn(move || {
                 for (path, version) in jobs {
                     let pixels = if stamp(&path).ok() == Some(version) {
-                        render_card(&path)
+                        render_card(&path, version, &moth_io::LodCache::shared())
                     } else {
                         None
                     };
@@ -551,9 +594,8 @@ impl Worker {
                                     cache.get(&path, version)
                                 };
                                 let pixels = cached.or_else(|| {
-                                    let mut file = File::open(&path).ok()?;
-                                    let preview = board::peek_preview(&mut file).ok()??;
-                                    let mip = decode_card(&preview.composite()?.image)?;
+                                    let mip =
+                                        ready_card(&moth_io::LodCache::shared(), &path, version)?;
                                     cache
                                         .lock()
                                         .unwrap_or_else(|e| e.into_inner())
@@ -792,6 +834,37 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn legacy_card_survives_a_restart_and_obeys_disk_cache_invalidation() {
+        use crate::lod_store::{DISK_BUDGET, DiskStore};
+        use moth_io::{CacheMode, LodCache};
+        let root =
+            std::env::temp_dir().join(format!("mothref-card-cache-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("legacy.moth");
+        let bytes = include_bytes!("../../../corpus/moth/v7.moth");
+        std::fs::write(&path, bytes).unwrap();
+        let version = stamp(&path).ok().unwrap();
+        let store = || DiskStore::in_directory(root.join("lod"), DISK_BUDGET);
+        let start = || {
+            let cache = LodCache::new();
+            cache.set_store(Arc::new(store()));
+            cache.set_mode(CacheMode::Disk);
+            cache
+        };
+        let first = render_card(&path, version, &start()).unwrap();
+        let restarted = start();
+        let hit = ready_card(&restarted, &path, version).unwrap();
+        assert_eq!(first.bytes, hit.bytes);
+        assert!(stored_card(&restarted, &path, (version.0, version.1 + 1)).is_none());
+        assert!(stored_card(&restarted, &path, (version.0 + 1, version.1)).is_none());
+        assert!(stored_card(&restarted, &root.join("other.moth"), version).is_none());
+        store().clear().unwrap();
+        assert!(ready_card(&start(), &path, version).is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes.as_slice());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn revisiting_a_legacy_card_reuses_pixels_and_a_changed_file_invalidates_them() {
         let root = std::env::temp_dir().join(format!("mothref-revisit-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&root).unwrap();
@@ -824,7 +897,7 @@ mod tests {
     fn cards_come_from_the_preview_or_the_whole_board_and_missing_files_say_so() {
         let path = std::env::temp_dir().join(format!("missing-{}.moth", uuid::Uuid::now_v7()));
         assert!(matches!(summarize(&path), Lookup::Missing));
-        assert!(render_card(&path).is_none());
+        assert!(render_card(&path, (0, 0), &moth_io::LodCache::new()).is_none());
         // Both legacy samples and boards without a preview need a whole-scene render.
         let root = std::env::temp_dir().join(format!("mothref-cards-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&root).unwrap();
@@ -845,7 +918,15 @@ mod tests {
             };
             assert_eq!(summary.items, 6, "{name}");
             assert_eq!(summary.size, bytes.len() as u64);
-            assert!(render_card(&path).is_some(), "{name}");
+            assert!(
+                render_card(
+                    &path,
+                    (summary.size, summary.modified),
+                    &moth_io::LodCache::new()
+                )
+                .is_some(),
+                "{name}"
+            );
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
         }
         std::fs::remove_dir_all(root).unwrap();

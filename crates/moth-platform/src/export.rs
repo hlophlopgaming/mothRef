@@ -1125,18 +1125,15 @@ impl PreviewCache {
         Ok(&entry.1)
     }
 }
-/// Render the scene bounds independently of camera, selection and window size.
+/// Library can show placeholders but must retry missing sources on the next launch.
 pub(super) fn board_preview(
     storage: &DesktopStorage,
     sources: &HashMap<BlobId, Handle>,
     scene: &Scene,
-) -> io::Result<moth_format::board::Thumbnail> {
-    render_preview(
-        storage,
-        sources,
-        &picture_items(scene, &[])?,
-        &mut PreviewCache::default(),
-    )
+) -> io::Result<(moth_format::board::Thumbnail, bool)> {
+    let mut cache = PreviewCache::default();
+    let picture = render_preview(storage, sources, &picture_items(scene, &[])?, &mut cache)?;
+    Ok((picture, !cache.incomplete))
 }
 
 fn render_preview(
