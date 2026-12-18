@@ -1,0 +1,94 @@
+name: Windows startup diagnostic
+on:
+  push:
+    branches: [diagnose/windows-startup-53]
+permissions:
+  contents: read
+jobs:
+  startup:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - shell: python
+        run: |
+          from pathlib import Path
+          Path("probe.py").write_text(r"""
+          # SPDX-License-Identifier: GPL-3.0-or-later
+          import os, struct, subprocess, sys, tempfile
+          from pathlib import Path
+          
+          def probe(exe, backend="", software=False, stack=None):
+              data = bytearray(exe.read_bytes())
+              pe = struct.unpack_from("<I", data, 60)[0]
+              assert data[pe:pe+4] == b"PE\0\0" and struct.unpack_from("<H",data,pe+24)[0] == 0x20b
+              offset = pe + 24 + 72
+              if stack:
+                  struct.pack_into("<Q", data, offset, stack)
+                  exe = exe.with_name("large-stack.exe")
+                  exe.write_bytes(data)
+              reserve = struct.unpack_from("<Q", data, offset)[0]
+              root = Path(tempfile.mkdtemp())
+              env = dict(os.environ, LOCALAPPDATA=str(root), RUST_LOG="info")
+              if backend:
+                  env["WGPU_BACKEND"] = backend
+              print(exe.name, reserve, backend or "auto", "software" if software else "default", flush=True)
+              with (root/"stderr").open("wb") as out:
+                  p = subprocess.Popen([exe.resolve()] + (["--software"] if software else []), env=env, stderr=out)
+                  try:
+                      status = f"exit=0x{p.wait(12):08X}"
+                  except subprocess.TimeoutExpired:
+                      status = "alive"
+                      p.kill()
+                      p.wait()
+              log = (root/"stderr").read_text(errors="replace")
+              print(status, log[-1600:])
+              return status == "alive" and "FIRST_FRAME" in log
+          
+          if sys.argv[1] == "release":
+              exe = Path("portable/mothref.exe")
+              probe(exe)
+              probe(exe, stack=8*1024*1024)
+              probe(exe, software=True)
+          else:
+              exe = Path("target/x86_64-pc-windows-msvc/release/mothref.exe")
+              results = [probe(exe, b, s) for b,s in [("",False),("dx12",False),("vulkan",False),("",True)]]
+              print("first frame and alive (auto, dx12, vulkan, software)", results)
+              if not results[0]:
+                  sys.exit(1)
+          """)
+      - name: Compare release stack sizes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.3.0-alpha.7 -p mothref-windows-x86_64.zip
+          Expand-Archive mothref-windows-x86_64.zip portable
+          python probe.py release
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: x86_64-pc-windows-msvc
+      - uses: ilammy/setup-nasm@v1
+        with:
+          version: '2.16.03'
+          from-source: false
+      - name: Enable backend selection and trace first presentation
+        shell: python
+        run: |
+          from pathlib import Path
+          def edit(file, old, new):
+              p = Path("crates/mothref/src") / file
+              src = p.read_text(encoding="utf8")
+              assert src.count(old) == 1, old
+              p.write_text(src.replace(old,new), encoding="utf8")
+          edit("gpu.rs","new_with_display_handle(", "new_with_display_handle_from_env(")
+          for pattern, msg in [("let instance =", "instance"), ("let surface = instance.create_surface(window.clone())?;", "surface"), ("let (adapter, device, queue) =", "request device")]:
+              edit("gpu.rs",pattern, 'tracing::info!("'+msg+'"); '+pattern)
+          edit("gpu.rs","let info = adapter.get_info();",'let info = adapter.get_info(); tracing::info!(?info, "adapter");')
+          edit("app.rs","Ok(w) => self.shell.window = Some(Arc::new(w)),",'Ok(w) => { tracing::info!("window created"); self.shell.window = Some(Arc::new(w)); },')
+          edit("app.rs","shell::Present::Presented => self.updates.presented(self.shell.wake()),",'shell::Present::Presented => { static FIRST: std::sync::Once = std::sync::Once::new(); FIRST.call_once(|| tracing::info!("FIRST_FRAME")); self.updates.presented(self.shell.wake()); },')
+      - run: cargo build --locked --release --target x86_64-pc-windows-msvc -p mothref --bin mothref
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+          MOTHREF_RELEASE_BUILD: '1'
+      - run: python probe.py diagnostic
