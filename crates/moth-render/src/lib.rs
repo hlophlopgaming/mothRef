@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Instanced image quads and a bounded adaptive LRU array-texture registry.
 mod composition;
+mod intel;
 mod opacity;
 mod tiles;
 use moth_io::{Decoded, ImageFormat};
@@ -2020,19 +2021,52 @@ pub async fn request_device(
     };
     let adapter = match instance.request_adapter(&options(software)).await {
         Ok(a) => a,
-        Err(_) if !software => instance
-            .request_adapter(&options(true))
-            .await
-            .map_err(|e| e.to_string())?,
+        Err(error) if !software => {
+            tracing::warn!(%error, "adapter unavailable, requesting software adapter");
+            instance
+                .request_adapter(&options(true))
+                .await
+                .map_err(|e| e.to_string())?
+        }
         Err(e) => return Err(e.to_string()),
     };
+    let info = adapter.get_info();
+    tracing::info!(?info, pci = %format_args!("{:04x}:{:04x}", info.vendor, info.device), "initial adapter");
+    // igvk64.dll can terminate the process inside request_device, before it returns an error.
+    let adapter = if cfg!(windows) && intel::avoid_vulkan(&info) {
+        tracing::warn!("Intel Gen 9-11 workaround #53: skipping Vulkan device creation");
+        match instance
+            .enumerate_adapters(wgpu::Backends::DX12)
+            .await
+            .into_iter()
+            .find(|a| {
+                let candidate = a.get_info();
+                tracing::info!(?candidate, "DX12 candidate");
+                intel::same_dx12_gpu(&info, &candidate)
+                    && surface.is_none_or(|s| a.is_surface_supported(s))
+            }) {
+            Some(dx12) => dx12,
+            None => {
+                tracing::warn!("no matching DX12 adapter for this surface, requesting software");
+                instance
+                    .request_adapter(&options(true))
+                    .await
+                    .map_err(|e| e.to_string())?
+            }
+        }
+    } else {
+        adapter
+    };
+    tracing::info!(info = ?adapter.get_info(), "creating graphics device");
     match adapter.request_device(&device_descriptor(&adapter)).await {
         Ok((device, queue)) => Ok((adapter, device, queue)),
-        Err(_) if !software => {
+        Err(error) if !software => {
+            tracing::warn!(%error, "device creation failed, requesting software adapter");
             let a = instance
                 .request_adapter(&options(true))
                 .await
                 .map_err(|e| e.to_string())?;
+            tracing::info!(info = ?a.get_info(), "creating fallback device");
             let (d, q) = a
                 .request_device(&device_descriptor(&a))
                 .await

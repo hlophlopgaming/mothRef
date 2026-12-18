@@ -3103,7 +3103,10 @@ impl ApplicationHandler<Wake> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.shell.window.is_none() {
             match event_loop.create_window(panes::attributes(self.settings.app_icon == 1)) {
-                Ok(w) => self.shell.window = Some(Arc::new(w)),
+                Ok(w) => {
+                    tracing::info!("window created, attaching native input");
+                    self.shell.window = Some(Arc::new(w));
+                }
                 Err(e) => {
                     tracing::error!(%e,"window creation failed");
                     self.startup_error = Some(e.into());

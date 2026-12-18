@@ -1,5 +1,9 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    branches-ignore: [vulkan-crash-uhd-intel-fix]
+    tags-ignore: ['uhd53-*']
+  pull_request:
 permissions:
   contents: read
 jobs:

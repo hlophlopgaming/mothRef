@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Windows UHD test 1 for #53 avoids Vulkan device creation on Intel Gen 9–11 integrated graphics and logs startup through the first frame. Run Diagnose.cmd from the extracted portable ZIP for local crash diagnostics.
+
 ## 0.3.0-alpha.7 — 2026-12-14
 
 - Keep keyboard focus in the command palette search field when navigating results with the arrow keys.

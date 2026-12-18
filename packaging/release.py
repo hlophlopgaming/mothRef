@@ -59,6 +59,7 @@ def stage(target, name, dist):
     binary = Path("target") / target / "release" / executable
     shutil.copy2(binary, package)
     if windows:
+        shutil.copy2("packaging/windows/Diagnose.cmd", package)
         pe = binary.read_bytes()
         offset = struct.unpack_from("<I", pe, 0x3c)[0]
         assert pe[offset:offset + 4] == b"PE\0\0"

@@ -45,6 +45,10 @@ fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|_| "mothref=info,moth_render=info".into()),
         )
         .init();
+    tracing::info!(
+        "MothRef {} Windows UHD test 1: starting",
+        env!("CARGO_PKG_VERSION")
+    );
     if crashed.is_some() {
         tracing::warn!("the previous run did not close normally");
     }

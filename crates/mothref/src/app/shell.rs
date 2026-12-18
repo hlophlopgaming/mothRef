@@ -220,6 +220,9 @@ impl Shell {
         let Some(gpu) = &mut self.gpu else {
             return Ok(Present::Skipped);
         };
+        static FIRST_FRAME: std::sync::Once = std::sync::Once::new();
+        static ACQUIRE: std::sync::Once = std::sync::Once::new();
+        ACQUIRE.call_once(|| tracing::info!("acquiring first frame"));
         let texture = match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t)
             | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
@@ -349,10 +352,13 @@ impl Shell {
                 );
             }
         }
+        static SUBMIT: std::sync::Once = std::sync::Once::new();
+        SUBMIT.call_once(|| tracing::info!("submitting first frame"));
         gpu.queue
             .submit(buffers.into_iter().chain([encoder.finish()]));
         window.pre_present_notify();
         gpu.queue.present(texture);
+        FIRST_FRAME.call_once(|| tracing::info!("first frame presented"));
         for id in &output.textures_delta.free {
             gpu.registry.ui.free_texture(id);
         }

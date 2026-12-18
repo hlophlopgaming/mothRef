@@ -1,0 +1,37 @@
+name: Windows UHD startup test
+on:
+  push:
+    branches: [vulkan-crash-uhd-intel-fix]
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+      MOTHREF_RELEASE_BUILD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: x86_64-pc-windows-msvc
+      - uses: ilammy/setup-nasm@v1
+        with:
+          version: '2.16.03'
+          from-source: false
+      - run: cargo build --locked --release -p mothref --target x86_64-pc-windows-msvc
+      - run: cargo test --locked --release -p moth-render --lib --target x86_64-pc-windows-msvc intel::tests
+      - run: python packaging/release.py native --target x86_64-pc-windows-msvc --name uhd53-windows-x86_64
+      - name: Test the actual ZIP with default, software and diagnostic launches
+        timeout-minutes: 4
+        run: |
+          Expand-Archive dist/mothref-uhd53-windows-x86_64.zip 'Windows test'
+          cd 'Windows test'
+          python ../packaging/windows/test_uhd.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uhd53
+          path: dist/mothref-uhd53-windows-x86_64.zip
+          if-no-files-found: error
