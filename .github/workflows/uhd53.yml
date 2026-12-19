@@ -2,6 +2,7 @@ name: DX12 image drop investigation
 on:
   push:
     branches: [diagnose/uhd53-drop]
+    paths-ignore: [".github/workflows/ole53.yml", ".github/workflows/uhd53.yml"]
 permissions:
   contents: read
 jobs:

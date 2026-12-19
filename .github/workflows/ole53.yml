@@ -1,0 +1,108 @@
+name: Released ZIP Windows OLE drop
+on:
+  push:
+    branches: [diagnose/uhd53-drop]
+    paths: ['.github/workflows/ole53.yml']
+permissions:
+  contents: read
+jobs:
+  drop:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download uhd53-alpha7-test1 -p '*.zip'
+          $zip = Get-Item *.zip
+          if ((Get-FileHash $zip).Hash -ne 'a7a8e3fa8b9b7cb3517d819385f593c32b4d84467293a827c09183e6000ade56') {throw 'Wrong build'}
+          Expand-Archive $zip.FullName portable
+      - shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'
+          using System;
+          using System.Drawing;
+          using System.Windows.Forms;
+          using System.Runtime.InteropServices;
+          using System.Threading;
+          public class Probe {
+            [DllImport("user32.dll")] static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
+            [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out Rectangle r);
+            [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point pt);
+            public static int Pixels() {
+              var bounds=Screen.PrimaryScreen.Bounds;
+              using (var b=new Bitmap(bounds.Width,bounds.Height))
+              using (var g=Graphics.FromImage(b)) {
+                g.CopyFromScreen(0,0,0,0,b.Size);
+                int n=0;
+                for(int y=0;y<b.Height;y+=3) for(int x=0;x<b.Width;x+=3) {
+                  Color c=b.GetPixel(x,y);
+                  if(c.R>225 && c.B>225 && c.G<35) n++;
+                }
+                return n;
+              }
+            }
+            public static string Drag(IntPtr hwnd,string path) {
+              Rectangle r;
+              if(!GetWindowRect(hwnd,out r)) throw new Exception("missing window");
+              Point point=new Point((r.X+r.Width)/2,(r.Y+r.Height)/2);
+              using(var f=new Form()) {
+                f.StartPosition=FormStartPosition.Manual;
+                f.Bounds=new Rectangle(0,0,150,110);
+                f.TopMost=true;
+                f.Show();
+                Application.DoEvents();
+                Cursor.Position=new Point(50,60);
+                Console.WriteLine("target hit "+(WindowFromPoint(point)==hwnd)+" cursor "+Cursor.Position+" destination "+point);
+                var data=new DataObject();
+                data.SetData(DataFormats.FileDrop,new string[]{path});
+                mouse_event(2,0,0,0,UIntPtr.Zero);
+                Thread.Sleep(100);
+                var t=new Thread(delegate() {
+                  Thread.Sleep(300);
+                  for(int i=1;i<=16;i++) {
+                    Cursor.Position=new Point(50+(point.X-50)*i/16,60+(point.Y-60)*i/16);
+                    Thread.Sleep(35);
+                  }
+                  Thread.Sleep(500);
+                  mouse_event(4,0,0,0,UIntPtr.Zero);
+                });
+                t.Start();
+                var result=f.DoDragDrop(data,DragDropEffects.Copy);
+                t.Join();
+                return result.ToString();
+              }
+            }
+          }
+          '@
+          $path=Join-Path $pwd 'pink.png'
+          $b=New-Object Drawing.Bitmap 256,256
+          $g=[Drawing.Graphics]::FromImage($b)
+          $g.Clear([Drawing.Color]::Magenta)
+          $b.Save($path,[Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose()
+          $b.Dispose()
+          function BoardSize {
+            (Get-ChildItem "$env:LOCALAPPDATA\mothref" -Recurse -Filter board.moth | Measure-Object Length -Sum).Sum
+          }
+          foreach ($case in 'library','board','open-png') {
+            $env:LOCALAPPDATA=Join-Path $env:RUNNER_TEMP $case
+            mkdir $env:LOCALAPPDATA | Out-Null
+            $options=@{}
+            if ($case -eq 'board') {$options.ArgumentList='corpus/images/4k.jpg'}
+            if ($case -eq 'open-png') {$options.ArgumentList=$path}
+            $p=Start-Process .\portable\mothref.exe @options -PassThru
+            try {
+              Start-Sleep 5
+              $p.Refresh()
+              $before=BoardSize
+              $pixels=[Probe]::Pixels()
+              $result='control'
+              if ($case -ne 'open-png') {$result=[Probe]::Drag($p.MainWindowHandle,$path)}
+              Start-Sleep 4
+              Write-Output "OBS case=$case effect=$result bytes=$before -> $(BoardSize) magenta=$pixels -> $([Probe]::Pixels())"
+              Get-Content "$env:LOCALAPPDATA\mothref\recovery\logs\mothref.log" | Select-String 'device ready|ERROR'
+            } finally {if (!$p.HasExited) {$p.Kill()}}
+          }
