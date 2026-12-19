@@ -1,7 +1,7 @@
-name: Windows UHD startup test
+name: DX12 image drop investigation
 on:
   push:
-    branches: [vulkan-crash-uhd-intel-fix]
+    branches: [diagnose/uhd53-drop]
 permissions:
   contents: read
 jobs:
@@ -21,18 +21,58 @@ jobs:
         with:
           version: '2.16.03'
           from-source: false
-      - run: cargo build --locked --release -p mothref --target x86_64-pc-windows-msvc
-      - run: cargo test --locked --release -p moth-render --lib --target x86_64-pc-windows-msvc intel::tests
-      - run: python packaging/release.py native --target x86_64-pc-windows-msvc --name uhd53-windows-x86_64
-      - name: Test the actual ZIP with default, software and diagnostic launches
-        timeout-minutes: 4
+      - name: Instrument only the disposable Windows checkout
+        shell: python
         run: |
-          Expand-Archive dist/mothref-uhd53-windows-x86_64.zip 'Windows test'
-          cd 'Windows test'
-          python ../packaging/windows/test_uhd.py
-      - run: cargo clippy --locked --release --target x86_64-pc-windows-msvc -p moth-render -p mothref --all-targets -- -D warnings
-      - uses: actions/upload-artifact@v4
-        with:
-          name: uhd53
-          path: dist/mothref-uhd53-windows-x86_64.zip
-          if-no-files-found: error
+          from pathlib import Path
+          p=Path('crates/mothref/src/app.rs')
+          src=p.read_text(encoding="utf-8")
+          match='        let over = self.workspace.board.appearance.over && !self.workspace.library;'
+          probe="""
+              static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+              static OPEN: std::sync::Once = std::sync::Once::new();
+              static DROP: std::sync::Once = std::sync::Once::new();
+              let age = START.get_or_init(Instant::now).elapsed().as_millis();
+              if age > 800 && std::env::var_os("BOARD").is_some() {
+                  OPEN.call_once(|| self.new_board());
+              }
+              if age > 1800 && std::env::var_os("INJECT").is_some() {
+                  DROP.call_once(|| {
+                      let point = self.workspace.board.view.viewport.center();
+                      self.window_event(event_loop, window.id(), WindowEvent::CursorMoved {
+                          device_id: winit::event::DeviceId::dummy(),
+                          position: winit::dpi::PhysicalPosition::new(point.x as f64,point.y as f64),
+                      });
+                      self.window_event(event_loop, window.id(), WindowEvent::DroppedFile(std::env::var_os("INJECT").unwrap().into()));
+                  });
+              }
+              if age < 7000 { window.request_redraw(); }
+          """
+          assert src.count(match)==1
+          src=src.replace(match,probe+match).replace('WindowEvent::DroppedFile(path) => self.import(path),','WindowEvent::DroppedFile(path) => { tracing::info!("DROP library={}",self.workspace.library); self.import(path); },')
+          src=src.replace('groups::backdrops_first(&self.workspace.board.scene, &mut visible);','''groups::backdrops_first(&self.workspace.board.scene, &mut visible);
+              if !self.workspace.board.scene.is_empty() {
+                  static REPORT: std::sync::Once = std::sync::Once::new();
+                  REPORT.call_once(|| tracing::info!("RESULT library={} scene={} visible={}",self.workspace.library,self.workspace.board.scene.len(),visible.len()));
+              }''')
+          p.write_text(src,encoding="utf-8")
+      - run: cargo build --locked --release -p mothref --target x86_64-pc-windows-msvc
+      - name: Deliver PNG and JPG through the winit file drop handler
+        shell: python
+        run: |
+          import os, subprocess, tempfile
+          from pathlib import Path
+          for image in ['rows.png','4k.jpg']:
+              for board in [False, True]:
+                  env=dict(os.environ,LOCALAPPDATA=tempfile.mkdtemp(),INJECT=str(Path('corpus/images',image).resolve()))
+                  if board: env['BOARD']='yes'
+                  p=subprocess.Popen(['target/x86_64-pc-windows-msvc/release/mothref.exe'],env=env,stderr=subprocess.PIPE)
+                  try: p.communicate(timeout=9)
+                  except subprocess.TimeoutExpired: p.kill()
+                  log=p.communicate()[1].decode(errors='replace')
+                  print(image,board)
+                  print('\n'.join(l for l in log.splitlines() if any(k in l for k in ['DROP','RESULT','ERROR','device ready','first frame presented'])))
+                  assert 'backend: Dx12' in log and 'DROP library=' in log and 'scene=1' in log
+      - name: Compare DX12 render output to reference pixels
+        if: always()
+        run: cargo test --locked --release -p moth-render --lib --target x86_64-pc-windows-msvc headless::tests -- --test-threads=1
