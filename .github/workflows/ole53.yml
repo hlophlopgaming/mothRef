@@ -44,6 +44,18 @@ jobs:
                 return n;
               }
             }
+            public static void ControlDrop(string path) {
+              using(var target=new Form()) {
+                target.StartPosition=FormStartPosition.Manual;
+                target.Bounds=new Rectangle(460,300,340,270);
+                target.AllowDrop=true;
+                target.DragEnter+=(sender,e)=>{if(e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect=DragDropEffects.Copy;};
+                target.DragDrop+=(sender,e)=>{e.Effect=DragDropEffects.Copy;Console.WriteLine("OBS received control");};
+                target.Show();
+                Application.DoEvents();
+                if(Drag(target.Handle,path)!="Copy") throw new Exception("control drop failed");
+              }
+            }
             public static string Drag(IntPtr hwnd,string path) {
               Rectangle r;
               if(!GetWindowRect(hwnd,out r)) throw new Exception("missing window");
@@ -58,10 +70,13 @@ jobs:
                 Console.WriteLine("target hit "+(WindowFromPoint(point)==hwnd)+" cursor "+Cursor.Position+" destination "+point);
                 var data=new DataObject();
                 data.SetData(DataFormats.FileDrop,new string[]{path});
-                mouse_event(2,0,0,0,UIntPtr.Zero);
-                Thread.Sleep(100);
+                string result="no MouseDown";
+                f.MouseDown+=(sender,e)=>{result=f.DoDragDrop(data,DragDropEffects.Copy).ToString();};
+                f.GiveFeedback+=(sender,e)=>{if(e.Effect!=DragDropEffects.None) Console.WriteLine("feedback "+e.Effect);};
                 var t=new Thread(delegate() {
                   Thread.Sleep(300);
+                  mouse_event(2,0,0,0,UIntPtr.Zero);
+                  Thread.Sleep(200);
                   for(int i=1;i<=16;i++) {
                     Cursor.Position=new Point(50+(point.X-50)*i/16,60+(point.Y-60)*i/16);
                     Thread.Sleep(35);
@@ -70,7 +85,9 @@ jobs:
                   mouse_event(4,0,0,0,UIntPtr.Zero);
                 });
                 t.Start();
-                var result=f.DoDragDrop(data,DragDropEffects.Copy);
+                while(t.IsAlive) {Application.DoEvents();Thread.Sleep(10);}
+                Application.DoEvents();
+                Console.WriteLine("OBS result "+result);
                 t.Join();
                 return result.ToString();
               }
@@ -87,6 +104,7 @@ jobs:
           function BoardSize {
             (Get-ChildItem "$env:LOCALAPPDATA\mothref" -Recurse -Filter board.moth | Measure-Object Length -Sum).Sum
           }
+          [Probe]::ControlDrop($path)
           foreach ($case in 'library','board','open-png') {
             $env:LOCALAPPDATA=Join-Path $env:RUNNER_TEMP $case
             mkdir $env:LOCALAPPDATA | Out-Null
