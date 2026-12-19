@@ -8,7 +8,7 @@ permissions:
 jobs:
   drop:
     runs-on: windows-latest
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
       - env:
@@ -72,7 +72,9 @@ jobs:
                 data.SetData(DataFormats.FileDrop,new string[]{path});
                 string result="no MouseDown";
                 f.MouseDown+=(sender,e)=>{result=f.DoDragDrop(data,DragDropEffects.Copy).ToString();};
-                f.GiveFeedback+=(sender,e)=>{if(e.Effect!=DragDropEffects.None) Console.WriteLine("feedback "+e.Effect);};
+                var timer=new System.Diagnostics.Stopwatch();
+                timer.Start();
+                f.QueryContinueDrag+=(sender,e)=>{if(timer.ElapsedMilliseconds>1900) e.Action=DragAction.Drop;};
                 var t=new Thread(delegate() {
                   Thread.Sleep(300);
                   mouse_event(2,0,0,0,UIntPtr.Zero);
@@ -119,7 +121,7 @@ jobs:
                 $shell=New-Object -ComObject WScript.Shell
                 if (!$shell.AppActivate($p.Id)) {throw 'Cannot focus window'}
                 Start-Sleep -Milliseconds 400
-                [Windows.Forms.SendKeys]::SendWait('^n')
+                $shell.SendKeys('^n')
                 Start-Sleep 2
               }
               $before=BoardSize
