@@ -23,16 +23,16 @@ jobs:
           from-source: false
       - run: cargo build --locked --release -p mothref --target x86_64-pc-windows-msvc
       - run: cargo test --locked --release -p moth-render --lib --target x86_64-pc-windows-msvc intel::tests
-      - run: python packaging/release.py native --target x86_64-pc-windows-msvc --name uhd53-windows-x86_64
+      - run: python packaging/release.py native --target x86_64-pc-windows-msvc --name uhd53-test2-windows-x86_64
       - name: Test the actual ZIP with default, software and diagnostic launches
         timeout-minutes: 4
         run: |
-          Expand-Archive dist/mothref-uhd53-windows-x86_64.zip 'Windows test'
+          Expand-Archive dist/mothref-uhd53-test2-windows-x86_64.zip 'Windows test'
           cd 'Windows test'
           python ../packaging/windows/test_uhd.py
       - run: cargo clippy --locked --release --target x86_64-pc-windows-msvc -p moth-render -p mothref --all-targets -- -D warnings
       - uses: actions/upload-artifact@v4
         with:
           name: uhd53
-          path: dist/mothref-uhd53-windows-x86_64.zip
+          path: dist/mothref-uhd53-test2-windows-x86_64.zip
           if-no-files-found: error

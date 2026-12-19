@@ -14,7 +14,7 @@ exe = Path("mothref.exe").resolve()
 
 def check(log, software):
     print(log[-3000:], flush=True)
-    for marker in ["window created", "initial adapter", f"software={str(software).lower()}",
+    for marker in ["Windows UHD test 2", "window created", "initial adapter", f"software={str(software).lower()}",
                    "creating window surface", "creating graphics device", "backend: Dx12",
                    "device ready", "configuring surface", "creating render pipelines",
                    "acquiring first frame", "submitting first frame", "first frame presented"]:

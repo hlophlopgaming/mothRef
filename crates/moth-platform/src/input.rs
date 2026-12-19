@@ -5,6 +5,9 @@ mod wayland;
 #[cfg(target_os = "windows")]
 mod windows;
 use winit::event::{ElementState, Force, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
+/// Windows OLE file drops do not carry the release position through winit.
+pub const CENTER_FIRST_FILE_DROP: bool = cfg!(target_os = "windows");
+
 /// A pointer's source is preserved for touch-sized hit testing and pen behavior.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {

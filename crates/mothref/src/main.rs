@@ -46,7 +46,7 @@ fn main() -> anyhow::Result<()> {
         )
         .init();
     tracing::info!(
-        "MothRef {} Windows UHD test 1: starting",
+        "MothRef {} Windows UHD test 2: starting",
         env!("CARGO_PKG_VERSION")
     );
     if crashed.is_some() {

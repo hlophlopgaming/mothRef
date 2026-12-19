@@ -3493,7 +3493,23 @@ impl App {
                 self.input.pan_time = None;
                 self.input.pending_focus = None;
             }
-            WindowEvent::DroppedFile(path) => self.import(path),
+            WindowEvent::DroppedFile(path) => {
+                let board = &self.workspace.board;
+                let first_drop = moth_platform::input::CENTER_FIRST_FILE_DROP
+                    && board.scene.is_empty()
+                    && board.file.path.is_empty()
+                    && !board.file.dirty
+                    && !is_board_file(&path);
+                let queued = board.intake.burst.queued();
+                self.import(path);
+                if first_drop && self.workspace.board.intake.burst.queued() > queued {
+                    // Ignore the stale pointer from before the drag and use the canvas center.
+                    self.input.cursor = None;
+                    if self.workspace.library {
+                        self.activate(0);
+                    }
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 let Some(key) = input::key(&event) else {
                     return;
