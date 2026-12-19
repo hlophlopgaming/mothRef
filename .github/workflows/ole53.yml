@@ -105,7 +105,7 @@ jobs:
             (Get-ChildItem "$env:LOCALAPPDATA\mothref" -Recurse -Filter board.moth | Measure-Object Length -Sum).Sum
           }
           [Probe]::ControlDrop($path)
-          foreach ($case in 'library','board','open-png') {
+          foreach ($case in 'library','new-board','board','open-png') {
             $env:LOCALAPPDATA=Join-Path $env:RUNNER_TEMP $case
             mkdir $env:LOCALAPPDATA | Out-Null
             $options=@{}
@@ -115,12 +115,21 @@ jobs:
             try {
               Start-Sleep 5
               $p.Refresh()
+              if ($case -eq 'new-board') {
+                $shell=New-Object -ComObject WScript.Shell
+                if (!$shell.AppActivate($p.Id)) {throw 'Cannot focus window'}
+                Start-Sleep -Milliseconds 400
+                [Windows.Forms.SendKeys]::SendWait('^n')
+                Start-Sleep 2
+              }
               $before=BoardSize
               $pixels=[Probe]::Pixels()
               $result='control'
               if ($case -ne 'open-png') {$result=[Probe]::Drag($p.MainWindowHandle,$path)}
               Start-Sleep 4
               Write-Output "OBS case=$case effect=$result bytes=$before -> $(BoardSize) magenta=$pixels -> $([Probe]::Pixels())"
+              if ($case -ne 'open-png' -and ($result -ne 'Copy' -or (BoardSize) -le $before)) {throw 'Native drop was not recorded'}
+              if ($case -ne 'library' -and [Probe]::Pixels() -lt 100) {throw 'Missing PNG on board'}
               Get-Content "$env:LOCALAPPDATA\mothref\recovery\logs\mothref.log" | Select-String 'device ready|ERROR'
             } finally {if (!$p.HasExited) {$p.Kill()}}
           }
