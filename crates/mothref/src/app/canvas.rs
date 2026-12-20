@@ -74,6 +74,22 @@ pub(super) fn canvas(ui: &mut egui::Ui, mut c: Canvas<'_>) -> Vec<Intent> {
             marquee(ui, &c);
             annotation_cursor(ui, &c, &view);
         });
+    if c.board.group_edits.solo.is_some() && !c.overlay {
+        egui::Area::new(egui::Id::unique("exit_solo"))
+            .anchor(
+                egui::Align2::CENTER_TOP,
+                egui::vec2(
+                    0.,
+                    view.safe_area.top() + f32::from(moth_ui::tokens(ui.ctx()).space_s),
+                ),
+            )
+            .show(ui.ctx(), |ui| {
+                let action = super::bindings::Action::LeaveSolo;
+                if super::surfaces::button(ui, action, c.enabled, c.registry, true, false) {
+                    intents.push(Intent::Action(action));
+                }
+            });
+    }
     intents.insert(0, Intent::View(view));
     intents.extend(super::intent::intents_from_actions(actions));
     intents
@@ -560,7 +576,12 @@ fn selection(
             count += 1;
         }
         if let Some(rect) = marquee {
-            count = board.scene.query(rect).len();
+            count = board
+                .scene
+                .query(rect)
+                .into_iter()
+                .filter(|item| board.presented(item))
+                .count();
             bounds = egui::Rect::from_min_size(
                 egui::pos2(rect.x, rect.y),
                 egui::vec2(rect.width, rect.height),
@@ -726,7 +747,15 @@ fn input(ui: &mut egui::Ui, c: &mut Canvas<'_>, view: &View, intents: &mut Vec<I
             && let Some(item) = hit_at(board, view, pos, 0.)
         {
             if let Some(target) = note_link_at(ui.ctx(), item, &view.camera, pos) {
-                intents.push(Intent::JumpToItem(target));
+                intents.push(match target {
+                    NoteTarget::Item(id) => Intent::JumpToItem(id),
+                    NoteTarget::File(path) if super::is_board_file(path) => {
+                        Intent::OpenPath(path.to_owned())
+                    }
+                    NoteTarget::File(path) => {
+                        Intent::Export(moth_platform::export::Target::NoteFile(path.to_owned()))
+                    }
+                });
             } else if !board.locked
                 && super::selection::target(&board.scene, board.entered, item.id) == item.id
                 && let Some(at) = note_checkbox_at(ui.ctx(), item, &view.camera, pos)
@@ -781,9 +810,11 @@ fn input(ui: &mut egui::Ui, c: &mut Canvas<'_>, view: &View, intents: &mut Vec<I
                                     Save | Library | CloseTab | NextTab if available => {
                                         Some((index, action))
                                     }
-                                    NoteHeading | NoteBullet | NoteNumbered | NoteChecklist
-                                    | NoteBold | NoteItalic | NoteUnderline | NoteStrike
-                                    | NoteHighlight | NoteClearFormatting
+                                    NoteInsertLink | NoteTitle | NoteQuote | NoteCode
+                                    | NoteCenter | NoteCopyStyle | NotePasteStyle | NoteHeading
+                                    | NoteBullet | NoteNumbered | NoteChecklist | NoteBold
+                                    | NoteItalic | NoteUnderline | NoteStrike | NoteHighlight
+                                    | NoteClearFormatting
                                         if text_focused && available =>
                                     {
                                         Some((index, action))
@@ -833,6 +864,10 @@ fn input(ui: &mut egui::Ui, c: &mut Canvas<'_>, view: &View, intents: &mut Vec<I
                                                 || matches!(
                                                     (action, active_line),
                                                     (NoteHeading, Some(NoteLine::Heading))
+                                                        | (NoteTitle, Some(NoteLine::Title))
+                                                        | (NoteQuote, Some(NoteLine::Quote))
+                                                        | (NoteCode, Some(NoteLine::Code))
+                                                        | (NoteCenter, Some(NoteLine::Center))
                                                         | (NoteBullet, Some(NoteLine::Bullet))
                                                         | (
                                                             NoteNumbered,
@@ -854,6 +889,7 @@ fn input(ui: &mut egui::Ui, c: &mut Canvas<'_>, view: &View, intents: &mut Vec<I
                             };
                             if editing.kind != NoteKind::Label {
                                 let formatting = [
+                                    NoteTitle,
                                     NoteHeading,
                                     NoteBold,
                                     NoteItalic,
@@ -861,11 +897,22 @@ fn input(ui: &mut egui::Ui, c: &mut Canvas<'_>, view: &View, intents: &mut Vec<I
                                     NoteStrike,
                                     NoteHighlight,
                                 ];
-                                let start = usize::from(editing.kind == NoteKind::List);
+                                let start = 2 * usize::from(editing.kind == NoteKind::List);
                                 editor_action = row(ui, &formatting[start..]).or(editor_action);
                                 editor_action = row(
                                     ui,
-                                    &[NoteBullet, NoteNumbered, NoteChecklist, NoteClearFormatting],
+                                    &[
+                                        NoteBullet,
+                                        NoteNumbered,
+                                        NoteChecklist,
+                                        NoteClearFormatting,
+                                        NoteQuote,
+                                        NoteCode,
+                                        NoteCenter,
+                                        NoteInsertLink,
+                                        NoteCopyStyle,
+                                        NotePasteStyle,
+                                    ],
                                 )
                                 .or(editor_action);
                             }
@@ -1606,7 +1653,7 @@ fn note_editor(
         .min(width / 4.);
     let ink = note_ink(tokens, editing.kind);
     let markup = editing.markup || editing.inline_typing.is_some_and(|style| style != 0);
-    let list = super::note_edit::active_lines(editing, cursor).is_some_and(NoteLine::is_list);
+    let indent = markup && !editing.draft.text.is_empty();
     let frame = if editing.kind == NoteKind::Label {
         egui::Frame::new()
     } else {
@@ -1651,7 +1698,11 @@ fn note_editor(
             let styles = styles.borrow();
             if markup && styles.len() == text.len() {
                 let job = editable_note_job(text, &styles, font_size, width, ink);
-                ui.ctx().fonts_mut(|fonts| fonts.layout_job(job))
+                center_rows(
+                    ui.ctx().fonts_mut(|fonts| fonts.layout_job(job)),
+                    text,
+                    Some(width),
+                )
             } else {
                 note_galley(ui.ctx(), text, font_size, Some(width), ink)
             }
@@ -1664,7 +1715,7 @@ fn note_editor(
             .event_filter(egui::EventFilter {
                 horizontal_arrows: true,
                 vertical_arrows: true,
-                tab: list,
+                tab: indent,
                 escape: true,
             })
             .char_limit(moth_scene::MAX_NOTE_BYTES)
@@ -1701,7 +1752,14 @@ fn editable_note_job(
         let size = font_size * style.scale();
         let prefix = line.len() - body.len();
         if prefix > 0 {
-            let format = if matches!(style, NoteLine::Heading | NoteLine::Plain) {
+            let format = if matches!(
+                style,
+                NoteLine::Heading
+                    | NoteLine::Title
+                    | NoteLine::Center
+                    | NoteLine::Code
+                    | NoteLine::Plain
+            ) {
                 egui::TextFormat {
                     font_id: egui::FontId::proportional(0.01),
                     color: egui::Color32::TRANSPARENT,
@@ -1718,7 +1776,7 @@ fn editable_note_job(
             job.append(
                 &body[start..end],
                 0.,
-                span_format(group[0], size, ink, highlight),
+                paragraph_format(style, group[0], size, ink, highlight),
             );
             start = end;
         }
@@ -1747,6 +1805,27 @@ fn note_galley(
     ctx.fonts_mut(|fonts| fonts.layout_job(job))
 }
 
+fn center_rows(
+    mut galley: std::sync::Arc<egui::Galley>,
+    text: &str,
+    width: Option<f32>,
+) -> std::sync::Arc<egui::Galley> {
+    if text.contains("-> ") {
+        let width = width.unwrap_or_else(|| galley.size().x);
+        let mut lines = text.split('\n');
+        let mut line = lines.next();
+        for row in &mut std::sync::Arc::make_mut(&mut galley).rows {
+            if line.is_some_and(|s| NoteLine::parse(s).1 == NoteLine::Center) {
+                row.pos.x = ((width - row.size.x) * 0.5).max(0.);
+            }
+            if row.ends_with_newline {
+                line = lines.next();
+            }
+        }
+    }
+    galley
+}
+
 fn formatted_note(
     ctx: &egui::Context,
     text: &str,
@@ -1756,7 +1835,7 @@ fn formatted_note(
     markup: bool,
     kind: NoteKind,
 ) -> std::sync::Arc<egui::Galley> {
-    if !markup && !text.contains(ITEM_LINK_PREFIX) {
+    if !markup && !has_link(text) {
         return note_galley(ctx, text, size, width, color);
     }
     let highlight = if kind == NoteKind::Label {
@@ -1779,7 +1858,12 @@ fn formatted_note(
     } else {
         note_layout_job(text, style)
     };
-    ctx.fonts_mut(|fonts| fonts.layout_job(job))
+    let galley = ctx.fonts_mut(|fonts| fonts.layout_job(job));
+    if markup {
+        center_rows(galley, text, width)
+    } else {
+        galley
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -1857,7 +1941,13 @@ fn note_layout_job(text: &str, style: NoteLayout) -> egui::text::LayoutJob {
         };
         job.append(indent, 0., base.clone());
         job.append(&line_style.marker(), 0., base.clone());
-        if let Some((_, label)) = parse_item_link(body, style.link_label) {
+        if line_style == NoteLine::Code {
+            job.append(
+                body,
+                0.,
+                paragraph_format(line_style, 0, font, color, style.highlight),
+            );
+        } else if let Some((_, label)) = parse_note_link(body, style.link_label) {
             job.append(
                 label,
                 0.,
@@ -1873,12 +1963,31 @@ fn note_layout_job(text: &str, style: NoteLayout) -> egui::text::LayoutJob {
                 job.append(
                     run.text,
                     0.,
-                    span_format(run.style, font, color, style.highlight),
+                    paragraph_format(line_style, run.style, font, color, style.highlight),
                 );
             }
         }
     }
     job
+}
+
+fn paragraph_format(
+    line: NoteLine,
+    bits: u8,
+    size: f32,
+    color: egui::Color32,
+    highlight: egui::Color32,
+) -> egui::TextFormat {
+    let mut format = span_format(bits, size, color, highlight);
+    match line {
+        NoteLine::Code => {
+            format.font_id = egui::FontId::monospace(size);
+            format.background = highlight.gamma_multiply(0.35);
+        }
+        NoteLine::Quote => format.italics = true,
+        _ => {}
+    }
+    format
 }
 
 /// The [`egui::TextFormat`] for one inline run, carrying bold/italic faces and the
@@ -2025,13 +2134,27 @@ fn fitted_note(
     (galley, inset, scale)
 }
 
+pub(super) fn has_link(text: &str) -> bool {
+    text.contains(ITEM_LINK_PREFIX) || text.contains("file://") || text.contains("](")
+}
+
 const ITEM_LINK_PREFIX: &str = "mothref://item/";
 
 pub(super) fn item_link(id: Uuid) -> String {
     format!("{ITEM_LINK_PREFIX}{id}")
 }
 
-fn parse_item_link<'a>(body: &'a str, default_label: &'a str) -> Option<(Uuid, &'a str)> {
+#[derive(Debug, PartialEq)]
+enum NoteTarget<'a> {
+    Item(Uuid),
+    File(&'a std::path::Path),
+}
+
+pub(super) fn link_line(body: &str) -> bool {
+    parse_note_link(body, "•").is_some()
+}
+
+fn parse_note_link<'a>(body: &'a str, default_label: &'a str) -> Option<(NoteTarget<'a>, &'a str)> {
     let body = body.trim();
     let (destination, label) = if let Some(link) = body.strip_prefix('[') {
         let (label, destination) = link.strip_suffix(')')?.split_once("](")?;
@@ -2039,8 +2162,38 @@ fn parse_item_link<'a>(body: &'a str, default_label: &'a str) -> Option<(Uuid, &
     } else {
         (body, default_label)
     };
-    let id = Uuid::try_parse(destination.strip_prefix(ITEM_LINK_PREFIX)?).ok()?;
-    (id.get_version_num() == 7 && !label.is_empty()).then_some((id, label))
+    if label.is_empty() {
+        return None;
+    }
+    if let Some(value) = destination.strip_prefix(ITEM_LINK_PREFIX) {
+        let id = Uuid::try_parse(value).ok()?;
+        return (id.get_version_num() == 7).then_some((NoteTarget::Item(id), label));
+    }
+    let raw = destination.strip_prefix("file://").unwrap_or(destination);
+    let path = if raw.as_bytes().get(2) == Some(&b':')
+        && raw.starts_with('/')
+        && raw.as_bytes()[1].is_ascii_alphabetic()
+        && std::path::MAIN_SEPARATOR == '\\'
+    {
+        &raw[1..]
+    } else {
+        raw
+    };
+    if path.starts_with("//")
+        || path.starts_with("\\\\")
+        || path.contains(['"', '\0'])
+        || path.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let path = std::path::Path::new(path);
+    (path.is_absolute()
+        && path.file_name().is_some()
+        && (body.starts_with('[') || destination.starts_with("file://")))
+    .then_some((
+        NoteTarget::File(path),
+        if body.starts_with('[') { label } else { raw },
+    ))
 }
 
 fn note_line(line: &str, markup: bool) -> (&str, NoteLine, &str) {
@@ -2051,8 +2204,11 @@ fn note_line(line: &str, markup: bool) -> (&str, NoteLine, &str) {
     }
 }
 
-fn note_body_chars(body: &str, markup: bool) -> usize {
-    if let Some((_, label)) = parse_item_link(body, moth_ui::text(moth_ui::Text::JumpToItem)) {
+fn note_body_chars(body: &str, markup: bool, style: NoteLine) -> usize {
+    if style == NoteLine::Code {
+        return body.chars().count();
+    }
+    if let Some((_, label)) = parse_note_link(body, moth_ui::text(moth_ui::Text::JumpToItem)) {
         label.chars().count() + usize::from(body.ends_with('\n'))
     } else if markup {
         moth_scene::inline_spans(body)
@@ -2089,15 +2245,15 @@ fn note_position(
     (galley, local)
 }
 
-fn note_link_at(
+fn note_link_at<'a>(
     ctx: &egui::Context,
-    item: &Item,
+    item: &'a Item,
     camera: &Camera,
     pos: egui::Pos2,
-) -> Option<Uuid> {
+) -> Option<NoteTarget<'a>> {
     let text = item.note()?;
     if item.transform.opacity <= 0.
-        || !text.contains(ITEM_LINK_PREFIX)
+        || !has_link(text)
         || !note_text_visible(item, camera.zoom, ctx.pixels_per_point())
     {
         return None;
@@ -2124,12 +2280,13 @@ fn note_link_at(
     for line in text.split_inclusive('\n') {
         let (indent, style, body) = note_line(line, markup);
         start += indent.chars().count() + style.marker().chars().count();
-        if let Some((id, label)) = parse_item_link(body, label)
+        if style != NoteLine::Code
+            && let Some((id, label)) = parse_note_link(body, label)
             && (start..start + label.chars().count()).contains(&character)
         {
             return Some(id);
         }
-        start += note_body_chars(body, markup);
+        start += note_body_chars(body, markup, style);
     }
     None
 }
@@ -2169,8 +2326,9 @@ fn note_checkbox_at(
             }
         }
         raw_offset += line.len();
-        display_offset +=
-            indent.chars().count() + style.marker().chars().count() + note_body_chars(body, true);
+        display_offset += indent.chars().count()
+            + style.marker().chars().count()
+            + note_body_chars(body, true, style);
     }
     None
 }
@@ -2292,6 +2450,24 @@ mod tests {
 
     use super::*;
     #[test]
+    fn local_links_require_an_absolute_path_and_preserve_spaces() {
+        let path = std::env::temp_dir().join("Этюд 1.moth");
+        let text = format!("[Доска]({})", path.display());
+        assert_eq!(
+            parse_note_link(&text, "Jump"),
+            Some((NoteTarget::File(&path), "Доска"))
+        );
+        for invalid in [
+            "[Bad](../board.moth)",
+            "file://host/a",
+            "[Bad](//host/path)",
+            "[Bad](javascript:open)",
+        ] {
+            assert!(parse_note_link(invalid, "Jump").is_none());
+        }
+    }
+
+    #[test]
     fn board_link_is_clickable_after_formatted_text_and_survives_zoom() {
         let ctx = egui::Context::default();
         let target = Uuid::now_v7();
@@ -2328,7 +2504,7 @@ mod tests {
                 let on_link = origin + row.rect().center().to_vec2() * scale;
                 assert_eq!(
                     note_link_at(ui.ctx(), &item, &camera, on_link),
-                    Some(target)
+                    Some(NoteTarget::Item(target))
                 );
                 let checkbox = galley
                     .rows
@@ -2348,10 +2524,10 @@ mod tests {
         });
         output.textures_delta.clear();
         assert_eq!(
-            parse_item_link(&item_link(target), "Jump"),
-            Some((target, "Jump"))
+            parse_note_link(&item_link(target), "Jump"),
+            Some((NoteTarget::Item(target), "Jump"))
         );
-        assert!(parse_item_link("[External](https://example.com)", "Jump").is_none());
+        assert!(parse_note_link("[External](https://example.com)", "Jump").is_none());
     }
 
     #[test]
@@ -2383,6 +2559,7 @@ mod tests {
             item.transform.note_color = 2;
             item.transform.note_wrap = true;
             let mut editing = Editing {
+                parent: None,
                 id: item.id,
                 original: super::super::note_edit::Draft::from_source(text, false),
                 draft: super::super::note_edit::Draft::from_source(text, false),
@@ -2430,6 +2607,7 @@ mod tests {
         let ctx = egui::Context::default();
         moth_ui::theme(&ctx, &moth_ui::Tokens::LIGHT);
         let mut editing = Editing {
+            parent: None,
             id: Uuid::now_v7(),
             original: super::super::note_edit::Draft::default(),
             draft: super::super::note_edit::Draft::from_source("□ ", true),
@@ -2509,6 +2687,7 @@ mod tests {
         let ctx = egui::Context::default();
         moth_ui::theme(&ctx, &moth_ui::Tokens::LIGHT);
         let mut editing = Editing {
+            parent: None,
             id: Uuid::now_v7(),
             original: super::super::note_edit::Draft::default(),
             draft: super::super::note_edit::Draft::default(),
@@ -2608,6 +2787,7 @@ mod tests {
             item.transform.note_font_size = 24.;
             item.transform.note_wrap = true;
             let mut editing = Editing {
+                parent: None,
                 id: item.id,
                 original: super::super::note_edit::Draft::from_source(text, false),
                 draft: super::super::note_edit::Draft::from_source(text, false),
@@ -2661,6 +2841,7 @@ mod tests {
         let mut item = Item::text("", rect, None);
         item.transform.note_font_size = font_size;
         let mut editing = Editing {
+            parent: None,
             id: item.id,
             original: super::super::note_edit::Draft::default(),
             draft: super::super::note_edit::Draft::from_source("Reference\nSecond line", false),

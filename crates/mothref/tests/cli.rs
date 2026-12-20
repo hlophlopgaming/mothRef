@@ -945,6 +945,31 @@ fn labels_and_lists_keep_their_kind_and_text_after_reopen() {
 }
 
 #[test]
+fn note_parent_and_heading_survive_reopen() {
+    let cli = Native::new();
+    cli.op("create", &[]);
+    let added = cli.op("add", &[cli.image().to_str().unwrap()]);
+    let image = added["results"][0]["id"].as_str().unwrap();
+    let note = cli.op("note", &["--parent", image, "## Заголовок\n> Цитата"]);
+    let group = note["results"][0]["item"]["parent"].as_str().unwrap();
+    let heading = cli.op("note", &["--kind", "heading", "--parent", group, "Study"]);
+    assert_eq!(
+        heading["results"][0]["item"]["transform"]["note_kind"],
+        "label"
+    );
+    let info = cli.info();
+    assert_eq!(
+        info["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["parent"] == group)
+            .count(),
+        3
+    );
+}
+
+#[test]
 fn note_color_survives_create_edit_and_reopen() {
     let cli = Native::new();
     cli.op("create", &[]);

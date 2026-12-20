@@ -798,5 +798,42 @@
   },
   "RecallView9": {
     "gui_only": "Interactive camera, bookmark, comparison or preview control on the current viewport. No scene mutation."
+  },
+  "NoteTitle": {
+    "operation": "edit"
+  },
+  "NoteQuote": {
+    "operation": "edit"
+  },
+  "NoteCode": {
+    "operation": "edit"
+  },
+  "NoteCenter": {
+    "operation": "edit"
+  },
+  "NoteCopyStyle": {
+    "operation": "edit"
+  },
+  "NotePasteStyle": {
+    "operation": "edit"
+  },
+  "ParentFirst": {
+    "operation": "parent"
+  },
+  "SoloGroup": {
+    "gui_only": "Temporary viewport isolation and camera restoration."
+  },
+  "LeaveSolo": {
+    "gui_only": "Temporary viewport isolation and camera restoration."
+  },
+  "NoteInsertLink": {
+    "operation": "edit"
+  },
+  "AddHeading": {
+    "operation": "note",
+    "parameters": {"kind":"heading"}
+  },
+  "CloseGroup": {
+    "gui_only": "Leave the current group selection scope. CLI addresses UUIDs directly."
   }
 }

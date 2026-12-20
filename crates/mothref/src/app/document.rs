@@ -167,6 +167,8 @@ pub(super) struct FileState {
 /// Group titles and colors chosen but not journaled yet, shown at once.
 #[derive(Default)]
 pub(super) struct GroupEdits {
+    pub(super) first: Option<Uuid>,
+    pub(super) solo: Option<(Uuid, Camera, bool)>,
     /// Group whose title is being typed, with the draft; shown once the group exists.
     pub(super) renaming: Option<(Uuid, String)>,
     /// Titles and colors already chosen but not yet journaled, shown at once so a slow
@@ -301,6 +303,13 @@ impl Document {
         if self.entered.is_some_and(|id| self.scene.get(id).is_none()) {
             self.entered = None;
         }
+        if self
+            .group_edits
+            .solo
+            .is_some_and(|(id, _, _)| self.scene.get(id).is_none())
+        {
+            self.leave_solo();
+        }
         let scene = &self.scene;
         self.group_edits.pending_styles.retain(|id, style| {
             scene
@@ -350,7 +359,26 @@ impl Document {
         self.ui_id
     }
 
+    pub(super) fn leave_solo(&mut self) {
+        if let Some((id, camera, view)) = self.group_edits.solo.take() {
+            self.view.camera = camera;
+            self.appearance.view = view;
+            self.entered = self.scene.get(id).and_then(|i| i.parent);
+            self.selection.clear();
+            if self.scene.get(id).is_some() {
+                self.selection.insert(id);
+                self.selection.extend(self.scene.descendants(id));
+            }
+        }
+    }
+
     pub(super) fn presented(&self, item: &Item) -> bool {
+        if let Some((group, _, _)) = self.group_edits.solo
+            && item.id != group
+            && !self.scene.ancestors(item.id).any(|p| p == group)
+        {
+            return false;
+        }
         self.appearance.presents(self.view.compact, item)
     }
     pub(super) fn visible(&self, library: bool) -> Vec<&Item> {
@@ -729,7 +757,9 @@ impl Document {
         })
     }
     pub(super) fn fit(&mut self) {
-        if self.intake.loading_bounds.is_some() {
+        if let Some((id, _, _)) = self.group_edits.solo {
+            self.view.fit_bounds(self.scene.get(id).map(|i| i.rect));
+        } else if self.intake.loading_bounds.is_some() {
             self.view.fit_bounds(self.intake.loading_bounds);
         } else {
             self.view.fit(&self.scene);
@@ -1766,6 +1796,17 @@ mod tests {
         board.entered = None;
         board.selection = HashSet::from([loose.id]);
         assert_eq!(grab(&board, [0., 0.]), Some((None, 0)));
+        board.selection.clear();
+        board.group_edits.solo = Some((group.id, camera, false));
+        board.entered = Some(group.id);
+        board.view.camera.zoom = 3.;
+        assert!(!board.presented(&loose));
+        assert!(board.presented(&member));
+        assert_eq!(grab(&board, [98., 101.]), None);
+        board.leave_solo();
+        assert_eq!(board.view.camera.zoom, camera.zoom);
+        assert!(board.presented(&loose));
+        assert_eq!(board.selection, HashSet::from([group.id, member.id]));
         board.boards.finish().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }

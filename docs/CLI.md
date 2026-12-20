@@ -65,7 +65,7 @@ explicit ids. Angles are radians; points/rectangles use comma-separated numbers.
 | `save BOARD [NEW.moth]` | Checkpoint BOARD, or save to a new destination |
 | `add BOARD [IMAGE ...]` | Add local images; `--at x,y` is available for one image; `--group-origin` groups them by source folder |
 | `add BOARD --url URL` | Explicit HTTP(S) image download; optional `--at x,y` |
-| `note BOARD TEXT` | Add a note, borderless label or list with `--kind note\|label\|list` and `--note-color 0..7`. Optional `--at x,y` |
+| `note BOARD TEXT` | Add a note, borderless label or list with `--kind note\|label\|list\|heading` and `--note-color 0..7`. Optional `--at x,y` |
 | `stroke BOARD` | Draw a vector stroke from repeated `--point x,y`, or attach an arrow with `--style arrow --from UUID --to UUID`. Optional `--width N` and `--color 0xRRGGBB` |
 | `info BOARD` | Inspect state; `--offset 0 --limit 1000` (page size capped at 1000) |
 | `check BOARD` | Read native integrity/recovery status; recovered/torn files fail; saving the board, in place or to a new file, removes a torn tail after its originals |
@@ -135,6 +135,9 @@ separate JPEGs. Transparent areas are composited on white.
 
 
 Use `group-edit` for group titles. `edit --name` renames images, notes and strokes.
+
+Use `note BOARD TEXT --parent UUID` (JSON `parent`) with an existing group or image. Images get a new named group containing the image and note. Use the returned `item.parent` for additional notes. The `parent` command also wraps a leaf target in a group. Use `--kind heading` for a large borderless label.
+Start lines with `## ` for a large heading, `> ` for a quote, `-> ` to center, three backticks and a space for literal code, `. ` for a bullet or `[ ] ` for a task. Put `[label](/absolute/path)` or `file:///absolute/path` on a separate line. In the GUI a click opens a board or reveals another file in the file manager.
 
 Notes recognize `# Heading`, `- Item`, `1. Item`, `- [ ] To do` and
 `- [x] Done` at the start of a line. Indent list entries by two spaces to nest them.

@@ -51,6 +51,14 @@ pub enum NoteLine {
     Plain,
     /// A larger heading.
     Heading,
+    /// Larger display heading.
+    Title,
+    /// Quoted paragraph.
+    Quote,
+    /// Preformatted monospace paragraph.
+    Code,
+    /// Horizontally centered paragraph.
+    Center,
     /// An unordered list entry.
     Bullet,
     /// A numbered list entry.
@@ -65,7 +73,7 @@ impl NoteLine {
         let content = line.trim_start_matches([' ', '\t']);
         let indent = &line[..line.len() - content.len()];
         let (style, body) = Self::split_prefix(content);
-        if style.is_list() || (indent.is_empty() && style == Self::Heading) {
+        if style != Self::Plain {
             return (indent, style, body);
         }
         if let Some(body) = line.strip_prefix('\\')
@@ -79,6 +87,14 @@ impl NoteLine {
     fn split_prefix(line: &str) -> (Self, &str) {
         for (prefix, style) in [
             ("# ", Self::Heading),
+            ("## ", Self::Title),
+            ("> ", Self::Quote),
+            ("``` ", Self::Code),
+            ("-> ", Self::Center),
+            (". ", Self::Bullet),
+            ("[ ] ", Self::Check(false)),
+            ("[x] ", Self::Check(true)),
+            ("[X] ", Self::Check(true)),
             ("- [ ] ", Self::Check(false)),
             ("- [x] ", Self::Check(true)),
             ("- [X] ", Self::Check(true)),
@@ -112,6 +128,7 @@ impl NoteLine {
     /// The marker prepended to the visible body.
     pub fn marker(self) -> Cow<'static, str> {
         Cow::Borrowed(match self {
+            Self::Quote => "❯ ",
             Self::Bullet => "• ",
             Self::Check(false) => "□ ",
             Self::Check(true) => "▣ ",
@@ -122,7 +139,11 @@ impl NoteLine {
 
     /// Relative heading size in the note's coordinate space.
     pub fn scale(self) -> f32 {
-        if self == Self::Heading { 1.35 } else { 1. }
+        match self {
+            Self::Heading => 1.35,
+            Self::Title => 1.8,
+            _ => 1.,
+        }
     }
 
     /// The editable text prefix for this style. List markers stay visible while typing.
@@ -130,6 +151,10 @@ impl NoteLine {
         Cow::Borrowed(match self {
             Self::Plain => "",
             Self::Heading => "# ",
+            Self::Title => "## ",
+            Self::Quote => "> ",
+            Self::Code => "``` ",
+            Self::Center => "-> ",
             Self::Bullet => "• ",
             Self::Check(false) => "□ ",
             Self::Check(true) => "▣ ",
@@ -283,6 +308,21 @@ mod tests {
             NoteLine::parse(r"\- literal"),
             ("", NoteLine::Plain, "- literal")
         );
+    }
+
+    #[test]
+    fn paragraph_shortcuts_preserve_indent_and_unicode() {
+        for (marker, style) in [
+            (". ", NoteLine::Bullet),
+            ("[ ] ", NoteLine::Check(false)),
+            ("> ", NoteLine::Quote),
+            ("## ", NoteLine::Title),
+            ("-> ", NoteLine::Center),
+            ("``` ", NoteLine::Code),
+        ] {
+            let line = format!("  {marker}Этюд");
+            assert_eq!(NoteLine::parse(&line), ("  ", style, "Этюд"));
+        }
     }
 
     #[test]

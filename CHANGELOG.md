@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Notes support two heading sizes, quotes, code, centering, indentation, formatting copy and paste, and links to local files. Insert a heading label for a large title without a card.
+- Create a note with an image or group selected to keep them together. Use Parent to first selected for existing items. View a group alone and press Esc to return. Layers supports F2 for individual items and shows source, dimensions and status icons.
+
 - Pen and marker strokes now share a collapsible Drawing Vector Layer by default. Choose Settings → Canvas → Brush strokes to keep each stroke on its own layer.
 
 - On Windows, use DirectX 12 on affected Intel Gen 9–11 integrated GPUs and reveal the blank board when dropping the first images from the Library (#53).

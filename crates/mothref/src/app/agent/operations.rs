@@ -101,7 +101,10 @@ pub(super) enum Operation {
     #[command(about = "Add a formatted text note sized to its content.")]
     Note {
         text: String,
-        #[arg(long, value_parser = ["note", "label", "list"])]
+        /// Anchor to an image or add directly to a group.
+        #[arg(long)]
+        parent: Option<String>,
+        #[arg(long, value_parser = ["note", "label", "list", "heading"])]
         kind: Option<String>,
         #[arg(long, value_parser = super::cli::pair, allow_hyphen_values = true)]
         at: Option<[f32; 2]>,
@@ -792,13 +795,19 @@ impl Session {
             }
             Note {
                 mut text,
+                parent,
                 at,
                 kind,
                 note_color,
             } => {
                 use moth_scene::{NoteKind, NoteLine};
-                let kind = NoteKind::from_code(kind.as_deref().unwrap_or("note"))
-                    .context("kind must be note, label or list")?;
+                let heading = kind.as_deref() == Some("heading");
+                let kind = if heading {
+                    NoteKind::Label
+                } else {
+                    NoteKind::from_code(kind.as_deref().unwrap_or("note"))
+                        .context("kind must be note, label, heading or list")?
+                };
                 let note_color = note_color.unwrap_or(0);
                 ensure!(
                     note_color < moth_scene::NOTE_COLORS,
@@ -825,7 +834,8 @@ impl Session {
                     text.len() <= moth_scene::MAX_NOTE_BYTES,
                     "note exceeds the text limit"
                 );
-                let font_size = moth_scene::NOTE_FONT_SIZE;
+                let font_size =
+                    moth_scene::NOTE_FONT_SIZE * if heading { NoteLine::Title.scale() } else { 1. };
                 let wrap = kind == NoteKind::Card;
                 let width = wrap.then_some(font_size * moth_ui::theme::NOTE_WIDTH_EM);
                 let size = self.measure_note(&text, font_size, width, markup, kind);
@@ -840,8 +850,22 @@ impl Session {
                 item.transform.note_kind = kind;
                 item.transform.note_color = note_color;
                 let identity = item.id.to_string();
-                let geometry = item_json(&item);
-                self.apply(vec![Command::Insert(item)])?;
+                let parent = parent.as_deref().map(id).transpose()?;
+                if let Some(parent) = parent {
+                    ensure!(
+                        self.scene
+                            .get(parent)
+                            .is_some_and(|i| i.is_group() || i.blob().is_some()),
+                        "note parent must be an image or group"
+                    );
+                }
+                let commands = groups::insert_note(&self.scene, item, parent)
+                    .context("note exceeds hierarchy depth")?;
+                let Some(Command::Insert(note)) = commands.last() else {
+                    unreachable!("note insertion ends with its item")
+                };
+                let geometry = item_json(note);
+                self.apply(commands)?;
                 Ok(json!({"id":identity,"item":geometry}))
             }
             Stroke {
@@ -1268,10 +1292,24 @@ impl Session {
             Parent {
                 id: identity,
                 parent,
-            } => self.apply(vec![Command::SetParent {
-                id: id(&identity)?,
-                parent: parent.as_deref().map(id).transpose()?,
-            }]),
+            } => {
+                let child = id(&identity)?;
+                let parent = parent.as_deref().map(id).transpose()?;
+                if let Some(anchor) = parent
+                    && self.scene.get(anchor).is_some_and(|i| !i.is_group())
+                {
+                    ensure!(
+                        anchor != child && self.scene.get(child).is_some(),
+                        "invalid child"
+                    );
+                    let (_, commands) =
+                        groups::attach(&self.scene, anchor, &HashSet::from([child]))
+                            .context("invalid hierarchy")?;
+                    self.apply(commands)
+                } else {
+                    self.apply(vec![Command::SetParent { id: child, parent }])
+                }
+            }
             Order { mode, ids } => {
                 ensure!(!ids.is_empty(), "order requires explicit ids");
                 let items = self.selected(&ids, false)?;

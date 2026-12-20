@@ -163,6 +163,10 @@ pub enum Icon {
     More,
     /// Click-through control.
     Pointer,
+    /// Closed group or locked board.
+    Locked,
+    /// Attached note in a group.
+    Comment,
     /// Open in another application (the system image viewer).
     OpenExternal,
 }
@@ -409,6 +413,32 @@ pub fn paint(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
         Icon::Arrow => {
             line(&[(3., 15.), (15., 3.), (15., 10.)]);
             line(&[(8., 3.), (15., 3.)]);
+        }
+        Icon::Locked => {
+            line(&[
+                (5., 8.),
+                (5., 5.),
+                (7., 3.),
+                (11., 3.),
+                (13., 5.),
+                (13., 8.),
+            ]);
+            line(&[(3., 8.), (15., 8.), (15., 16.), (3., 16.), (3., 8.)]);
+            line(&[(9., 11.), (9., 13.)]);
+        }
+        Icon::Comment => {
+            line(&[
+                (2., 3.),
+                (16., 3.),
+                (16., 13.),
+                (8., 13.),
+                (4., 16.),
+                (4., 13.),
+                (2., 13.),
+                (2., 3.),
+            ]);
+            line(&[(5., 7.), (13., 7.)]);
+            line(&[(5., 10.), (10., 10.)]);
         }
         Icon::Heading => {
             line(&[(4., 4.), (4., 14.)]);

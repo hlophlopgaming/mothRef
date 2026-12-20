@@ -134,6 +134,9 @@ The first z-sorted selected item/group supplies the anchor; selected members kee
 their relative positions. The GUI context menu offers a persistent mode toggle and grid spacing together;
 the mode displays its own dot grid. See [point snapping](../../docs/CLI.md#point-snapping-on-the-canvas).
 
+Use `note BOARD TEXT --parent UUID` (JSON `parent`) with an existing group or image. Images get a new named group containing the image and note. Use the returned `item.parent` for additional notes. The `parent` command also wraps a leaf target in a group. Use `--kind heading` for a large borderless label.
+Start lines with `## ` for a large heading, `> ` for a quote, `-> ` to center, three backticks and a space for literal code, `. ` for a bullet or `[ ] ` for a task. Put `[label](/absolute/path)` or `file:///absolute/path` on a separate line. In the GUI a click opens a board or reveals another file in the file manager.
+
 Use `note` with `# Heading`, `- Item`, `1. Item` and `- [ ] Task` for
 formatted cards. Use `--kind label` for a borderless literal label or `--kind list`
 for a list card. JSON takes the optional `kind` field. Text and font-size edits reflow the card. Use `edit --note-markup`

@@ -41,7 +41,7 @@
   },
   "note": {
     "description": "Add a formatted text note sized to its content.",
-    "parameters": "text, kind?=note|label|list (note wraps at its initial width), at?=[x,y], note_color?=0..7; omitted at places right of board bounds with 24 board-unit gap"
+    "parameters": "text, parent?=image or group UUID, kind?=note|label|list|heading (note wraps at its initial width), at?=[x,y], note_color?=0..7; omitted at places right of board bounds with 24 board-unit gap"
   },
   "stroke": {
     "description": "Draw a vector stroke or connect two canvas items with an arrow.",
@@ -98,7 +98,7 @@
   },
   "parent": {
     "description": "Reparent an item; cycles and excessive nesting are refused.",
-    "parameters": "id, parent=UUID|null"
+    "parameters": "id, parent=UUID|null (a leaf target gets a named group)"
   },
   "order": {
     "description": "Change image/note z-order; group backdrop order is derived.",

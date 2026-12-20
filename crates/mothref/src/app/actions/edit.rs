@@ -58,11 +58,16 @@ impl App {
                         self.workspace.board.selection.contains(&id) && r.valid() && t.valid()
                     })
             }
-            NoteHeading | NoteBullet | NoteNumbered | NoteChecklist | NoteBold | NoteItalic
-            | NoteUnderline | NoteStrike | NoteHighlight => {
+            NoteInsertLink | NoteTitle | NoteQuote | NoteCode | NoteCenter | NoteCopyStyle
+            | NotePasteStyle | NoteHeading | NoteBullet | NoteNumbered | NoteChecklist
+            | NoteBold | NoteItalic | NoteUnderline | NoteStrike | NoteHighlight => {
                 self.editing.as_ref().is_some_and(|edit| {
                     edit.kind != moth_scene::NoteKind::Label
-                        && (action != NoteHeading || edit.kind != moth_scene::NoteKind::List)
+                        && (action != NotePasteStyle
+                            || super::super::note_edit::copied_style(self.shell.context())
+                                .is_some())
+                        && (!matches!(action, NoteHeading | NoteTitle)
+                            || edit.kind != moth_scene::NoteKind::List)
                 })
             }
             SaveNoteDraft | CancelNoteDraft => self.editing.is_some(),
@@ -73,7 +78,7 @@ impl App {
                     editing,
                 )
             }),
-            Paste | Undo | Redo | Note | AddLabel | AddList => true,
+            Paste | Undo | Redo | Note | AddHeading | AddLabel | AddList => true,
             _ => !self.workspace.board.selection.is_empty(),
         }
     }
@@ -102,8 +107,29 @@ impl App {
                         .collect(),
                 )
             }
-            NoteHeading | NoteBullet | NoteNumbered | NoteChecklist => {
+            NoteInsertLink | NoteTitle | NoteQuote | NoteCode | NoteCenter | NoteCopyStyle
+            | NotePasteStyle | NoteHeading | NoteBullet | NoteNumbered | NoteChecklist => {
+                if action == NoteInsertLink {
+                    super::super::note_edit::insert_link(
+                        self.shell.context(),
+                        self.editing.as_mut()?,
+                    );
+                    return None;
+                }
+                if matches!(action, NoteCopyStyle | NotePasteStyle) {
+                    let edit = self.editing.as_mut()?;
+                    super::super::note_edit::transfer_style(
+                        self.shell.context(),
+                        edit,
+                        action == NotePasteStyle,
+                    );
+                    return None;
+                }
                 let style = match action {
+                    NoteTitle => moth_scene::NoteLine::Title,
+                    NoteQuote => moth_scene::NoteLine::Quote,
+                    NoteCode => moth_scene::NoteLine::Code,
+                    NoteCenter => moth_scene::NoteLine::Center,
                     NoteHeading => moth_scene::NoteLine::Heading,
                     NoteBullet => moth_scene::NoteLine::Bullet,
                     NoteNumbered => moth_scene::NoteLine::Numbered(1),
@@ -259,6 +285,18 @@ impl App {
             }
             Undo => Intent::Undo,
             Redo => Intent::Redo,
+            AddHeading => {
+                let view = &self.workspace.board.view;
+                self.add_note(
+                    view.camera.world(view.viewport.center().into()),
+                    moth_scene::NoteKind::Label,
+                );
+                if let Some(edit) = self.editing.as_mut() {
+                    edit.font_size *= moth_scene::NoteLine::Title.scale();
+                    edit.width *= moth_scene::NoteLine::Title.scale();
+                }
+                return None;
+            }
             Note | AddLabel | AddList => {
                 let view = &self.workspace.board.view;
                 Intent::AddNote(

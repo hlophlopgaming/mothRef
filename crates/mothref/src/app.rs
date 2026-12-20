@@ -38,6 +38,7 @@ enum Pending {
 /// Inline note editor state; the draft is committed (or discarded) on focus loss.
 struct Editing {
     id: Uuid,
+    parent: Option<Uuid>,
     /// Text before editing began, so an unchanged note is not rewritten.
     original: note_edit::Draft,
     /// Live text as the user types.
@@ -705,6 +706,14 @@ impl App {
         let id = Uuid::now_v7();
         self.editing = Some(Editing {
             id,
+            parent: groups::single_root(board)
+                .filter(|id| {
+                    board
+                        .scene
+                        .get(*id)
+                        .is_some_and(|i| i.is_group() || i.blob().is_some())
+                })
+                .or(board.entered),
             original: note_edit::Draft::default(),
             draft: note_edit::Draft::from_source(
                 if kind == NoteKind::List { "• " } else { "" },
@@ -739,6 +748,7 @@ impl App {
         let draft = note_edit::Draft::from_source(text, item.transform.note_markup);
         self.editing = Some(Editing {
             id,
+            parent: item.parent,
             original: draft.clone(),
             draft,
             anchor: [item.rect.x, item.rect.y],
@@ -946,8 +956,16 @@ impl App {
                 let mut item = Item::text(source, rect, board.scene.top());
                 item.id = editing.id;
                 item.transform = transform;
-                item.parent = board.entered;
-                moth_platform::boards::Request::apply(Command::Insert(item), None)
+                let Some(commands) = groups::insert_note(&board.scene, item, editing.parent) else {
+                    editing.error = Some(moth_ui::Text::NoteParentUnavailable);
+                    editing.parent = None;
+                    editing.focus = true;
+                    self.editing = Some(editing);
+                    return;
+                };
+                moth_platform::boards::Request::ApplyBatch(
+                    commands.into_iter().map(|c| (c, None)).collect(),
+                )
             }
         };
         if !self.workspace.try_persist(request) {
@@ -2065,6 +2083,9 @@ impl App {
                     .map(|item| item.id)
             });
             selection::keep_entered(&board.scene, &mut board.entered, raw);
+            if let Some((solo, _, _)) = board.group_edits.solo {
+                board.entered.get_or_insert(solo);
+            }
             // The backdrop of the entered group is canvas: it starts a selection
             // rectangle among its members. Its title chip still grabs the whole group.
             if let Some(hit) = raw.filter(|hit| Some(*hit) != board.entered || chip.is_some()) {
@@ -2073,6 +2094,14 @@ impl App {
                 } else {
                     selection::target(&board.scene, board.entered, hit)
                 };
+                if board.selection.is_empty()
+                    || !matches!(
+                        self.input.pointer_action,
+                        Some(bindings::Action::ExtendDrag | bindings::Action::ToggleDrag)
+                    ) && !board.selection.contains(&id)
+                {
+                    board.group_edits.first = Some(id);
+                }
                 if !selection::click(&mut board.selection, id, self.input.pointer_action) {
                     selection::with_members(&board.scene, &mut board.selection, Some(id));
                     return;

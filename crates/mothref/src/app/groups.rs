@@ -41,6 +41,101 @@ fn roots<'a>(scene: &'a Scene, selection: &HashSet<Uuid>) -> Vec<&'a Item> {
     roots.sort_by(|a, b| a.z.cmp(&b.z).then(a.id.cmp(&b.id)));
     roots
 }
+pub(super) fn single_root(board: &super::Document) -> Option<Uuid> {
+    let roots = roots(&board.scene, &board.selection);
+    (roots.len() == 1).then(|| roots[0].id)
+}
+pub(super) fn first_parent(board: &super::Document) -> Option<Uuid> {
+    let first = board.group_edits.first?;
+    if !board.selection.contains(&first) || board.selection.len() < 2 {
+        return None;
+    }
+    let item = board.scene.get(first)?;
+    if item.parent.is_some_and(|p| board.selection.contains(&p)) {
+        return None;
+    }
+    board
+        .selection
+        .iter()
+        .any(|id| {
+            *id != first
+                && board
+                    .scene
+                    .get(*id)
+                    .is_some_and(|i| i.parent.is_none_or(|p| !board.selection.contains(&p)))
+        })
+        .then_some(first)
+}
+
+/// Only groups can own children in .moth. Give a leaf a container at its
+/// current level, retaining the original UUID, links and image geometry.
+pub(super) fn attach(
+    scene: &Scene,
+    first: Uuid,
+    selection: &HashSet<Uuid>,
+) -> Option<(Uuid, Vec<Command>)> {
+    let anchor = scene.get(first)?;
+    let mut commands = Vec::new();
+    let depth = scene.ancestors(first).count() + 1;
+    let parent = if anchor.is_group() {
+        first
+    } else {
+        if depth >= MAX_GROUP_DEPTH {
+            return None;
+        }
+        let mut title = row_label(anchor);
+        title.truncate(title.floor_char_boundary(moth_scene::MAX_GROUP_TITLE));
+        let mut group = Item::group(
+            Group { title, color: 0 },
+            moth_scene::group_frame(moth_scene::footprint(anchor)),
+            FractionalIndex::new_before(&anchor.z),
+        );
+        group.parent = anchor.parent;
+        let id = group.id;
+        commands.extend([
+            Command::Insert(group),
+            Command::SetParent {
+                id: first,
+                parent: Some(id),
+            },
+        ]);
+        id
+    };
+    for child in roots(scene, selection) {
+        if child.id == first || child.parent == Some(parent) {
+            continue;
+        }
+        if scene.ancestors(first).any(|p| p == child.id)
+            || depth + scene.height(child.id) > MAX_GROUP_DEPTH
+        {
+            return None;
+        }
+        commands.push(Command::SetParent {
+            id: child.id,
+            parent: Some(parent),
+        });
+    }
+    Some((parent, commands))
+}
+
+pub(super) fn insert_note(
+    scene: &Scene,
+    mut note: Item,
+    anchor: Option<Uuid>,
+) -> Option<Vec<Command>> {
+    let mut commands = Vec::new();
+    if let Some(id) = anchor {
+        let (parent, setup) = attach(scene, id, &HashSet::new())?;
+        if scene.ancestors(id).count() + 2 > MAX_GROUP_DEPTH {
+            return None;
+        }
+        commands = setup;
+        note.parent = Some(parent);
+    }
+    commands.push(Command::Insert(note));
+    Some(commands)
+}
+
 /// Selected groups at the top of their selected subtree.
 pub(super) fn selected(scene: &Scene, selection: &HashSet<Uuid>) -> Vec<Uuid> {
     roots(scene, selection)
@@ -465,6 +560,18 @@ pub(super) fn chips(
         let index = rects.partition_point(|(_, other)| other.bottom() > rect.bottom());
         rects.insert(index, (item.id, rect));
     }
+    if let Some((id, initial)) = &board.group_edits.renaming
+        && board.scene.get(*id).is_some()
+        && !shown.iter().any(|i| i.id == *id)
+    {
+        intents.extend(title_editor(
+            ui,
+            *id,
+            initial,
+            board.view.safe_area.center_top(),
+            tokens.accent,
+        ));
+    }
     // The title field of a group still on its way to the journal opens at once.
     if let Some((id, frame)) = board.group_edits.pending_group
         && board.scene.get(id).is_none()
@@ -533,8 +640,8 @@ fn title_editor(
                         let response = ui.add(
                             egui::TextEdit::singleline(&mut draft)
                                 .frame(egui::Frame::NONE)
-                                .char_limit(moth_scene::MAX_GROUP_TITLE / 4)
-                                .hint_text(moth_ui::text(moth_ui::Text::UntitledGroup))
+                                .char_limit(1024)
+                                .hint_text(moth_ui::text(moth_ui::Text::RenameGroup))
                                 .desired_width(160.),
                         );
                         if first {
@@ -617,6 +724,9 @@ pub(super) fn row_label(item: &Item) -> String {
             style.title.clone()
         };
     }
+    if !item.name.is_empty() {
+        return item.name.clone();
+    }
     if let Some(note) = item.note() {
         let line = note.lines().next().unwrap_or_default();
         let line = if item.transform.note_markup {
@@ -632,14 +742,12 @@ pub(super) fn row_label(item: &Item) -> String {
         };
         return format!("{}: {short}", text(label));
     }
-    if item.stroke().is_some() && item.name.is_empty() {
-        return text(Text::LayerStroke).to_owned();
-    }
-    if item.name.is_empty() {
-        text(Text::LayerImage).to_owned()
+    text(if item.stroke().is_some() {
+        Text::LayerStroke
     } else {
-        item.name.clone()
-    }
+        Text::LayerImage
+    })
+    .to_owned()
 }
 /// The Layers drawer: a handle on the right edge that opens a tree of groups and items.
 /// Clicking a row selects that item exactly, whatever group it sits in; rows drag onto
@@ -846,7 +954,28 @@ fn layer_row(
         .filter(|style| !style.title.is_empty())
         .map(|style| style.title)
         .unwrap_or_else(|| row_label(item));
-    let room = (rect.right() - x - tokens.space_s as f32).max(0.);
+    let locked = board.locked || row.group && board.entered != Some(item.id);
+    let linked = item.source.is_some()
+        || item
+            .note()
+            .is_some_and(|text| text.lines().any(super::canvas::link_line));
+    let annotated = row.group && board.scene.children(row.id).any(|i| i.note().is_some());
+    let mut right = rect.right() - f32::from(tokens.space_s);
+    for (show, symbol) in [
+        (linked, Icon::OpenExternal),
+        (annotated, Icon::Comment),
+        (locked, Icon::Locked),
+    ] {
+        if show && right > x + icon {
+            let area = egui::Rect::from_center_size(
+                egui::pos2(right - icon / 2., mid),
+                egui::Vec2::splat(icon),
+            );
+            icons::paint(ui, area, symbol, tokens.text_muted);
+            right -= icon + f32::from(tokens.space_xs);
+        }
+    }
+    let room = (right - x).max(0.);
     let mut job = egui::text::LayoutJob::simple_singleline(
         label.clone(),
         egui::TextStyle::Body.resolve(ui.style()),
@@ -858,17 +987,24 @@ fn layer_row(
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width(room);
     let galley = ui.fonts_mut(|f| f.layout_job(job));
-    let truncated = galley.size().x >= room - 1.;
     painter.galley(
         egui::pos2(x, mid - galley.size().y / 2.),
         galley,
         tokens.text,
     );
-    let response = if truncated {
-        response.on_hover_text(label)
-    } else {
-        response
-    };
+    let response = response.on_hover_ui(|ui| {
+        ui.strong(label);
+        if let Some(source) = &item.source {
+            ui.label(source.sort_key());
+        }
+        ui.label(format!("{:.1} × {:.1}", item.rect.width, item.rect.height));
+        if let Some(note) = item.note() {
+            ui.label(note.chars().take(240).collect::<String>());
+        }
+        if locked {
+            ui.weak(moth_ui::text(moth_ui::Text::LayerLocked));
+        }
+    });
     if response.clicked() {
         intents.push(super::Intent::SelectItem(row.id));
     }
@@ -939,6 +1075,27 @@ mod chip_tests {
     }
 
     proptest::proptest! {
+        #[test]
+        fn note_attachment_roundtrips_and_undo_keeps_the_anchor(x in -1000f32..1000.) {
+            let mut scene=Scene::default();
+            let rect=Rect{x,y:0.,width:100.,height:80.};
+            let image=Item::image(moth_io::content_hash(b"anchor"),rect,None);
+            scene.apply(Command::Insert(image.clone())).unwrap();
+            let note=Item::text("## Этюд",Rect{x:x+140.,..rect},scene.top());
+            let note_id=note.id;
+            let undo:Vec<_>=insert_note(&scene,note,Some(image.id)).unwrap().into_iter().map(|command|scene.apply(command).unwrap()).collect();
+            let group=scene.get(image.id).unwrap().parent.unwrap();
+            proptest::prop_assert_eq!(scene.get(note_id).unwrap().parent,Some(group));
+            let mut bytes=Vec::new();
+            moth_format::board::initialize(&mut bytes).unwrap();
+            moth_format::board::append(&mut bytes,16,3,&moth_format::board::snapshot(&scene).unwrap()).unwrap();
+            let restored=moth_format::board::read(&mut std::io::Cursor::new(bytes)).unwrap().scene;
+            for item in scene.items(){proptest::prop_assert_eq!(restored.get(item.id),Some(item));}
+            for command in undo.into_iter().rev(){scene.apply(command).unwrap();}
+            proptest::prop_assert_eq!(scene.len(),1);
+            proptest::prop_assert_eq!(scene.get(image.id),Some(&image));
+        }
+
         #[test]
         fn drawing_layer_roundtrips_and_undo_removes_one_stroke_at_a_time(count in 2usize..16) {
             let mut scene = Scene::default();

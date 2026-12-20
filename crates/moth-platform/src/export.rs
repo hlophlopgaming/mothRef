@@ -135,6 +135,8 @@ pub enum Target {
     /// Show where an image came from: its file in the file manager, the archive it
     /// was in, or its web address in the browser.
     Source(Uuid),
+    /// Reveal a local note attachment without executing it.
+    NoteFile(std::path::PathBuf),
     /// Original-pixel coordinates and metadata at a world point.
     Info {
         /// Image underneath the chosen point.
@@ -740,6 +742,7 @@ pub(super) fn run(
     clipboard: &mut Option<arboard::Clipboard>,
 ) -> io::Result<String> {
     match target {
+        Target::NoteFile(_) => return Err(error("Note attachments require the storage worker")),
         Target::Gamut { image: id, .. } | Target::Source(id) => {
             return Err(error(format!(
                 "Source of {id} is answered by the storage worker"
@@ -1450,7 +1453,7 @@ fn note_svg(
         };
         // shortcut: inline emphasis is flattened for vector export; the markers are
         // stripped so `**bold**` never leaks into the SVG.
-        let body_plain: String = if item.transform.note_markup {
+        let body_plain: String = if item.transform.note_markup && style != NoteLine::Code {
             moth_scene::inline_spans(body)
                 .into_iter()
                 .map(|s| s.text)
@@ -1467,7 +1470,7 @@ fn note_svg(
         };
         for line in wrapped {
             longest = longest.max(note_export_width(&line, font, options)?);
-            rows.push((font, total_height + font, line));
+            rows.push((font, total_height + font, line, style));
             total_height += font * 1.3;
         }
     }
@@ -1495,10 +1498,16 @@ fn note_svg(
         svg,
         r#"<text fill="{ink}" font-family="Noto Sans" xml:space="preserve">"#
     );
-    for (font, offset, line) in rows {
+    for (font, offset, line, style) in rows {
+        let (x, attr) = match style {
+            NoteLine::Center => (0., r#" text-anchor="middle""#),
+            NoteLine::Code => (x, r#" font-family="monospace""#),
+            NoteLine::Quote => (x, r#" font-style="italic""#),
+            _ => (x, ""),
+        };
         let _ = write!(
             svg,
-            r#"<tspan x="{x}" y="{}" font-size="{}">{}</tspan>"#,
+            r#"<tspan{attr} x="{x}" y="{}" font-size="{}">{}</tspan>"#,
             y + offset * scale,
             font * scale,
             note_svg_text(&line)

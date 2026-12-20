@@ -8,7 +8,10 @@ impl App {
         use Action::*;
         match action {
             Layers => !self.workspace.library,
-            Deselect => !self.workspace.board.selection.is_empty(),
+            Deselect => {
+                self.workspace.board.group_edits.solo.is_some()
+                    || !self.workspace.board.selection.is_empty()
+            }
             SelectAll => !self.workspace.board.scene.is_empty(),
             Lock | Grayscale => self.workspace.board.idle(),
             _ => true,
@@ -25,6 +28,9 @@ impl App {
             ToggleSnapPoints => {
                 self.settings.snap_points = !self.settings.snap_points;
                 Intent::PreferencesDirty
+            }
+            Deselect | ToggleView if self.workspace.board.group_edits.solo.is_some() => {
+                return Some(Intent::Action(LeaveSolo));
             }
             ToggleView => {
                 self.workspace.board.appearance.view = !self.workspace.board.appearance.view;

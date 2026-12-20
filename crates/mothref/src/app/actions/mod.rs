@@ -68,17 +68,19 @@ pub(super) fn area(action: Action) -> Area {
         | NudgeUp | NudgeDown | NudgeLeftFast | NudgeRightFast | NudgeUpFast | NudgeDownFast
         | BringFront | SendBack | BringForward | SendBackward | EditItem | ApplyItem
         | CancelItem | ResetRotation | ResetFlip | ResetScale | NormalizeScale
-        | SamplingDefault | SamplingSmooth | SamplingNearest | SamplingAutomatic | NoteHeading
-        | NoteBullet | NoteNumbered | NoteChecklist | NoteBold | NoteItalic | NoteUnderline
-        | NoteStrike | NoteHighlight | NoteClearFormatting | NoteColorDefault | NoteColorYellow
-        | NoteColorPink | NoteColorBlue | NoteColorGreen | NoteColorPurple | NoteColorOrange
-        | NoteColorGray | SaveNoteDraft | CancelNoteDraft | AddLabel | AddList | MarkStar
-        | MarkDiamond | MarkYellow | MarkBlue | MarkGreen | MarkRemove | CopyItemLink => Area::Edit,
+        | SamplingDefault | SamplingSmooth | SamplingNearest | SamplingAutomatic | NoteTitle
+        | NoteQuote | NoteCode | NoteCenter | NoteInsertLink | NoteCopyStyle | NotePasteStyle
+        | NoteHeading | NoteBullet | NoteNumbered | NoteChecklist | NoteBold | NoteItalic
+        | NoteUnderline | NoteStrike | NoteHighlight | NoteClearFormatting | NoteColorDefault
+        | NoteColorYellow | NoteColorPink | NoteColorBlue | NoteColorGreen | NoteColorPurple
+        | NoteColorOrange | NoteColorGray | SaveNoteDraft | CancelNoteDraft | AddHeading
+        | AddLabel | AddList | MarkStar | MarkDiamond | MarkYellow | MarkBlue | MarkGreen
+        | MarkRemove | CopyItemLink => Area::Edit,
         ConfigureComposition | ToggleComposition | CycleComposition | UpdateComposition
         | CancelComposition => Area::Composition,
-        GroupOrigin | Group | Ungroup | EnterGroup | RenameGroup | GroupNeutral | GroupSage
-        | GroupAmber | GroupSky | GroupWing | GroupLilac | GroupCustom | ApplyGroupColor
-        | CancelGroupColor => Area::Group,
+        GroupOrigin | Group | Ungroup | SoloGroup | LeaveSolo | CloseGroup | ParentFirst
+        | EnterGroup | RenameGroup | GroupNeutral | GroupSage | GroupAmber | GroupSky
+        | GroupWing | GroupLilac | GroupCustom | ApplyGroupColor | CancelGroupColor => Area::Group,
         Horizontal | Vertical | Grid | Optimal | ArrangeName | ArrangeTime | ArrangePath
         | PackFit | NormalizeWidth | NormalizeHeight | NormalizeSize | NormalizeArea
         | AlignLeft | AlignRight | AlignTop | AlignBottom | Stack | DistributeHorizontal
@@ -116,11 +118,12 @@ pub(super) fn gate(action: Action) -> Gate {
         SaveAndClose | Discard | KeepOpen | CancelDialog | ContinueConversion | SaveConversion
         | DismissRecovery | RestoreRecovery | DismissBoardBusy | CancelArrange
         | AddedHorizontal | AddedVertical | AddedGrid | AddedOptimal | UndoAdded | DismissAdded
-        | CancelGroupColor | CancelComposition | NoteHeading | NoteBullet | NoteNumbered
-        | NoteChecklist | NoteBold | NoteItalic | NoteUnderline | NoteStrike | NoteHighlight
-        | NoteClearFormatting | SaveNoteDraft | CancelNoteDraft | PdfAdd | PdfCancel | PdfAll
-        | PdfNone | UpdateDownload | UpdateInstall | UpdateLater | UpdateSkip | UpdateWhatsNew
-        | UpdateShowOffer => Gate::None,
+        | CancelGroupColor | CancelComposition | NoteTitle | NoteQuote | NoteCode | NoteCenter
+        | NoteInsertLink | NoteCopyStyle | NotePasteStyle | NoteHeading | NoteBullet
+        | NoteNumbered | NoteChecklist | NoteBold | NoteItalic | NoteUnderline | NoteStrike
+        | NoteHighlight | NoteClearFormatting | SaveNoteDraft | CancelNoteDraft | PdfAdd
+        | PdfCancel | PdfAll | PdfNone | UpdateDownload | UpdateInstall | UpdateLater
+        | UpdateSkip | UpdateWhatsNew | UpdateShowOffer => Gate::None,
         FindBoard | ImageTags | Bookmarks | Compare | HistoryBack | HistoryForward
         | QuickPreview | ApplyTags | CloseReferences | SwapImages | PickPoints | ResetCompare
         | SaveView1 | SaveView2 | SaveView3 | SaveView4 | SaveView5 | SaveView6 | SaveView7
@@ -133,36 +136,34 @@ pub(super) fn gate(action: Action) -> Gate {
         | OpenBackup | ShellIntegration | ClearDiskCache | MoveWindow | LockWindow
         | OverlaySelection | ResizeSelection | ResizeAll | OpacityUp | OpacityDown | Pin
         | Bottom | ZipFiles | PdfFiles => Gate::NotEditing,
-        PanLeft | PanRight | PanUp | PanDown | Fit | Focus | Previous | Next | ZoomIn | ZoomOut
-        | ZoomReset | ResetCamera | Select | ToggleView | Deselect | SelectAll | Lock
-        | Grayscale | Save | ExportScene | ExportSelection | ExportEditedImage
-        | ExportEditedImages | ExportOriginal | ExportOriginals | ExportZip | CopyImage
-        | OpenOriginal | OpenSource | ColorGamut | Export | SampleColor | PickScreen
-        | CopyItemLink | CoordinatePicker | SamplingDefault | SamplingSmooth | SamplingNearest
-        | SamplingAutomatic | EditNote | ToggleGrid | ToggleSnapGrid | ToggleSnapPoints => {
-            Gate::Board
-        }
-        Paste | Undo | Redo | Note | AddLabel | AddList | Delete | Duplicate | RotateCw
-        | RotateCcw | FlipHorizontal | FlipVertical | ResetTransform | ResetCrop | NudgeLeft
-        | NudgeRight | NudgeUp | NudgeDown | NudgeLeftFast | NudgeRightFast | NudgeUpFast
-        | NudgeDownFast | BringFront | SendBack | BringForward | SendBackward | EditItem
-        | ApplyItem | CancelItem | ResetRotation | ResetFlip | ResetScale | NormalizeScale
-        | GroupOrigin | Group | Ungroup | EnterGroup | RenameGroup | GroupNeutral | GroupSage
-        | GroupAmber | GroupSky | GroupWing | GroupLilac | GroupCustom | ApplyGroupColor
-        | Horizontal | Vertical | Grid | Optimal | ArrangeName | ArrangeTime | ArrangePath
-        | PackFit | NormalizeWidth | NormalizeHeight | NormalizeSize | NormalizeArea
-        | AlignLeft | AlignRight | AlignTop | AlignBottom | Stack | DistributeHorizontal
-        | DistributeVertical | ArrangeOptions | ScaleApply | FrameLeft | FrameRight | FrameTop
-        | FrameBottom | MoveDrag | ExtendDrag | ToggleDrag | DuplicateDrag | PanDrag
-        | PanSpaceDrag | PanAltDrag | ZoomDrag | GamutRefresh | GamutWindows | GamutCells
-        | GamutShares | GamutSortShare | GamutSortWarm | GamutSortLight | GamutSortHue
-        | GamutSortSaturation | DrawPen | DrawMarker | NoteColorDefault | NoteColorYellow
-        | NoteColorPink | NoteColorBlue | NoteColorGreen | NoteColorPurple | NoteColorOrange
-        | NoteColorGray | DrawLine | DrawRectangle | DrawEllipse | DrawArrow | DrawConnector
-        | EraseStroke | MarkStar | MarkDiamond | MarkYellow | MarkBlue | MarkGreen | MarkRemove
-        | ConfigureComposition | ToggleComposition | CycleComposition | UpdateComposition => {
-            Gate::Ready
-        }
+        SoloGroup | LeaveSolo | PanLeft | PanRight | PanUp | PanDown | Fit | Focus | Previous
+        | Next | ZoomIn | ZoomOut | ZoomReset | ResetCamera | Select | ToggleView | Deselect
+        | SelectAll | Lock | Grayscale | Save | ExportScene | ExportSelection
+        | ExportEditedImage | ExportEditedImages | ExportOriginal | ExportOriginals | ExportZip
+        | CopyImage | OpenOriginal | OpenSource | ColorGamut | Export | SampleColor
+        | PickScreen | CopyItemLink | CoordinatePicker | SamplingDefault | SamplingSmooth
+        | SamplingNearest | SamplingAutomatic | EditNote | ToggleGrid | ToggleSnapGrid
+        | ToggleSnapPoints => Gate::Board,
+        Paste | Undo | Redo | Note | AddHeading | AddLabel | AddList | Delete | Duplicate
+        | RotateCw | RotateCcw | FlipHorizontal | FlipVertical | ResetTransform | ResetCrop
+        | NudgeLeft | NudgeRight | NudgeUp | NudgeDown | NudgeLeftFast | NudgeRightFast
+        | NudgeUpFast | NudgeDownFast | BringFront | SendBack | BringForward | SendBackward
+        | EditItem | ApplyItem | CancelItem | ResetRotation | ResetFlip | ResetScale
+        | NormalizeScale | GroupOrigin | Group | Ungroup | CloseGroup | ParentFirst
+        | EnterGroup | RenameGroup | GroupNeutral | GroupSage | GroupAmber | GroupSky
+        | GroupWing | GroupLilac | GroupCustom | ApplyGroupColor | Horizontal | Vertical | Grid
+        | Optimal | ArrangeName | ArrangeTime | ArrangePath | PackFit | NormalizeWidth
+        | NormalizeHeight | NormalizeSize | NormalizeArea | AlignLeft | AlignRight | AlignTop
+        | AlignBottom | Stack | DistributeHorizontal | DistributeVertical | ArrangeOptions
+        | ScaleApply | FrameLeft | FrameRight | FrameTop | FrameBottom | MoveDrag | ExtendDrag
+        | ToggleDrag | DuplicateDrag | PanDrag | PanSpaceDrag | PanAltDrag | ZoomDrag
+        | GamutRefresh | GamutWindows | GamutCells | GamutShares | GamutSortShare
+        | GamutSortWarm | GamutSortLight | GamutSortHue | GamutSortSaturation | DrawPen
+        | DrawMarker | NoteColorDefault | NoteColorYellow | NoteColorPink | NoteColorBlue
+        | NoteColorGreen | NoteColorPurple | NoteColorOrange | NoteColorGray | DrawLine
+        | DrawRectangle | DrawEllipse | DrawArrow | DrawConnector | EraseStroke | MarkStar
+        | MarkDiamond | MarkYellow | MarkBlue | MarkGreen | MarkRemove | ConfigureComposition
+        | ToggleComposition | CycleComposition | UpdateComposition => Gate::Ready,
     }
 }
 impl App {

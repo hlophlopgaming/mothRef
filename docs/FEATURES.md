@@ -173,9 +173,9 @@ As in PureRef: when nothing is selected, arrange/align/normalize actions apply t
 - [x] Notes auto-size to text. Drag a corner to scale the note and its text together, or hold Shift to change the wrapping width (PR).
 - [x] Labels, note cards and lists with headings, nested bullets, numbering and clickable checklist entries — M4
 - [x] Enter edits the selected note. The editor supports text size, card color, active style indicators, clear inline formatting, and draft undo/redo — M4
-- [ ] Creating a note with an image or group selected parents it to that item (PR) — M4
-- [ ] Copy / paste text formatting (PR) — M4
-- [ ] Links to local files; clicking a link to a `.moth` / `.pur` / `.bee` file opens that board (PR) — M4
+- [x] Creating a note with an image or group selected keeps it in that group or creates a group around the image (PR) — M4
+- [x] Copy / paste text formatting (PR) — M4
+- [x] Links to local files; clicking a link to a `.moth` / `.pur` / `.bee` file opens that board (PR) — M4
 
 ### GIFs (M4)
 - [x] Play / pause, timeline scrubbing, playback speed, frame step and loop toggle (PR)
@@ -196,8 +196,8 @@ As in PureRef: when nothing is selected, arrange/align/normalize actions apply t
 - [x] Groups with a customizable background, auto-resize to content, empty groups removed (PR) — automatic palette colors, preset swatch previews and an exact RGB picker; nested title chips avoid overlap
 - [x] Locked groups: click selects the group, double-click enters it (PR)
 - [ ] Slideshow and pack operate on a group's content when only the group is selected (PR)
-- [ ] Hierarchy: drag to reorder and re-parent, rename with F2, status icons (linked, locked, comment), tooltip with source and size (PR)
-- [ ] Parent selected items to the first selected item (PR)
+- [x] Hierarchy: drag to reorder and re-parent, rename with F2, status icons (linked, locked, comment), tooltip with source and size (PR)
+- [x] Parent selected items to the first selected group or wrap the first leaf in a named group (PR)
 
 ### Slideshow (M4)
 - [ ] Interval setting; order: ordered / shuffle (each once) / random (PR)
@@ -219,11 +219,11 @@ Inventory of [Milanote](https://milanote.com) features from its [help center](ht
 
 ### Cards and elements
 - [x] Pastel sticky notes with inline editing, soft shadows and automatic text wrapping (M4)
-- [ ] **Note card**: rich text with large/normal heading, bold, italic, underline, strikethrough, highlight, bullet/numbered/check lists, quote, code block, indent, center alignment (M4)
-- [ ] Markdown shortcuts at line start: `#`, `.`/`-`, `1.`, `[ ]`, `>` (M4)
+- [x] **Note card**: rich text with large/normal heading, bold, italic, underline, strikethrough, highlight, bullet/numbered/check lists, quote, code block, indent, center alignment (M4)
+- [x] Markdown shortcuts at line start: `#`, `.`/`-`, `1.`, `[ ]`, `>` (M4)
 - [ ] Optional **source line** at the bottom of a note; Ctrl/⌘+Enter copies it to the next note (M6)
 - [ ] **Card colors**: one of 9 colors for notes, columns and boards; a color strip on image cards (M6)
-- [ ] **Heading** card — big text without a card background (M4)
+- [x] **Heading** card — big text without a card background (M4)
 - [ ] **To-do card** as its own element, besides checklists inside notes (M6)
 - [ ] **Image caption** — select an image and start typing; toggle caption visibility (M6)
 - [x] Image actions: download original, open in the system viewer (M2)

@@ -62,7 +62,7 @@ impl App {
                     .board
                     .scene
                     .items()
-                    .filter(|i| i.blob().is_some())
+                    .filter(|i| i.blob().is_some() && self.workspace.board.presented(i))
                     .collect();
                 items.sort_by(|a, b| a.z.cmp(&b.z).then(a.id.cmp(&b.id)));
                 if !items.is_empty() {
@@ -78,6 +78,9 @@ impl App {
             }
             Intent::JumpToItem(id) => {
                 let board = &mut self.workspace.board;
+                if board.scene.get(id).is_some_and(|i| !board.presented(i)) {
+                    board.leave_solo();
+                }
                 if let Some(item) = board.scene.get(id) {
                     self.camera_motion.stop();
                     board.view.focus_return = None;

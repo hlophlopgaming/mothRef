@@ -31,10 +31,22 @@ impl App {
                 let Some((id, _)) = board.group_edits.renaming.take() else {
                     return false;
                 };
-                let Some(style) = board.group_style(id) else {
+                let Some(mut title) = title.map(|title| title.trim().to_owned()) else {
                     return false;
                 };
-                let Some(mut title) = title.map(|title| title.trim().to_owned()) else {
+                let Some(style) = board.group_style(id) else {
+                    if let Some(item) = board.scene.get(id)
+                        && item.name != title
+                        && !board.locked
+                    {
+                        title.truncate(title.floor_char_boundary(1024));
+                        let mut changed = item.clone();
+                        changed.name = title;
+                        self.workspace.persist_batch(vec![
+                            (Command::Remove(id), None),
+                            (Command::Insert(changed), None),
+                        ]);
+                    }
                     return false;
                 };
                 while title.len() > moth_scene::MAX_GROUP_TITLE {
@@ -63,6 +75,7 @@ impl App {
                     return false;
                 }
                 board.entered = board.scene.get(id).and_then(|item| item.parent);
+                board.group_edits.first = Some(id);
                 board.selection = HashSet::from([id]);
                 selection::with_members(&board.scene, &mut board.selection, None);
             }

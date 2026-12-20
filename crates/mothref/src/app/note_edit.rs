@@ -242,6 +242,75 @@ pub(super) fn format(ctx: &egui::Context, id: egui::Id, editing: &mut Editing, s
     editing.focus = true;
 }
 
+pub(super) fn insert_link(ctx: &egui::Context, editing: &mut Editing) {
+    let id = super::canvas::note_editor_id(editing.id);
+    let state = TextEdit::load_state(ctx, id).unwrap_or_default();
+    let selection = state.cursor.char_range().unwrap_or_default();
+    let (begin, end) = selection_bytes(&editing.draft.text, selection);
+    let text = &editing.draft.text;
+    let label = &text[begin..end];
+    if label.contains('\n') {
+        return;
+    }
+    let label = if label.is_empty() {
+        moth_ui::text(moth_ui::Text::JumpToItem)
+    } else {
+        label
+    };
+    let lead = if begin == 0 || text[..begin].ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    let tail = if end == text.len() || text[end..].starts_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    let link = format!("{lead}[{label}](){tail}");
+    if text.len() - (end - begin) + link.len() > moth_scene::MAX_NOTE_BYTES {
+        return;
+    }
+    let at = begin + link.len() - tail.len() - 1;
+    let before = Snapshot::new(editing, selection);
+    editing.draft.replace(begin..end, &link);
+    editing.markup = true;
+    editing.focus = true;
+    let cursor = CCursorRange::one(caret(&editing.draft.text, at));
+    record(ctx, id, editing, state, before, cursor);
+}
+
+pub(super) fn copied_style(ctx: &egui::Context) -> Option<u8> {
+    ctx.data(|d| d.get_temp(egui::Id::unique("note_format")))
+}
+
+pub(super) fn transfer_style(ctx: &egui::Context, editing: &mut Editing, paste: bool) {
+    let id = super::canvas::note_editor_id(editing.id);
+    let state = TextEdit::load_state(ctx, id).unwrap_or_default();
+    let selection = state.cursor.char_range().unwrap_or_default();
+    if !paste {
+        let style = active_inline(editing, selection);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("note_format"), style));
+    } else if let Some(style) = copied_style(ctx) {
+        let (start, end) = selection_bytes(&editing.draft.text, selection);
+        if start == end {
+            editing.inline_typing = Some(style);
+        } else {
+            let before = Snapshot::new(editing, selection);
+            for (value, b) in editing.draft.styles[start..end]
+                .iter_mut()
+                .zip(editing.draft.text[start..end].bytes())
+            {
+                *value = if b == b'\n' { 0 } else { style };
+            }
+            editing.inline_typing = None;
+            editing.markup = true;
+            record(ctx, id, editing, state, before, selection);
+        }
+    }
+    editing.focus = true;
+}
+
 /// Toggles a style independently of the other styles on the selection.
 pub(super) fn format_inline(ctx: &egui::Context, id: egui::Id, editing: &mut Editing, bit: u8) {
     let state = TextEdit::load_state(ctx, id).unwrap_or_default();
@@ -295,6 +364,10 @@ pub(super) fn active_lines(editing: &Editing, selection: CCursorRange) -> Option
         .map(|line| std::mem::discriminant(&parse_line(line, editing.markup).1));
     let first = styles.next()?;
     [
+        NoteLine::Title,
+        NoteLine::Quote,
+        NoteLine::Code,
+        NoteLine::Center,
         NoteLine::Heading,
         NoteLine::Bullet,
         NoteLine::Numbered(1),
@@ -388,20 +461,21 @@ fn enter(draft: &mut Draft, selection: Range<usize>, soft: bool) -> Option<usize
     let line = &text[line_start..line_end];
     let (indent, style, body) = NoteLine::parse(line);
     let item_start = line_start + line.len() - body.len();
-    let (indent, style, body, item_start) = if style.is_list() {
-        (indent, style, body, item_start)
-    } else {
-        // A soft return leaves an indented continuation of the preceding item.
-        let (indent, style, _) = text[..line_start]
-            .split_terminator('\n')
-            .rev()
-            .map(NoteLine::parse)
-            .find(|(_, style, body)| style.is_list() || !body.starts_with(INDENT))?;
-        if !style.is_list() || !line.starts_with(&format!("{indent}{INDENT}")) {
-            return None;
-        }
-        (indent, style, line, line_start)
-    };
+    let (indent, style, body, item_start) =
+        if style.is_list() || matches!(style, NoteLine::Code | NoteLine::Quote) {
+            (indent, style, body, item_start)
+        } else {
+            // A soft return leaves an indented continuation of the preceding item.
+            let (indent, style, _) = text[..line_start]
+                .split_terminator('\n')
+                .rev()
+                .map(NoteLine::parse)
+                .find(|(_, style, body)| style.is_list() || !body.starts_with(INDENT))?;
+            if !style.is_list() || !line.starts_with(&format!("{indent}{INDENT}")) {
+                return None;
+            }
+            (indent, style, line, line_start)
+        };
     if selection.start < item_start {
         return None;
     }
@@ -467,10 +541,7 @@ fn indent(draft: &mut Draft, selection: CCursorRange, outdent: bool) -> Option<C
     let mut at = span.start;
     let mut changes = Vec::new();
     let selected = &text[span];
-    if !selected
-        .split('\n')
-        .any(|line| NoteLine::parse(line).1.is_list())
-    {
+    if selected.is_empty() {
         return None;
     }
     for line in selected.split('\n') {

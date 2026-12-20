@@ -49,6 +49,10 @@ impl Draft {
         }
         for line in text.split_inclusive('\n') {
             let (indent, style, body) = NoteLine::parse(line);
+            if style == NoteLine::Code || super::super::canvas::link_line(body) {
+                draft.push(line, 0);
+                continue;
+            }
             match style {
                 NoteLine::Bullet | NoteLine::Check(_) => {
                     draft.push(indent, 0);
@@ -81,7 +85,12 @@ impl Draft {
         let mut result = String::new();
         let mut start = 0;
         for line in self.text.split_inclusive('\n') {
-            let (_, _, body) = NoteLine::parse(line);
+            let (_, style, body) = NoteLine::parse(line);
+            if style == NoteLine::Code || super::super::canvas::link_line(body) {
+                result.push_str(line);
+                start += line.len();
+                continue;
+            }
             let prefix = line.len() - body.len();
             result.push_str(&line[..prefix]);
             if let Some(body) = body.strip_suffix('\n') {
@@ -228,6 +237,18 @@ impl TextBuffer for Buffer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn literal_code_and_attachment_survive_reopening() {
+        let path = std::env::temp_dir().join("study__a__b.moth");
+        let text = format!(
+            "## Заголовок\n> Цитата\n``` **literal** = a_b\n[Этюд]({})",
+            path.display()
+        );
+        let draft = Draft::from_source(&text, true);
+        assert_eq!(draft.text, text);
+        assert_eq!(draft.source(true), text);
+    }
 
     #[test]
     fn adjacent_styles_and_literal_markers_round_trip() {

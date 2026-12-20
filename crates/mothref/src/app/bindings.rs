@@ -216,6 +216,18 @@ actions! {
     CancelGroupColor, Cancel, "", None;
     Layers, Layers, "", None;
     DrawingSession, DrawingSession, "F5", None;
+    NoteTitle, NoteTitle, "", None;
+    NoteQuote, NoteQuote, "", None;
+    NoteCode, NoteCode, "", Some(Icon::Code);
+    NoteCenter, NoteCenter, "", None;
+    NoteCopyStyle, NoteCopyStyle, "", Some(Icon::Duplicate);
+    NotePasteStyle, NotePasteStyle, "", Some(Icon::Paste);
+    ParentFirst, ParentFirst, "", None;
+    SoloGroup, SoloGroup, "", Some(Icon::Expand);
+    LeaveSolo, LeaveSolo, "", None;
+    NoteInsertLink, NoteInsertLink, "", Some(Icon::OpenExternal);
+    AddHeading, AddHeading, "", Some(Icon::Heading);
+    CloseGroup, CloseGroup, "", Some(Icon::Locked);
     NoteHeading, NoteHeading, "", Some(moth_ui::icons::Icon::Heading);
     NoteBullet, NoteBullet, "", Some(moth_ui::icons::Icon::List);
     NoteNumbered, NoteNumbered, "", Some(moth_ui::icons::Icon::NumberedList);

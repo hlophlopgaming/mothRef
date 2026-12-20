@@ -1167,6 +1167,16 @@ impl State {
                 .map_err(|_| error("Export decoder panicked"))??;
                 Ok(Some(Completion::Gamut(gamut, card)))
             }
+            Request::Export(super::export::Target::NoteFile(path)) => {
+                use super::export::SourceOutcome;
+                let outcome = if path.is_absolute() && path.is_file() {
+                    super::viewer::reveal(&path)?;
+                    SourceOutcome::Shown
+                } else {
+                    SourceOutcome::Missing(path.display().to_string())
+                };
+                Ok(Some(Completion::Source(outcome)))
+            }
             Request::Export(super::export::Target::Source(id)) => Ok(Some(Completion::Source(
                 super::export::open_source(&self.scene, id)?,
             ))),

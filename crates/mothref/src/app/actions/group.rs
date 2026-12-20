@@ -35,7 +35,15 @@ impl App {
                 })
             }),
             CancelGroupColor => self.modal.group_color.is_some(),
-            EnterGroup | RenameGroup => selection::single_group(
+            CloseGroup => {
+                self.workspace.board.entered.is_some()
+                    && self.workspace.board.group_edits.solo.is_none()
+            }
+            LeaveSolo => self.workspace.board.group_edits.solo.is_some(),
+            ParentFirst => groups::first_parent(&self.workspace.board).is_some(),
+            RenameGroup if self.workspace.board.selection.len() == 1 => true,
+            SoloGroup if self.workspace.board.group_edits.solo.is_some() => false,
+            SoloGroup | EnterGroup | RenameGroup => selection::single_group(
                 &self.workspace.board.scene,
                 &self.workspace.board.selection,
             )
@@ -61,6 +69,45 @@ impl App {
     ) -> Option<Intent> {
         use Action::*;
         let intent = match action {
+            CloseGroup => {
+                let board = &mut self.workspace.board;
+                let id = board.entered.take()?;
+                board.entered = board.scene.get(id)?.parent;
+                board.selection = std::collections::HashSet::from([id]);
+                board.group_edits.first = Some(id);
+                selection::with_members(&board.scene, &mut board.selection, None);
+                return None;
+            }
+            LeaveSolo => {
+                self.camera_motion.stop();
+                self.workspace.board.leave_solo();
+                return None;
+            }
+            SoloGroup => {
+                self.camera_motion.stop();
+                let board = &mut self.workspace.board;
+                let id = selection::single_group(&board.scene, &board.selection)?;
+                board.group_edits.solo = Some((id, board.view.camera, board.appearance.view));
+                board.appearance.view = true;
+                board.entered = Some(id);
+                board.selection.clear();
+                board.fit();
+                return None;
+            }
+            ParentFirst => {
+                let board = &self.workspace.board;
+                let first = groups::first_parent(board)?;
+                Intent::Commands(groups::attach(&board.scene, first, &board.selection)?.1)
+            }
+            RenameGroup if self.workspace.board.selection.len() == 1 => {
+                let board = &mut self.workspace.board;
+                let item = board.scene.get(*board.selection.iter().next()?)?;
+                let title = board
+                    .group_style(item.id)
+                    .map_or_else(|| item.name.clone(), |g| g.title);
+                board.group_edits.renaming = Some((item.id, title));
+                return None;
+            }
             CancelGroupColor => {
                 self.modal.group_color = None;
                 return None;
