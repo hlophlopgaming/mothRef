@@ -1052,7 +1052,19 @@ fn drawing_layer_survives_reopen_and_keeps_standalone_strokes_separate() {
     args.extend(["--style", "marker"]);
     let marker = cli.op("stroke", &args);
     assert_eq!(&marker["results"][0]["item"]["parent"], parent);
-    assert_eq!(cli.info()["items"].as_array().unwrap().len(), 4);
+    for mode in ["horizontal", "vertical", "grid", "optimal"] {
+        cli.op("arrange", &["--mode", mode, "--gap", "12"]);
+        let info = cli.info();
+        let items = info["items"].as_array().unwrap();
+        assert_eq!(items.len(), 4);
+        let strokes: Vec<_> = items
+            .iter()
+            .filter(|item| &item["parent"] == parent)
+            .collect();
+        assert_eq!(strokes.len(), 2);
+        // Same path, different widths. The two centers must stay coincident.
+        assert_eq!(strokes[0]["center"], strokes[1]["center"]);
+    }
 }
 
 #[test]

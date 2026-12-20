@@ -5,6 +5,9 @@
 - Notes support two heading sizes, quotes, code, centering, indentation, formatting copy and paste, and links to local files. Insert a heading label for a large title without a card.
 - Create a note with an image or group selected to keep them together. Use Parent to first selected for existing items. View a group alone and press Esc to return. Layers supports F2 for individual items and shows source, dimensions and status icons.
 - Developers can run focused app tests with `cargo test-app` and a test name. Test builds omit debug symbols by default to save disk space.
+- Arrange shows the affected item count and pairs each flow direction with its own slider. Name, date and path actions lay out ordered rows. Mosaic keeps spacing and Tight pack omits it. Rotated frames keep their spacing and drawing layers move intact.
+
+- Marker strokes now have round ends and even opacity through sharp turns and self-intersections, both while drawing and after reopening a board.
 
 - Pen and marker strokes now share a collapsible Drawing Vector Layer by default. Choose Settings → Canvas → Brush strokes to keep each stroke on its own layer.
 

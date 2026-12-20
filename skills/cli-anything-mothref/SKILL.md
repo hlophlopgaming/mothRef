@@ -107,6 +107,9 @@ HTTP(S) imports require explicit `add --url URL` or a raw add with `url`; the na
 downloader enforces size, redirects and a total timeout. Each added image keeps
 its source (absolute file path, ZIP archive and entry, or URL) in the item's
 `source` field; `arrange --order path` sorts by it, folders together.
+Use horizontal or vertical flow for strict ordering. Names sort by numeric value
+within text. Grid and optimal pack larger items first. All layouts preserve
+drawing layers and use rotated bounds.
 
 Scripts are sequential, not transactions: earlier explicit saves/exports remain
 if a later operation fails; unsaved acknowledged edits remain in GUI recovery.

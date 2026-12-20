@@ -9,6 +9,18 @@ impl App {
             let area = board.view.frame_area();
             return !board.selection.is_empty() && area.is_positive() && area.is_finite();
         }
+        use Action::*;
+        if matches!(
+            action,
+            Horizontal | Vertical | Grid | Optimal | ArrangeName | ArrangeTime | ArrangePath
+        ) {
+            if matches!(action, Horizontal | Vertical | Grid | Optimal)
+                && let Some(ids) = board.intake.burst.prompt()
+            {
+                return !ids.is_empty();
+            }
+            return board.arrange_targets().nth(1).is_some();
+        }
         !board.scene.is_empty()
     }
     /// Runs an action of this area; `None` when it finished without an intent.
@@ -46,7 +58,22 @@ impl App {
             self.apply(Intent::Arrange(mode, ids), event_loop);
             return None;
         }
-        let mut items = layout_items(&self.workspace.board.scene, &self.workspace.board.selection);
+        let board = &self.workspace.board;
+        let mut items = if matches!(
+            action,
+            Horizontal
+                | Vertical
+                | Grid
+                | Optimal
+                | ArrangeName
+                | ArrangeTime
+                | ArrangePath
+                | PackFit
+        ) {
+            board.arrange_targets().collect()
+        } else {
+            layout_items(&board.scene, &board.selection)
+        };
         let intent = match action {
             ArrangeOptions => {
                 self.tools.arrange.open = true;
@@ -92,25 +119,38 @@ impl App {
                         if action == ArrangePath {
                             self.tools.arrange.order = 4;
                         }
-                        self.tools.arrange(
+                        let commands = self.tools.arrange(
                             &mut items,
                             match action {
-                                Horizontal => arrange::Arrange::Horizontal,
+                                Horizontal | ArrangeName | ArrangeTime | ArrangePath => {
+                                    arrange::Arrange::Horizontal
+                                }
                                 Vertical => arrange::Arrange::Vertical,
                                 Grid => arrange::Arrange::Grid,
                                 _ => arrange::Arrange::Optimal,
                             },
                             &self.settings,
-                        )
+                        );
+                        arrange::move_drawings(&board.scene, commands)
                     }
                 };
-                if action == PackFit {
-                    let ids = items.iter().map(|item| item.id).collect();
+                // Keep layer IDs in the selection after a whole-board layout.
+                // Its journal batch contains only member IDs.
+                let select_layers =
+                    board.selection.is_empty() && items.iter().any(|item| item.is_drawing_layer());
+                if action == PackFit || select_layers {
+                    let ids: HashSet<_> = items.iter().map(|item| item.id).collect();
                     let in_flight = self.workspace.board.intake.in_flight;
                     self.workspace
                         .persist_batch(commands.into_iter().map(|c| (c, None)).collect());
                     if self.workspace.board.intake.in_flight > in_flight {
-                        self.workspace.board.intake.layout_fit = Some(ids);
+                        if select_layers {
+                            self.workspace.board.selection.clone_from(&ids);
+                            self.workspace.board.settle_groups();
+                        }
+                        if action == PackFit {
+                            self.workspace.board.intake.layout_fit = Some(ids);
+                        }
                     }
                     return None;
                 }

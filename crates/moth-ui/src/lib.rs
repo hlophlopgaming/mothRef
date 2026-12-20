@@ -674,6 +674,10 @@ pub enum Text {
     PixelInfoSelection,
     /// Label of the order choice in Arrange options.
     ArrangeOrder,
+    /// Repeating a flow layout reverses its order.
+    ArrangeRepeat,
+    /// Describes how packed layouts use size and spacing.
+    ArrangePacking,
     /// Edit panel without exactly one selected item.
     SelectOneItem,
     /// Label before the color formats of the color picker.

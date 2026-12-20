@@ -240,13 +240,16 @@
     "operation": "layout"
   },
   "ArrangeName": {
-    "operation": "layout"
+    "operation": "layout",
+    "parameters": {"mode": "horizontal", "order": "name"}
   },
   "ArrangeTime": {
-    "operation": "layout"
+    "operation": "layout",
+    "parameters": {"mode": "horizontal", "order": "time"}
   },
   "ArrangePath": {
-    "operation": "layout"
+    "operation": "layout",
+    "parameters": {"mode": "horizontal", "order": "path"}
   },
   "PackFit": {
     "operation": "layout"

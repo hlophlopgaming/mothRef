@@ -18,6 +18,7 @@ tracing-subscriber.workspace = true
 winit.workspace = true
 wgpu.workspace = true
 egui.workspace = true
+tiny-skia = { version = "0.12", default-features = false, features = ["std"] }
 egui-winit.workspace = true
 egui-wgpu.workspace = true
 pollster.workspace = true

@@ -372,6 +372,15 @@ impl Document {
         }
     }
 
+    pub(super) fn arrange_targets(&self) -> impl Iterator<Item = &Item> {
+        let all = self.selection.is_empty();
+        let board = all.then(|| self.scene.items()).into_iter().flatten();
+        let selected = self.selection.iter().filter_map(|id| self.scene.get(*id));
+        board.chain(selected).filter(move |item| {
+            arrange::layout_unit(&self.scene, item, |id| all || self.selection.contains(&id))
+        })
+    }
+
     pub(super) fn presented(&self, item: &Item) -> bool {
         if let Some((group, _, _)) = self.group_edits.solo
             && item.id != group
@@ -922,6 +931,98 @@ impl Document {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn arrange_panel_limits_counts_to_selection_and_routes_clicks() {
+        use super::super::{bindings, gesture, settings::Settings, tools::Tools};
+        let root = std::env::temp_dir().join(format!("mothref-arrange-{}", Uuid::now_v7()));
+        let mut board = Document::with_storage(
+            Arc::new(moth_platform::DesktopStorage::in_directory(root.clone())),
+            Arc::new(|| {}),
+            false,
+        )
+        .unwrap();
+        for n in 0..5 {
+            let item = Item::text(
+                "ref",
+                Rect {
+                    x: 0.,
+                    y: 0.,
+                    width: 100.,
+                    height: 100.,
+                },
+                board.scene.top(),
+            );
+            if n < 2 {
+                board.selection.insert(item.id);
+            }
+            board.scene.apply(Command::Insert(item)).unwrap();
+        }
+        let ctx = egui::Context::default();
+        moth_ui::theme(&ctx, &moth_ui::Tokens::DARK);
+        let mut tools = Tools::default();
+        tools.arrange.open = true;
+        tools.arrange.layout_counts = [5, 4];
+        let mut settings = Settings::default();
+        let enabled = vec![true; bindings::ACTIONS.len()];
+        let registry = bindings::Registry::default();
+        let mut intents = Vec::new();
+        let mut frame = |events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(390., 540.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    intents.extend(tools.show(
+                        ui,
+                        &board,
+                        &mut settings,
+                        &mut gesture::Tool::default(),
+                        &enabled,
+                        &registry,
+                    ));
+                },
+            );
+            output.textures_delta.clear();
+            output.shapes.into_iter().find_map(|s| match s.shape {
+                egui::Shape::Text(t)
+                    if t.galley.text() == moth_ui::text(moth_ui::Text::Vertical) =>
+                {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+        };
+        frame(vec![]);
+        frame(vec![]);
+        let pos = frame(vec![]).unwrap();
+        for pressed in [true, false] {
+            frame(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        assert_eq!(tools.arrange.layout_counts, [2, 2]);
+        assert!(
+            intents
+                .iter()
+                .any(|i| matches!(i, Intent::Action(bindings::Action::Vertical)))
+        );
+        board.boards.finish().unwrap();
+        if root.exists() {
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
     #[test]
     fn settings_columns_stack_their_controls_after_resize() {
         use super::super::settings::{Settings, SettingsWindow};
