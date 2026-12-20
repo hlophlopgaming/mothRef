@@ -1088,7 +1088,9 @@ mod chip_tests {
             proptest::prop_assert_eq!(scene.get(note_id).unwrap().parent,Some(group));
             let mut bytes=Vec::new();
             moth_format::board::initialize(&mut bytes).unwrap();
-            moth_format::board::append(&mut bytes,16,3,&moth_format::board::snapshot(&scene).unwrap()).unwrap();
+            moth_format::board::append(&mut bytes, 16, 1, b"anchor").unwrap();
+            let offset = bytes.len() as u64;
+            moth_format::board::append(&mut bytes, offset, 3, &moth_format::board::snapshot(&scene).unwrap()).unwrap();
             let restored=moth_format::board::read(&mut std::io::Cursor::new(bytes)).unwrap().scene;
             for item in scene.items(){proptest::prop_assert_eq!(restored.get(item.id),Some(item));}
             for command in undo.into_iter().rev(){scene.apply(command).unwrap();}
