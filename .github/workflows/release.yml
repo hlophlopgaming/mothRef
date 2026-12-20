@@ -235,6 +235,9 @@ jobs:
           python3 packaging/verify.py binaries
           # Older updaters require the original asset name and its checksum.
           ln binaries/MothRef-x86_64.AppImage binaries/mothref-linux-x86_64.AppImage
+          if [[ "$RELEASE_TAG" == "v0.3.0-alpha.8" ]]; then
+            cp docs/showcase/artstation-mothref.{gif,webm} binaries/
+          fi
           (cd binaries && sha256sum * > SHA256SUMS)
           notes="docs/releases/$RELEASE_TAG.md"
           test -f "$notes"

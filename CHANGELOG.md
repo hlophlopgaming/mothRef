@@ -2,25 +2,27 @@
 
 ## Unreleased
 
+## 0.3.0-alpha.8 — 2026-12-21
+
+> **Linux x86_64 AppImage users — manual download required**
+>
+> The file name changed from `mothref-linux-x86_64.AppImage` to `MothRef-x86_64.AppImage`.
+> [Download MothRef-x86_64.AppImage](https://github.com/hlophlopgaming/mothRef/releases/download/v0.3.0-alpha.8/MothRef-x86_64.AppImage), make it executable
+> with `chmod +x MothRef-x86_64.AppImage` and launch it. Update any shortcuts that point to
+> the old filename. Older updaters can still use the identical copy under the old name.
+> ARM64 users need no changes.
+
 - Notes support two heading sizes, quotes, code, centering, indentation, formatting copy and paste, and links to local files. Insert a heading label for a large title without a card.
+- Export code lines and use the labels of local file and board links in rendered notes.
 - Create a note with an image or group selected to keep them together. Use Parent to first selected for existing items. View a group alone and press Esc to return. Layers supports F2 for individual items and shows source, dimensions and status icons.
 - Developers can run focused app tests with `cargo test-app` and a test name. Test builds omit debug symbols by default to save disk space.
-- Arrange shows the affected item count and pairs each flow direction with its own slider. Name, date and path actions lay out ordered rows. Mosaic keeps spacing and Tight pack omits it. Rotated frames keep their spacing and drawing layers move intact.
+- Arrange shows the affected item count and pairs each flow direction with its own slider. Name, date and path actions lay out ordered rows. Mosaic keeps spacing and Tight pack omits it. Rotated frames keep their spacing and drawing layers move intact. Isolating a group keeps the layout inside that group.
 
 - Marker strokes now have round ends and even opacity through sharp turns and self-intersections, both while drawing and after reopening a board.
 
 - Pen and marker strokes now share a collapsible Drawing Vector Layer by default. Choose Settings → Canvas → Brush strokes to keep each stroke on its own layer.
 
 - On Windows, use DirectX 12 on affected Intel Gen 9–11 integrated GPUs and reveal the blank board when dropping the first images from the Library (#53).
-
-> **Linux x86_64 AppImage users — filename change in the next release**
->
-> We are renaming `mothref-linux-x86_64.AppImage` to `MothRef-x86_64.AppImage`.
-> When the release is available, download `MothRef-x86_64.AppImage` manually from
-> [GitHub Releases](https://github.com/hlophlopgaming/mothRef/releases), make it
-> executable with `chmod +x MothRef-x86_64.AppImage` and launch it. Update any
-> shortcuts that point to the old filename. Older updaters can still use the
-> identical copy published under the old name. ARM64 users need no changes.
 
 - Keep generated Library previews of older boards in the disk cache across restarts. Clearing the cache removes these copies.
 - Show Library previews as they become ready and keep the last 64 in memory across visits. Older boards render separately so they no longer hold up the catalog.
@@ -31,10 +33,6 @@
 - Select two images to compare their originals side by side, with a swipe divider or as an overlay. Pan and zoom together or pick matching points to align them.
 - Choose images from a ZIP by thumbnail or range and add them to the board without unpacking it. The CLI supports `import-zip`.
 - On Wayland, drag an image from a browser or another app onto the board. MothRef accepts image data, HTML images and direct HTTP(S) image links.
-
-  ![Dragging images from ArtStation onto a MothRef board](docs/showcase/artstation-mothref.gif)
-
-  [Watch the WebM at 1600 × 900](docs/showcase/artstation-mothref.webm) · [Open the GIF at 960 × 540](docs/showcase/artstation-mothref.gif) · [Artwork on ArtStation](https://www.artstation.com/arowana)
 
 - Show a timed drawing session beside a blank Krita canvas in both READMEs.
 - Cancel opening a saved MothRef board from the loading notice, the tab or the window. Closing a clean board during loading no longer asks you to save it.

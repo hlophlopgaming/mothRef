@@ -126,22 +126,21 @@ Use <kbd>Shift</kbd>+<kbd>Enter</kbd> for a line break within an item and
 <img src="docs/screenshots/gamut.png" alt="Peacock Dragon beside a color gamut card with a hue wheel and swatches in MothRef's dark theme" width="900">
 </details>
 
-### New in alpha.7
+### New in alpha.8
 
-- Open **Shapes** in the bottom toolbar, choose **Line**, **Rectangle** or **Ellipse** and drag. Hold Shift to draw a line in 45° steps, a square or a circle.
-- Choose **Shapes › Connect items** and drag between references, notes, gamut cards or the outlines of shapes. The arrow follows both items as you edit the layout.
-- Use **Copy link to item** and paste the link on its own line in a note. Click it in the saved note to jump back to the reference.
-- Pan with a right-button drag, erase strokes with **Eraser** and adjust ink color and thickness on the toolbar.
+- Drag images from the browser on Wayland, import selected pictures from a ZIP and compare originals side by side.
+- Attach formatted notes to images and isolate groups. Arrange items with or without gaps.
+- Draw on a shared vector layer with smoother marker strokes.
 
-**File compatibility.** The [0.3.0-alpha.7 release](docs/releases/v0.3.0-alpha.7.md) saves boards in schema 17. Keep a separate copy if you need to reopen it in alpha.6. See the [changelog](CHANGELOG.md).
+**File compatibility.** The [0.3.0-alpha.8 release](docs/releases/v0.3.0-alpha.8.md) saves boards in schema 17. Keep a separate copy if you need to reopen it in alpha.6. See the [changelog](CHANGELOG.md).
 
 ## Download
 
 Download the [public alpha from GitHub Releases](https://github.com/hlophlopgaming/mothRef/releases).
-Version `0.3.0-alpha.7` offers a Windows ZIP and setup wizard, macOS archives and DMGs
-(Apple Silicon and Intel), Linux x86_64 tarball, AppImage, DEB and RPM (Ubuntu 24.04
-or a compatible distribution), a Linux ARM64 tarball and AppImage, and an Arch package
-and build recipe, plus `SHA256SUMS`. See the [release notes for direct downloads](docs/releases/v0.3.0-alpha.7.md#downloads)
+Version `0.3.0-alpha.8` offers a Windows ZIP and setup wizard, macOS archives and DMGs
+(Apple Silicon and Intel), Linux x86_64 tarball, AppImage, DEB and RPM (Ubuntu 22.04 for the x86_64 AppImage,
+Ubuntu 24.04 for other Linux packages), a Linux ARM64 tarball and AppImage, and an Arch package
+and build recipe, plus `SHA256SUMS`. See the [release notes for direct downloads](docs/releases/v0.3.0-alpha.8.md#downloads)
 and [formats and installation](docs/RELEASING.md#downloads-and-installation).
 
 Windows binaries are unsigned. macOS builds are not notarized.
