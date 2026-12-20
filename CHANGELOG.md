@@ -4,6 +4,7 @@
 
 - Notes support two heading sizes, quotes, code, centering, indentation, formatting copy and paste, and links to local files. Insert a heading label for a large title without a card.
 - Create a note with an image or group selected to keep them together. Use Parent to first selected for existing items. View a group alone and press Esc to return. Layers supports F2 for individual items and shows source, dimensions and status icons.
+- Developers can run focused app tests with `cargo test-app` and a test name. Test builds omit debug symbols by default to save disk space.
 
 - Pen and marker strokes now share a collapsible Drawing Vector Layer by default. Choose Settings → Canvas → Brush strokes to keep each stroke on its own layer.
 
@@ -27,6 +28,11 @@
 - Select two images to compare their originals side by side, with a swipe divider or as an overlay. Pan and zoom together or pick matching points to align them.
 - Choose images from a ZIP by thumbnail or range and add them to the board without unpacking it. The CLI supports `import-zip`.
 - On Wayland, drag an image from a browser or another app onto the board. MothRef accepts image data, HTML images and direct HTTP(S) image links.
+
+  ![Dragging images from ArtStation onto a MothRef board](docs/showcase/artstation-mothref.gif)
+
+  [Watch the WebM at 1600 × 900](docs/showcase/artstation-mothref.webm) · [Open the GIF at 960 × 540](docs/showcase/artstation-mothref.gif) · [Artwork on ArtStation](https://www.artstation.com/arowana)
+
 - Show a timed drawing session beside a blank Krita canvas in both READMEs.
 - Cancel opening a saved MothRef board from the loading notice, the tab or the window. Closing a clean board during loading no longer asks you to save it.
 - Lower the Linux x86_64 AppImage requirement from glibc 2.39 to 2.35 for Ubuntu 22.04 compatibility.
