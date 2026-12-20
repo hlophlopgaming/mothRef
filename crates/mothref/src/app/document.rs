@@ -377,18 +377,19 @@ impl Document {
         let board = all.then(|| self.scene.items()).into_iter().flatten();
         let selected = self.selection.iter().filter_map(|id| self.scene.get(*id));
         board.chain(selected).filter(move |item| {
-            arrange::layout_unit(&self.scene, item, |id| all || self.selection.contains(&id))
+            self.in_solo_scope(item)
+                && arrange::layout_unit(&self.scene, item, |id| all || self.selection.contains(&id))
+        })
+    }
+
+    fn in_solo_scope(&self, item: &Item) -> bool {
+        self.group_edits.solo.is_none_or(|(group, _, _)| {
+            item.id == group || self.scene.ancestors(item.id).any(|p| p == group)
         })
     }
 
     pub(super) fn presented(&self, item: &Item) -> bool {
-        if let Some((group, _, _)) = self.group_edits.solo
-            && item.id != group
-            && !self.scene.ancestors(item.id).any(|p| p == group)
-        {
-            return false;
-        }
-        self.appearance.presents(self.view.compact, item)
+        self.in_solo_scope(item) && self.appearance.presents(self.view.compact, item)
     }
     pub(super) fn visible(&self, library: bool) -> Vec<&Item> {
         let p = self
@@ -1901,6 +1902,13 @@ mod tests {
         board.group_edits.solo = Some((group.id, camera, false));
         board.entered = Some(group.id);
         board.view.camera.zoom = 3.;
+        assert_eq!(
+            board
+                .arrange_targets()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            [member.id]
+        );
         assert!(!board.presented(&loose));
         assert!(board.presented(&member));
         assert_eq!(grab(&board, [98., 101.]), None);

@@ -2493,7 +2493,9 @@ mod tests {
             let mesh = super::marker_mesh(&points, 20., color, clip, scale).unwrap();
             let alpha = |x, y| {
                 mesh.vertices
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .filter(|quad| {
                         Rect::from_min_max(quad[0].pos, quad[3].pos).contains(pos2(x, y))
                     })
