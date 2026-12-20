@@ -72,7 +72,9 @@ impl App {
         ) {
             board.arrange_targets().collect()
         } else {
-            layout_items(&board.scene, &board.selection)
+            let mut items = layout_items(&board.scene, &board.selection);
+            items.retain(|item| board.in_solo_scope(item));
+            items
         };
         let intent = match action {
             ArrangeOptions => {

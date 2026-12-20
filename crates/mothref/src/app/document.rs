@@ -382,7 +382,7 @@ impl Document {
         })
     }
 
-    fn in_solo_scope(&self, item: &Item) -> bool {
+    pub(super) fn in_solo_scope(&self, item: &Item) -> bool {
         self.group_edits.solo.is_none_or(|(group, _, _)| {
             item.id == group || self.scene.ancestors(item.id).any(|p| p == group)
         })
