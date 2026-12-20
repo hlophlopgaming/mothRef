@@ -248,6 +248,19 @@ cargo run -p mothref --release -- --software                # запросить
 <details>
 <summary><b>Проверки, бенчмарки и фаззинг</b></summary>
 
+Для быстрой локальной проверки выберите нужный модуль. Первый запуск собирает
+тесты приложения в один файл. При смене фильтра без изменений в коде Cargo использует его повторно.
+
+```sh
+cargo check -p mothref --tests
+cargo test-app app::canvas::tests::
+cargo test-app app::groups::
+cargo test -p moth-scene --lib
+```
+
+Тестовый профиль исключает отладочные символы. Для отладки используйте `cargo test-app --profile dev`.
+Перед слиянием веток запустите полный набор тестов проекта.
+
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings

@@ -238,6 +238,19 @@ cargo run -p mothref --release -- --software                # request a software
 <details>
 <summary><b>Checks, benchmarks and fuzzing</b></summary>
 
+For a quick local check, pick the affected module. The first run builds the
+app test binary. Changing the filter reuses it when the code is unchanged.
+
+```sh
+cargo check -p mothref --tests
+cargo test-app app::canvas::tests::
+cargo test-app app::groups::
+cargo test -p moth-scene --lib
+```
+
+The test profile omits debug symbols. Use `cargo test-app --profile dev` for debugging.
+Run the full workspace suite before merging.
+
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings

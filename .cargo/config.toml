@@ -1,2 +1,3 @@
 [alias]
+test-app = "test -j 2 -p mothref --bin mothref"
 xtask = "run --release -p xtask --"

@@ -66,7 +66,7 @@ cargo clippy -p <changed crates> --all-targets -- -D warnings
 cargo deny check                      # when adding or bumping a dependency
 ```
 
-Before a PR is final, run `cargo clippy --workspace --all-targets -- -D warnings`. For a release or an explicit test request, run `cargo test -p <changed crates>` or `cargo test --workspace` as appropriate, and `cargo xtask corpus` when touching format or import.
+Before a PR is final, run `cargo clippy --workspace --all-targets -- -D warnings`. When tests are requested, start with the affected target, e.g. `cargo test-app app::groups::` or `cargo test -p moth-scene --lib`. Reuse the build cache. For a release, a requested full run or pre-merge verification when authorized, run `cargo test --workspace`, and `cargo xtask corpus` when touching format or import.
 
 ### Tier 2: quick stress (release preparation or explicit request; only for the area you touched)
 
