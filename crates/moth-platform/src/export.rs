@@ -1422,6 +1422,7 @@ fn load_note_fonts(options: &mut resvg::usvg::Options) {
     let db = options.fontdb_mut();
     db.load_font_data(include_bytes!("../../moth-ui/fonts/NotoSans-Regular.ttf").to_vec());
     db.load_font_data(include_bytes!("../../moth-ui/fonts/Hack-Regular.ttf").to_vec());
+    db.set_monospace_family("Hack");
 }
 
 fn note_svg(
@@ -1453,7 +1454,22 @@ fn note_svg(
         };
         // shortcut: inline emphasis is flattened for vector export; the markers are
         // stripped so `**bold**` never leaks into the SVG.
-        let body_plain: String = if item.transform.note_markup && style != NoteLine::Code {
+        let body_plain: String = if style == NoteLine::Code {
+            body.to_owned()
+        } else if let Some((label, target)) = body
+            .trim()
+            .strip_prefix('[')
+            .and_then(|line| line.strip_suffix(')'))
+            .and_then(|link| link.split_once("]("))
+            && !label.is_empty()
+            && (target.starts_with("mothref://item/")
+                || target.starts_with("file://")
+                || target.starts_with('/')
+                || target.as_bytes().get(1) == Some(&b':'))
+        {
+            // A board can be exported on a different OS from the one that created the link.
+            label.to_owned()
+        } else if item.transform.note_markup {
             moth_scene::inline_spans(body)
                 .into_iter()
                 .map(|s| s.text)
@@ -1873,6 +1889,39 @@ mod tests {
         assert_eq!(pixmap.pixel(60, 99).unwrap().alpha(), 0);
     }
 
+    #[test]
+    fn exported_note_uses_link_labels_and_renders_code() {
+        let mut options = resvg::usvg::Options::default();
+        load_note_fonts(&mut options);
+        let mut note = Item::text(
+            "",
+            Rect {
+                x: 0.,
+                y: 0.,
+                width: 300.,
+                height: 100.,
+            },
+            None,
+        );
+        note.transform.note_markup = true;
+        let render = |text| {
+            let mut svg = String::from(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><g transform="translate(150 50)">"#,
+            );
+            note_svg(&mut svg, &note, text, &options).unwrap();
+            svg.push_str("</g></svg>");
+            svg
+        };
+        let links = render(&format!(
+            "[Photo](/private/a.png)\n[Board](mothref://item/{})",
+            Uuid::now_v7()
+        ));
+        assert!(links.contains(">Photo<") && links.contains(">Board<"));
+        assert!(!links.contains("/private") && !links.contains("mothref://"));
+        let code = render_picture(&render("``` abc_123")).unwrap();
+        let blank = render_picture(&render("")).unwrap();
+        assert_ne!(code.data(), blank.data());
+    }
     #[test]
     fn wrapped_note_export_uses_fixed_font_and_preserves_unicode_text() {
         let text = "one two three four пять шесть\nlast line";
