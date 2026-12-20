@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On Windows, use DirectX 12 on affected Intel Gen 9–11 integrated GPUs and reveal the blank board when dropping the first images from the Library (#53).
+
 > **Linux x86_64 AppImage users — filename change in the next release**
 >
 > We are renaming `mothref-linux-x86_64.AppImage` to `MothRef-x86_64.AppImage`.

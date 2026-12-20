@@ -513,6 +513,28 @@ impl Workspace {
         }
         TabChange::Switched
     }
+    /// Windows OLE supplies no release position. Reveal only an accepted first
+    /// image drop, ignoring the stale pointer from before the drag.
+    pub(super) fn drop_without_position(
+        &mut self,
+        path: std::path::PathBuf,
+        format: moth_io::ImageFormat,
+        cursor: &mut Option<[f32; 2]>,
+    ) -> TabChange {
+        let blank = self.board.scene.is_empty()
+            && self.board.file.path.is_empty()
+            && !self.board.file.dirty;
+        let queued = self.board.intake.burst.queued();
+        let change = self.import(path, format);
+        if blank && self.board.intake.burst.queued() > queued {
+            *cursor = None;
+            if self.library {
+                return self.activate(0);
+            }
+        }
+        change
+    }
+
     pub(super) fn import(
         &mut self,
         path: std::path::PathBuf,

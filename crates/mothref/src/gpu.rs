@@ -29,15 +29,23 @@ impl Gpu {
         wake: Arc<dyn Fn() + Send + Sync>,
         software: bool,
     ) -> anyhow::Result<Self> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(
-            Box::new(window.clone()),
-        ));
+        let mut descriptor =
+            wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone()));
+        // Keep the explicit software escape hatch independent of the Vulkan loader.
+        if cfg!(windows) && software {
+            descriptor.backends = wgpu::Backends::DX12;
+        }
+        tracing::info!(backends = ?descriptor.backends, software, "creating graphics instance");
+        let instance = wgpu::Instance::new(descriptor);
+        tracing::info!("creating window surface");
         let surface = instance.create_surface(window.clone())?;
+        tracing::info!("requesting adapter");
         let (adapter, device, queue) =
             moth_render::request_device(&instance, Some(&surface), software)
                 .await
                 .map_err(anyhow::Error::msg)?;
         let info = adapter.get_info();
+        tracing::info!(?info, "device ready");
         let label = format!(
             "{} · {:?} · {:?}",
             info.name, info.device_type, info.backend
@@ -61,7 +69,9 @@ impl Gpu {
             config.alpha_mode = wgpu::CompositeAlphaMode::PreMultiplied;
         }
         config.present_mode = wgpu::PresentMode::AutoVsync;
+        tracing::info!(?config, "configuring surface");
         surface.configure(&device, &config);
+        tracing::info!("creating render pipelines");
         let registry = moth_render::Registry::new(
             &device,
             config.format,

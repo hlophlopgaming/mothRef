@@ -3146,7 +3146,10 @@ impl ApplicationHandler<Wake> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.shell.window.is_none() {
             match event_loop.create_window(panes::attributes(self.settings.app_icon == 1)) {
-                Ok(w) => self.shell.window = Some(Arc::new(w)),
+                Ok(w) => {
+                    tracing::info!("window created, attaching native input");
+                    self.shell.window = Some(Arc::new(w));
+                }
                 Err(e) => {
                     tracing::error!(%e,"window creation failed");
                     self.startup_error = Some(e.into());
@@ -3536,7 +3539,18 @@ impl App {
                 self.input.pan_time = None;
                 self.input.pending_focus = None;
             }
-            WindowEvent::DroppedFile(path) => self.import(path),
+            WindowEvent::DroppedFile(path) => {
+                if moth_platform::input::CENTER_FIRST_FILE_DROP && !is_board_file(&path) {
+                    let change = self.workspace.drop_without_position(
+                        path,
+                        self.image_format(),
+                        &mut self.input.cursor,
+                    );
+                    self.tab_change(change);
+                } else {
+                    self.import(path);
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 let Some(key) = input::key(&event) else {
                     return;

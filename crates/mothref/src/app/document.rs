@@ -1149,6 +1149,35 @@ mod tests {
         );
     }
     #[test]
+    fn only_accepted_first_file_drop_reveals_blank_board_and_clears_stale_cursor() {
+        let root = std::env::temp_dir().join(format!("mothref-first-drop-{}", Uuid::now_v7()));
+        let board = Document::with_storage(
+            Arc::new(moth_platform::DesktopStorage::in_directory(root.clone())),
+            Arc::new(|| {}),
+            false,
+        )
+        .unwrap();
+        let mut workspace = workspace::Workspace::new(board, Arc::new(|| {}));
+        workspace.library = true;
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/images/rows.png");
+        let mut cursor = Some([123., 45.]);
+        workspace.board.locked = true;
+        workspace.drop_without_position(path.clone(), moth_io::ImageFormat::Rgba8, &mut cursor);
+        assert!(workspace.library && cursor.is_some());
+        workspace.board.locked = false;
+        let change =
+            workspace.drop_without_position(path, moth_io::ImageFormat::Rgba8, &mut cursor);
+        assert!(matches!(change, workspace::TabChange::Revealed));
+        assert!(!workspace.library && cursor.is_none());
+        assert!(workspace.tabs.is_empty());
+        workspace.board.boards.finish().unwrap();
+        if root.exists() {
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
     fn native_drop_waits_for_its_end_even_when_workers_are_idle() {
         let root = std::env::temp_dir().join(format!("mothref-drop-end-{}", Uuid::now_v7()));
         let board = Document::with_storage(
