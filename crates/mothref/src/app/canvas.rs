@@ -1413,6 +1413,60 @@ fn draw_live_ink(ui: &egui::Ui, camera: &Camera, drawing: &super::gesture::Drawi
     );
 }
 
+// A translucent polyline cannot use overlapping triangles at tight bends.
+// Rasterize the entire outline once, then blend disjoint spans in canvas order.
+fn marker_mesh(
+    points: &[egui::Pos2],
+    width: f32,
+    color: egui::Color32,
+    clip: egui::Rect,
+    scale: f32,
+) -> Option<egui::Mesh> {
+    use tiny_skia::{FillRule, LineCap, LineJoin, Mask, PathBuilder, Stroke, Transform};
+    let bounds = egui::Rect::from_points(points)
+        .expand(width * 0.5)
+        .intersect(clip);
+    if !bounds.is_positive() || !bounds.is_finite() {
+        return None;
+    }
+    let origin = (bounds.min * scale).floor();
+    let size = (bounds.max * scale).ceil() - origin;
+    let mut path = PathBuilder::new();
+    let start = *points.first()? * scale - origin;
+    path.move_to(start.x, start.y);
+    for point in &points[1..] {
+        let p = *point * scale - origin;
+        path.line_to(p.x, p.y);
+    }
+    let outline = path.finish()?.stroke(
+        &Stroke {
+            width: width * scale,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Default::default()
+        },
+        1.,
+    )?;
+    let mut mask = Mask::new(size.x as u32, size.y as u32)?;
+    mask.fill_path(&outline, FillRule::Winding, true, Transform::identity());
+    let mut mesh = egui::Mesh::default();
+    for (y, row) in mask.data().chunks_exact(mask.width() as usize).enumerate() {
+        let mut x = 0;
+        for span in row.chunk_by(|a, b| a == b) {
+            if span[0] != 0 {
+                let min = origin + egui::vec2(x as f32, y as f32);
+                let max = min + egui::vec2(span.len() as f32, 1.);
+                mesh.add_colored_rect(
+                    egui::Rect::from_min_max(min / scale, max / scale),
+                    color.gamma_multiply(f32::from(span[0]) / 255.),
+                );
+            }
+            x += span.len();
+        }
+    }
+    Some(mesh)
+}
+
 fn paint_ink(
     ui: &egui::Ui,
     mut points: Vec<egui::Pos2>,
@@ -1420,6 +1474,9 @@ fn paint_ink(
     [r, g, b]: [u8; 3],
     opacity: f32,
 ) {
+    if opacity <= 0. || !width.is_finite() || width <= 0. {
+        return;
+    }
     let color = egui::Color32::from_rgb(r, g, b).gamma_multiply(opacity);
     let painter = ui.painter();
     let stroke = egui::Stroke::new(width, color);
@@ -1427,6 +1484,17 @@ fn paint_ink(
     match points.as_slice() {
         [point] => {
             cap(*point);
+        }
+        [_, _, ..] if opacity < 1. => {
+            if let Some(mesh) = marker_mesh(
+                &points,
+                width,
+                color,
+                painter.clip_rect(),
+                painter.pixels_per_point(),
+            ) {
+                painter.add(egui::Shape::mesh(mesh));
+            }
         }
         [start, end] => {
             painter.line_segment([*start, *end], stroke);
@@ -2257,6 +2325,32 @@ pub(super) fn preview_rect(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn marker_turns_and_caps_have_single_coverage() {
+        use egui::{Color32, Rect, pos2};
+        let color = Color32::WHITE.gamma_multiply(0.35);
+        let clip = Rect::from_min_max(pos2(0., 0.), pos2(100., 100.));
+        let points = [pos2(20., 40.), pos2(80., 40.), pos2(20., 44.)];
+        for scale in [1., 2.] {
+            let mesh = super::marker_mesh(&points, 20., color, clip, scale).unwrap();
+            let alpha = |x, y| {
+                mesh.vertices
+                    .chunks_exact(4)
+                    .filter(|quad| {
+                        Rect::from_min_max(quad[0].pos, quad[3].pos).contains(pos2(x, y))
+                    })
+                    .map(|quad| u32::from(quad[0].color.a()))
+                    .sum::<u32>()
+            };
+            for x in 12..88 {
+                assert_eq!(alpha(x as f32 + 0.25, 40.25), u32::from(color.a()));
+            }
+            assert_eq!(alpha(11.25, 32.25), 0);
+            assert_eq!(alpha(88.25, 32.25), 0);
+            assert_eq!(alpha(91.25, 40.25), 0);
+        }
+    }
+
     #[test]
     fn outlines_close_without_a_seam_and_arrow_wings_never_retrace() {
         let ctx = egui::Context::default();

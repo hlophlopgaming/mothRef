@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Marker strokes now have round ends and even opacity through sharp turns and self-intersections, both while drawing and after reopening a board.
+
 - Pen and marker strokes now share a collapsible Drawing Vector Layer by default. Choose Settings → Canvas → Brush strokes to keep each stroke on its own layer.
 
 - On Windows, use DirectX 12 on affected Intel Gen 9–11 integrated GPUs and reveal the blank board when dropping the first images from the Library (#53).
