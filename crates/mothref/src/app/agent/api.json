@@ -53,7 +53,7 @@
   },
   "layout": {
     "description": "Arrange images and notes with the GUI layout algorithms.",
-    "parameters": "mode=horizontal|vertical|grid|optimal, ids?=[], gap?=0 (0..10000; optimal ignores gap), order?=z|name|time|path (path: folders together, numbers by value), count? (horizontal rows / vertical columns)",
+    "parameters": "mode=horizontal|vertical|grid|optimal, ids?=[], gap?=0 (0..10000; optimal ignores gap), order?=z|name|time|path (natural name/path order, strict in rows and columns, size ties in packing), count? (horizontal rows / vertical columns)",
     "cli_name": "arrange"
   },
   "align": {

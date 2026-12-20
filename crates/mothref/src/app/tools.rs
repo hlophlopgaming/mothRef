@@ -497,8 +497,25 @@ impl Tools {
             &mut open,
             &mut top,
             |ui| {
-                let before = settings.preferences();
-                number(ui, Text::Gap, &mut settings.gap, 1.0..=10000.);
+                let previous_gap = settings.gap;
+                let (scope, count) = if board.selection.is_empty() {
+                    (
+                        Text::ExportWholeBoard,
+                        if board.scene.group_count() == 0 {
+                            board.scene.len()
+                        } else {
+                            board.arrange_targets().count()
+                        },
+                    )
+                } else {
+                    (Text::ExportSelectedItems, board.arrange_targets().count())
+                };
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(format!("{} · {count}", text(scope)));
+                    ui.separator();
+                    ui.label(text(Text::Gap));
+                    ui.add(egui::DragValue::new(&mut settings.gap).range(1.0..=10000.));
+                });
                 ui.horizontal(|ui| {
                     ui.label(text(Text::ArrangeOrder));
                     egui::ComboBox::from_id_salt("arrange_order")
@@ -513,67 +530,82 @@ impl Tools {
                             }
                         });
                 });
-                for (i, label) in [Text::LayoutRows, Text::LayoutColumns]
+                let mut layout_button = |ui: &mut egui::Ui, action: Action| {
+                    let on = enabled.get(action as usize).copied().unwrap_or(false);
+                    if ui
+                        .add_enabled_ui(on, |ui| {
+                            moth_ui::icons::labeled_button(
+                                ui,
+                                action.icon().expect("layout icon"),
+                                text(action.label()),
+                                false,
+                            )
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        intents.push(Intent::Action(action));
+                    }
+                };
+                let narrow = ui.available_width() < ui.spacing().slider_width * 3.;
+                let slider_width = if narrow {
+                    ui.spacing().slider_width
+                } else {
+                    ui.available_width() * 0.21
+                };
+                egui::Grid::new("flow_layouts").show(ui, |ui| {
+                    ui.spacing_mut().slider_width = slider_width;
+                    for (i, (action, label)) in [
+                        (Action::Horizontal, Text::LayoutRows),
+                        (Action::Vertical, Text::LayoutColumns),
+                    ]
                     .into_iter()
                     .enumerate()
-                {
-                    ui.add(
-                        egui::Slider::new(
-                            &mut self.arrange.layout_counts[i],
-                            1..=board.scene.len().max(1),
-                        )
-                        .text(text(label)),
-                    );
-                }
-                // Layouts two to a row; the last entry opens this very panel.
-                let layouts: Vec<Action> = super::surfaces::ARRANGE
-                    .iter()
-                    .filter_map(|slot| match slot {
-                        super::surfaces::Slot::Action(Action::ArrangeOptions) => None,
-                        super::surfaces::Slot::Action(action) => Some(*action),
-                        _ => None,
-                    })
-                    .collect();
-                let column = (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
-                egui::Grid::new("arrange_layouts")
-                    .num_columns(2)
-                    .min_col_width(column)
-                    .max_col_width(column)
-                    .show(ui, |ui| {
-                        for (index, action) in layouts.into_iter().enumerate() {
-                            let on = enabled.get(action as usize).copied().unwrap_or(false);
-                            let label = text(action.label());
-                            let clicked = ui
-                                .add_enabled_ui(on, |ui| match action.icon() {
-                                    Some(icon) => {
-                                        moth_ui::icons::labeled_button(ui, icon, label, false)
-                                    }
-                                    None => ui.button(label),
-                                })
-                                .inner
-                                .clicked();
-                            if clicked {
-                                intents.push(Intent::Action(action));
-                            }
-                            if index % 2 == 1 {
-                                ui.end_row();
-                            }
+                    {
+                        layout_button(ui, action);
+                        if narrow {
+                            ui.end_row();
                         }
-                    });
-                number(
-                    ui,
-                    Text::ScaleSelection,
-                    &mut self.arrange.factor,
-                    0.001..=1000.,
-                );
-                super::surfaces::menu(
-                    ui,
-                    &[super::surfaces::Slot::Action(Action::ScaleApply)],
-                    enabled,
-                    registry,
-                    &mut intents,
-                );
-                if before != settings.preferences() {
+                        ui.add_enabled(
+                            count >= 2,
+                            egui::Slider::new(&mut self.arrange.layout_counts[i], 1..=count.max(1))
+                                .text(text(label)),
+                        );
+                        ui.end_row();
+                    }
+                });
+                ui.weak(text(Text::ArrangeRepeat));
+                ui.separator();
+                ui.horizontal(|ui| {
+                    layout_button(ui, Action::Grid);
+                    layout_button(ui, Action::Optimal);
+                });
+                layout_button(ui, Action::PackFit);
+                ui.weak(text(Text::ArrangePacking));
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.label(text(Text::ScaleSelection));
+                    ui.add(
+                        egui::DragValue::new(&mut self.arrange.factor)
+                            .range(0.001..=1000.)
+                            .speed(0.01),
+                    );
+                    if ui
+                        .add_enabled(
+                            enabled
+                                .get(Action::ScaleApply as usize)
+                                .copied()
+                                .unwrap_or(false),
+                            egui::Button::new(text(Text::ScaleApply))
+                                .shortcut_text(registry.label(Action::ScaleApply)),
+                        )
+                        .clicked()
+                    {
+                        intents.push(Intent::Action(Action::ScaleApply));
+                    }
+                });
+                if previous_gap != settings.gap {
                     intents.push(Intent::PreferencesDirty);
                 }
             },
@@ -830,7 +862,7 @@ fn side_panel(
     let viewport = ctx.content_rect();
     let start = top.unwrap_or_else(|| moth_ui::layout::top(ctx, viewport) + gap);
     let width = (tokens.space_xl as f32 * 13.)
-        .min(viewport.width() - gap * 2.)
+        .min(viewport.width() - gap * 4.)
         .max(1.);
     let shown = egui::Area::new(egui::Id::unique(id))
         .order(egui::Order::Middle)

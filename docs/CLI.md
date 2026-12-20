@@ -195,9 +195,10 @@ content at the origin.
 
 `move --by` is relative; `add --at` and `edit --rect` are absolute. To place B right
 of A using visible bounds, calculate `dx=A.x+A.width+gap-B.x`, `dy=A.y-B.y`, then
-move B's UUID (or group UUID). Grid/optimal pack displayed rotated envelopes.
-Horizontal/vertical flow still uses frame dimensions, so use grid/optimal for
-rotated images when overlap must be avoided.
+move B's UUID (or group UUID). All four layouts use displayed rotated bounds and move drawing layers as units.
+For strict ordering use horizontal rows or vertical columns. Name and path order
+compare numbers by value. Grid (Mosaic) and optimal (Tight pack) prioritize
+larger items and use the order to break size ties. Optimal ignores the gap.
 
 `info` includes global `bounds` even on a paginated item response (null for an
 empty board), plus coordinate conventions. Item metadata includes UUID, kind,

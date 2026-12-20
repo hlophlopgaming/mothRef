@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Arrange shows the affected item count and pairs each flow direction with its own slider. Name, date and path actions lay out ordered rows. Mosaic keeps spacing and Tight pack omits it. Rotated frames keep their spacing and drawing layers move intact.
+
 - Marker strokes now have round ends and even opacity through sharp turns and self-intersections, both while drawing and after reopening a board.
 
 - Pen and marker strokes now share a collapsible Drawing Vector Layer by default. Choose Settings → Canvas → Brush strokes to keep each stroke on its own layer.

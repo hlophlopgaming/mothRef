@@ -286,7 +286,12 @@ impl super::tools::Tools {
         ids.sort_unstable();
         let mut hash = std::hash::DefaultHasher::new();
         ids.hash(&mut hash);
-        self.arrange.layout_counts.hash(&mut hash);
+        if let Some(count) = self.arrange.layout_counts.get(mode as usize) {
+            (*count).min(items.len()).hash(&mut hash);
+        }
+        if !matches!(mode, arrange::Arrange::Optimal) {
+            settings.gap.to_bits().hash(&mut hash);
+        }
         let key = (self.arrange.order, mode as u8, hash.finish());
         let repeat = self.arrange.last_arrange == Some(key);
         self.arrange.reversed = repeat && !self.arrange.reversed;
@@ -295,7 +300,7 @@ impl super::tools::Tools {
             self.arrange.random_salt = Uuid::now_v7().as_u128();
         }
         match self.arrange.order {
-            1 => items.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id))),
+            1 => items.sort_by(|a, b| arrange::by_name(a, b)),
             2 => items.sort_by_key(|i| i.id),
             4 => items.sort_by(|a, b| arrange::by_path(a, b)),
             3 => items.sort_by_key(|i| {
@@ -380,6 +385,39 @@ mod tests {
         }
         assert_eq!(settings.gap, 24.);
     }
+    #[test]
+    fn arrange_by_filename_preserves_natural_order_when_changing_gap() {
+        let mut tools = Tools::default();
+        tools.arrange.order = 1;
+        let mut settings = Settings::default();
+        let items = ["ref10.png", "Ref2.png", "ref1.png"].map(|name| {
+            let mut item = Item::text(
+                name,
+                Rect {
+                    x: 0.,
+                    y: 0.,
+                    width: 20.,
+                    height: 10.,
+                },
+                None,
+            );
+            item.name = name.into();
+            item
+        });
+        let mut refs: Vec<_> = items.iter().collect();
+        for gap in [12., 36.] {
+            settings.gap = gap;
+            let commands = tools.arrange(&mut refs, arrange::Arrange::Horizontal, &settings);
+            assert_eq!(
+                refs.iter()
+                    .map(|item| item.name.as_str())
+                    .collect::<Vec<_>>(),
+                ["ref1.png", "Ref2.png", "ref10.png"]
+            );
+            assert!(matches!(commands[1],Command::SetRect{rect,..} if rect.x==20.+gap));
+        }
+    }
+
     #[test]
     fn repeated_arrangement_reverses_the_same_order_without_moving_the_anchor() {
         let a = moth_scene::Item::text(

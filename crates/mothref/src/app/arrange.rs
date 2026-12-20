@@ -146,6 +146,57 @@ pub fn normalize(items: &[&Item], mode: Normalize) -> Vec<Command> {
         .collect()
 }
 
+/// A selected drawing moves as one object. Individually selected strokes
+/// remain editable when their parent is outside the selection.
+pub fn layout_unit(
+    scene: &moth_scene::Scene,
+    item: &Item,
+    selected: impl Fn(moth_scene::Uuid) -> bool,
+) -> bool {
+    (!item.is_group() || item.is_drawing_layer())
+        && !scene
+            .ancestors(item.id)
+            .any(|id| selected(id) && scene.get(id).is_some_and(Item::is_drawing_layer))
+}
+
+/// Groups have derived frames. Translate the members in the same undo batch.
+pub fn move_drawings(scene: &moth_scene::Scene, commands: Vec<Command>) -> Vec<Command> {
+    if scene.group_count() == 0 {
+        return commands;
+    }
+    let mut result = Vec::with_capacity(commands.len());
+    for command in commands {
+        if let Command::SetRect { id, rect } = command
+            && let Some(layer) = scene.get(id).filter(|i| i.is_drawing_layer())
+        {
+            for member in scene.descendants(id) {
+                let Some(item) = scene.get(member).filter(|i| !i.is_group()) else {
+                    continue;
+                };
+                let moved = Rect {
+                    x: item.rect.x + (rect.x - layer.rect.x),
+                    y: item.rect.y + (rect.y - layer.rect.y),
+                    ..item.rect
+                };
+                if !moved.valid() {
+                    return Vec::new();
+                }
+                result.push(Command::SetRect {
+                    id: member,
+                    rect: moved,
+                });
+            }
+        } else {
+            result.push(command);
+        }
+    }
+    result
+}
+
+pub fn by_name(a: &Item, b: &Item) -> std::cmp::Ordering {
+    natural(&a.name, &b.name).then(a.id.cmp(&b.id))
+}
+
 /// Arrange-by-path order: images from the same folder end up next to each other,
 /// folders in order and files within a folder by name, with numbers compared by value
 /// ("2.png" before "10.png") and letter case ignored. Images without a saved source
@@ -211,19 +262,26 @@ pub fn arrange(
     if !gap.is_finite() || !(0.0..=10000.0).contains(&gap) {
         return Vec::new();
     }
-    let Some(first) = items.first() else {
+    if matches!(mode, Arrange::Horizontal | Arrange::Vertical) {
+        return counted(items, mode, 1, gap);
+    }
+    let Some(bounds) = visible_bounds(items.iter().copied()) else {
         return Vec::new();
     };
-    let start = items.iter().fold((first.rect.x, first.rect.y), |a, i| {
-        (a.0.min(i.rect.x), a.1.min(i.rect.y))
-    });
     let mut commands = Vec::with_capacity(items.len());
-    match mode {
-        Arrange::Horizontal => flow(items, usize::MAX, start, gap, &mut commands),
-        Arrange::Vertical => flow(items, 1, start, gap, &mut commands),
-        Arrange::Grid => pack(items, start, gap, choice, split, &mut commands),
-        Arrange::Optimal => pack(items, start, 0., choice, split, &mut commands),
-    }
+    let spacing = if matches!(mode, Arrange::Optimal) {
+        0.
+    } else {
+        gap
+    };
+    pack(
+        items,
+        (bounds.x, bounds.y),
+        spacing,
+        choice,
+        split,
+        &mut commands,
+    );
     commands
 }
 
@@ -236,9 +294,10 @@ pub fn counted(items: &[&Item], mode: Arrange, count: usize, gap: f32) -> Vec<Co
     {
         return Vec::new();
     }
-    let start = items.iter().fold((f32::INFINITY, f32::INFINITY), |a, i| {
-        (a.0.min(i.rect.x), a.1.min(i.rect.y))
-    });
+    let Some(bounds) = visible_bounds(items.iter().copied()) else {
+        return Vec::new();
+    };
+    let start = (bounds.x, bounds.y);
     let count = count.clamp(1, items.len());
     let vertical = matches!(mode, Arrange::Vertical);
     let line_length = |line: usize| items.len() / count + usize::from(line < items.len() % count);
@@ -260,36 +319,27 @@ pub fn counted(items: &[&Item], mode: Arrange, count: usize, gap: f32) -> Vec<Co
             }
             extent = 0.;
         }
-        let rect = Rect { x, y, ..item.rect };
+        let frame = item.rect.rotated_envelope(item.transform.rotation);
+        let [left, top] = frame.lower();
+        let [right, bottom] = frame.upper();
+        let rect = Rect {
+            x: x + (item.rect.x - left),
+            y: y + (item.rect.y - top),
+            ..item.rect
+        };
         if !rect.valid() {
             return Vec::new();
         }
-        push(&mut commands, item, rect);
+        commands.push(Command::SetRect { id: item.id, rect });
         if vertical {
-            y += item.rect.height + gap;
-            extent = extent.max(item.rect.width);
+            y += bottom - top + gap;
+            extent = extent.max(right - left);
         } else {
-            x += item.rect.width + gap;
-            extent = extent.max(item.rect.height);
+            x += right - left + gap;
+            extent = extent.max(bottom - top);
         }
     }
     commands
-}
-
-/// Places items in rows of `columns`, advancing each row by its tallest frame.
-fn flow(items: &[&Item], columns: usize, start: (f32, f32), gap: f32, commands: &mut Vec<Command>) {
-    let (mut x, mut y) = start;
-    let mut row_height = 0.0;
-    for (index, item) in items.iter().enumerate() {
-        if index % columns == 0 && index > 0 {
-            x = start.0;
-            y += row_height + gap;
-            row_height = 0.0;
-        }
-        push(commands, item, Rect { x, y, ..item.rect });
-        x += item.rect.width + gap;
-        row_height = row_height.max(item.rect.height);
-    }
 }
 
 /// Search finite square bins using all displayed sizes, independently of the viewport.
@@ -464,12 +514,6 @@ impl PackingRect {
                 height: down,
             },
         ]
-    }
-}
-
-fn push(commands: &mut Vec<Command>, item: &Item, rect: Rect) {
-    if rect.valid() {
-        commands.push(Command::SetRect { id: item.id, rect });
     }
 }
 
@@ -976,7 +1020,7 @@ mod tests {
                 let mut i=item(n as u8,w,h); i.transform.rotation=rotation; i
             }).collect();
             let refs: Vec<_> = items.iter().collect();
-            for mode in [Arrange::Optimal, Arrange::Grid] {
+            for mode in [Arrange::Horizontal, Arrange::Vertical, Arrange::Optimal, Arrange::Grid] {
                 let commands=arrange(&refs,mode,gap,FreeRectChoice::from_index(choice),GuillotineSplit::from_index(split));
                 proptest::prop_assert_eq!(commands.len(),items.len());
                 let rects=rects(&commands);
@@ -984,7 +1028,7 @@ mod tests {
                     let e=r.rotated_envelope(i.transform.rotation);
                     [e.lower()[0],e.lower()[1],e.upper()[0],e.upper()[1]]
                 }).collect();
-                let spacing = if matches!(mode, Arrange::Grid) { gap } else { 0. };
+                let spacing = if matches!(mode, Arrange::Optimal) { 0. } else { gap };
                 for (n,r) in rects.iter().enumerate() {
                     proptest::prop_assert_eq!((r.width,r.height),(items[n].rect.width,items[n].rect.height));
                     for b in &envelopes[n+1..] {

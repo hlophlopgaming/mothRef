@@ -1096,10 +1096,15 @@ impl Session {
                     "gap must be 0..10000"
                 );
                 let mut items = self.selected(&ids, true)?;
-                items.retain(|i| !i.is_group());
+                let layers: HashSet<_> = items
+                    .iter()
+                    .filter(|i| i.is_drawing_layer())
+                    .map(|i| i.id)
+                    .collect();
+                items.retain(|i| arrange::layout_unit(&self.scene, i, |id| layers.contains(&id)));
                 match order.as_deref().unwrap_or("z") {
                     "z" => {}
-                    "name" => items.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id))),
+                    "name" => items.sort_by(|a, b| arrange::by_name(a, b)),
                     "time" => items.sort_by_key(|i| i.id),
                     "path" => items.sort_by(|a, b| arrange::by_path(a, b)),
                     _ => bail!("order must be z, name, time or path"),
@@ -1130,6 +1135,7 @@ impl Session {
                         arrange::GuillotineSplit::ShorterLeftoverAxis,
                     )
                 };
+                let commands = arrange::move_drawings(&self.scene, commands);
                 ensure!(
                     items.is_empty() || !commands.is_empty(),
                     "layout exceeds geometry limits"
