@@ -1904,7 +1904,7 @@ mod tests {
             None,
         );
         note.transform.note_markup = true;
-        let render = |text| {
+        let render = |text: &str| {
             let mut svg = String::from(
                 r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><g transform="translate(150 50)">"#,
             );
