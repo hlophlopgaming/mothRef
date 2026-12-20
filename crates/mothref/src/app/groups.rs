@@ -4,6 +4,30 @@
 use moth_scene::{Command, FractionalIndex, Group, Item, MAX_GROUP_DEPTH, Rect, Scene, Uuid};
 use std::collections::HashSet;
 
+/// The first stroke and its container are one undo step. Explicitly entered
+/// groups already provide a destination and take precedence over auto-grouping.
+pub(super) fn drawing_parent(
+    scene: &Scene,
+    item: &mut Item,
+    pending: Option<Uuid>,
+) -> Option<Item> {
+    if item.parent.is_some() {
+        return None;
+    }
+    if let Some(id) = pending.or_else(|| scene.drawing_layer()) {
+        item.parent = Some(id);
+        return None;
+    }
+    let mut layer = Item::group(
+        Group::default(),
+        moth_scene::group_frame(item.rect),
+        FractionalIndex::new_before(&item.z),
+    );
+    layer.origin = Item::DRAWING_ORIGIN.into();
+    item.parent = Some(layer.id);
+    Some(layer)
+}
+
 /// Selected items whose own group is not selected: the tops of the selected subtrees.
 fn roots<'a>(scene: &'a Scene, selection: &HashSet<Uuid>) -> Vec<&'a Item> {
     let mut roots: Vec<_> = selection
@@ -250,7 +274,7 @@ pub(super) fn group_at(scene: &Scene, point: [f32; 2], excluded: &HashSet<Uuid>)
             height: 0.001,
         })
         .into_iter()
-        .filter(|item| item.is_group() && !excluded.contains(&item.id))
+        .filter(|item| item.is_group() && !item.is_drawing_layer() && !excluded.contains(&item.id))
         .filter(|item| item.rect.contains_rotated(0., point))
         .max_by_key(|item| scene.ancestors(item.id).count())
         .map(|item| item.id)
@@ -552,6 +576,10 @@ struct Row {
     depth: usize,
     group: bool,
 }
+// The set records deviations from the default: only drawing layers start folded.
+fn folded(item: &Item, toggled: &HashSet<Uuid>) -> bool {
+    item.is_drawing_layer() != toggled.contains(&item.id)
+}
 /// Board items as a tree, topmost first, skipping members of collapsed groups.
 fn rows(scene: &Scene, collapsed: &HashSet<Uuid>) -> Vec<Row> {
     let by_z = |items: &mut Vec<&Item>| {
@@ -567,7 +595,7 @@ fn rows(scene: &Scene, collapsed: &HashSet<Uuid>) -> Vec<Row> {
             depth,
             group: item.is_group(),
         });
-        if item.is_group() && !collapsed.contains(&item.id) {
+        if item.is_group() && !folded(item, collapsed) {
             let mut children: Vec<_> = scene.children(item.id).collect();
             by_z(&mut children);
             stack.extend(children.into_iter().rev().map(|child| (child, depth + 1)));
@@ -579,7 +607,12 @@ pub(super) fn row_label(item: &Item) -> String {
     use moth_ui::{Text, text};
     if let Some(style) = item.group_style() {
         return if style.title.is_empty() {
-            text(Text::UntitledGroup).to_owned()
+            text(if item.is_drawing_layer() {
+                Text::DrawingLayer
+            } else {
+                Text::UntitledGroup
+            })
+            .to_owned()
         } else {
             style.title.clone()
         };
@@ -767,7 +800,7 @@ fn layer_row(
             egui::Vec2::splat(icon + 6.),
         );
         let fold = ui.interact(chevron, response.id.with("fold"), egui::Sense::click());
-        let folded = collapsed.contains(&row.id);
+        let folded = folded(item, collapsed);
         icons::paint(
             ui,
             egui::Rect::from_center_size(chevron.center(), egui::Vec2::splat(icon - 2.)),
@@ -782,12 +815,8 @@ fn layer_row(
                 tokens.text_muted
             },
         );
-        if fold.clicked() {
-            if folded {
-                collapsed.remove(&row.id);
-            } else {
-                collapsed.insert(row.id);
-            }
+        if fold.clicked() && !collapsed.remove(&row.id) {
+            collapsed.insert(row.id);
         }
         x += icon + tokens.space_xs as f32;
         let color = item.group_style().map_or(0, |g| g.color);
@@ -910,6 +939,35 @@ mod chip_tests {
     }
 
     proptest::proptest! {
+        #[test]
+        fn drawing_layer_roundtrips_and_undo_removes_one_stroke_at_a_time(count in 2usize..16) {
+            let mut scene = Scene::default();
+            let mut undo = Vec::new();
+            for index in 0..count {
+                let mut stroke = moth_scene::Stroke::dot([index as f32 * 20., 0.], moth_scene::StrokeStyle::Pen, 3., [0; 3], scene.top()).unwrap();
+                if let Some(layer) = drawing_parent(&scene, &mut stroke, None) {
+                    undo.push(scene.apply(Command::Insert(layer)).unwrap());
+                }
+                undo.push(scene.apply(Command::Insert(stroke)).unwrap());
+            }
+            let id = scene.drawing_layer().unwrap();
+            proptest::prop_assert_eq!(scene.group_count(), 1);
+            proptest::prop_assert_eq!(rows(&scene, &HashSet::new()).len(), 1);
+            proptest::prop_assert_eq!(rows(&scene, &HashSet::from([id])).len(), count + 1);
+            proptest::prop_assert_eq!(landing(&scene, [0., 0.]), None);
+            proptest::prop_assert!(!scene.get(id).unwrap().hits([0., 0.], 0.));
+            let mut bytes = Vec::new();
+            moth_format::board::initialize(&mut bytes).unwrap();
+            moth_format::board::append(&mut bytes, 16, 3, &moth_format::board::snapshot(&scene).unwrap()).unwrap();
+            let restored = moth_format::board::read(&mut std::io::Cursor::new(bytes)).unwrap().scene;
+            proptest::prop_assert_eq!(restored.drawing_layer(), Some(id));
+            for item in scene.items() { proptest::prop_assert_eq!(restored.get(item.id), Some(item)); }
+            scene.apply(undo.pop().unwrap()).unwrap();
+            proptest::prop_assert_eq!(scene.children(id).count(), count - 1);
+            for command in undo.into_iter().rev() { scene.apply(command).unwrap(); }
+            proptest::prop_assert!(scene.is_empty());
+        }
+
         #[test]
         fn origin_grouping_undo_is_identity_and_checkpoint_preserves_origins(origins in proptest::collection::vec(0u8..4, 1..24)) {
             let mut scene = Scene::default();

@@ -108,6 +108,7 @@ schema! {
     };
     menu_bar: bool = false, "menu_bar", Appearance, ShowMenuBar, Kind::Toggle, |s| s.menu_bar.to_string(), |values: &BTreeMap<String,String>| values.get("menu_bar").and_then(|v| v.parse().ok()).unwrap_or(false);
     annotation_color: Option<[u8; 3]> = None, "annotation_color", Canvas, AnnotationColor, Kind::Color(&moth_ui::theme::ACCENTS), |s| moth_ui::theme::encode_color(s.annotation_color), |values: &BTreeMap<String,String>| values.get("annotation_color").and_then(|v| moth_ui::theme::decode_color(v));
+    drawing_layers: u8 = 0, "drawing_layers", Canvas, DrawingLayers, Kind::Choice(&[Text::DrawingLayer, Text::LayerPerStroke]), |s| s.drawing_layers.to_string(), |v: &BTreeMap<String,String>| v.get("drawing_layers").and_then(|v| v.parse().ok()).filter(|v| *v < 2).unwrap_or(0);
     annotation_size: f32 = 100., "annotation_size", Canvas, AnnotationSize, Kind::Number(f64::EPSILON, f32::MAX as f64, "%"), |s| s.annotation_size.to_string(), |v: &BTreeMap<String,String>| v.get("annotation_size").and_then(|v|v.parse::<f32>().ok()).filter(|v| v.is_finite() && *v > 0.).unwrap_or(100.);
     snap_points: bool = false, "snap_points", Canvas, SnapGrid, Kind::Toggle, |s| s.snap_points.to_string(), |v: &BTreeMap<String,String>| v.get("snap_points").or_else(|| v.get("snap_grid")).and_then(|v|v.parse().ok()).unwrap_or(false);
     grid_spacing: f32 = 100., "grid_spacing", Canvas, GridSpacing, Kind::Number(1.,10000., ""), |s| s.grid_spacing.to_string(), |v: &BTreeMap<String,String>| v.get("grid_spacing").and_then(|v|v.parse::<f32>().ok()).filter(|v| v.is_finite() && (1. ..=10000.).contains(v)).unwrap_or(100.);
@@ -1349,6 +1350,11 @@ mod tests {
     #[test]
     fn schema_roundtrips_and_rejects_invalid_values() {
         let mut settings = Settings::default();
+        assert_eq!(settings.drawing_layers, 0);
+        settings.load(&BTreeMap::from([("drawing_layers".into(), "1".into())]));
+        assert_eq!(settings.drawing_layers, 1);
+        settings.load(&BTreeMap::from([("drawing_layers".into(), "2".into())]));
+        assert_eq!(settings.drawing_layers, 0);
         assert!(!settings.backup_copies);
         settings.load(&BTreeMap::from([("backup_copies".into(), "true".into())]));
         assert!(settings.backup_copies);

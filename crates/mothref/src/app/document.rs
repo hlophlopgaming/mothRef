@@ -1236,7 +1236,7 @@ mod tests {
         .unwrap();
         let mut workspace = workspace::Workspace::new(board, Arc::new(|| {}));
         // Hold the replies so this exercises the slow-disk path on any machine.
-        let (send, _requests) = crossbeam_channel::bounded(2);
+        let (send, requests) = crossbeam_channel::bounded(2);
         let (replies, receive) = crossbeam_channel::bounded(2);
         workspace.board.boards.requests = send;
         workspace.board.boards.results = receive;
@@ -1251,14 +1251,14 @@ mod tests {
             tip: [10., 0.],
         };
         let first = drawing.item(&workspace.board, false).unwrap();
-        workspace.persist_ink(first.clone());
+        workspace.persist_ink(first.clone(), true);
         assert!(!workspace.board.idle());
         assert!(workspace.board.accepts_ink());
         let second = drawing.item(&workspace.board, false).unwrap();
         assert!(first.z < second.z);
-        workspace.persist_ink(second.clone());
+        workspace.persist_ink(second.clone(), true);
         // A full transport refuses an extra stroke without leaving a phantom preview.
-        workspace.persist_ink(drawing.item(&workspace.board, false).unwrap());
+        workspace.persist_ink(drawing.item(&workspace.board, false).unwrap(), true);
         assert_eq!(workspace.board.intake.pending_ink.len(), 2);
         assert!(workspace.board.scene.is_empty());
 
@@ -1271,14 +1271,28 @@ mod tests {
                 events: Vec::new(),
             });
         };
+        let moth_platform::boards::Request::ApplyBatch(batch) = requests.try_recv().unwrap() else {
+            panic!("expected ink batch")
+        };
+        assert_eq!(batch.len(), 2);
+        let layer = workspace.board.intake.pending_ink[0].parent.unwrap();
+        assert_eq!(workspace.board.intake.pending_ink[1].parent, Some(layer));
+        let moth_platform::boards::Request::ApplyBatch(next) = requests.try_recv().unwrap() else {
+            panic!("expected second batch")
+        };
+        assert_eq!(next.len(), 1);
         replies
             .send(Completion::AppliedBatch(
-                vec![Command::Insert(first.clone())],
+                batch.into_iter().map(|(command, _)| command).collect(),
                 vec![],
             ))
             .unwrap();
         pump(&mut workspace);
-        assert!(workspace.board.scene.get(first.id).is_some());
+        assert_eq!(workspace.board.scene.drawing_layer(), Some(layer));
+        assert_eq!(
+            workspace.board.scene.get(first.id).unwrap().parent,
+            Some(layer)
+        );
         assert!(
             workspace
                 .board

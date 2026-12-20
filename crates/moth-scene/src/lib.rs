@@ -502,7 +502,7 @@ pub struct Item {
     pub id: Uuid,
     /// Source filename only, retained for sorting without storing a native path.
     pub name: String,
-    /// Folder identity of an automatic group, kept when the group is renamed.
+    /// Persistent identity of an automatic folder group or drawing layer.
     pub origin: String,
     /// What the item shows: original image bytes or a note's text.
     pub content: Content,
@@ -518,6 +518,14 @@ pub struct Item {
     pub source: Option<Source>,
 }
 impl Item {
+    /// Reserved automatic group origin. A NUL cannot occur in a folder path.
+    pub const DRAWING_ORIGIN: &str = "\0mothref:drawing";
+
+    /// Drawing layers have members but no visible group frame.
+    pub fn is_drawing_layer(&self) -> bool {
+        self.origin == Self::DRAWING_ORIGIN && self.is_group()
+    }
+
     /// Appends an image above the supplied fractional index.
     pub fn image(blob: BlobId, rect: Rect, above: Option<&FractionalIndex>) -> Self {
         Self {
@@ -712,6 +720,9 @@ impl Item {
 
     /// Tests the rotated frame, or the painted path for an annotation.
     pub fn hits(&self, point: [f32; 2], tolerance: f32) -> bool {
+        if self.is_drawing_layer() {
+            return false;
+        }
         match self.stroke() {
             Some(stroke) => stroke.hits(
                 self.rect,
@@ -1361,6 +1372,17 @@ impl Scene {
     /// Metadata count is useful without exposing mutable scene storage.
     pub fn len(&self) -> usize {
         self.items.len()
+    }
+    /// Search only groups, independent of the number of pen samples or strokes.
+    pub fn drawing_layer(&self) -> Option<Uuid> {
+        self.children
+            .keys()
+            .copied()
+            .filter(|id| {
+                self.get(*id)
+                    .is_some_and(|item| item.parent.is_none() && item.is_drawing_layer())
+            })
+            .min()
     }
     /// Number of groups; cheap because every live group keeps a member set.
     pub fn group_count(&self) -> usize {

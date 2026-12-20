@@ -113,6 +113,10 @@ pub(super) enum Operation {
         #[arg(long, default_value = "pen", value_parser = ["pen", "marker", "arrow", "line", "rectangle", "ellipse"])]
         #[serde(default = "pen_style")]
         style: String,
+        /// Add a pen or marker stroke to the board's shared drawing layer.
+        #[arg(long)]
+        #[serde(default)]
+        drawing_layer: bool,
         #[arg(long = "point", required_unless_present = "from", value_parser = super::cli::pair, allow_hyphen_values = true)]
         #[serde(default)]
         points: Vec<[f32; 2]>,
@@ -842,6 +846,7 @@ impl Session {
             }
             Stroke {
                 style,
+                drawing_layer,
                 points,
                 from,
                 to,
@@ -868,7 +873,11 @@ impl Session {
                 };
                 let width = width.unwrap_or_else(|| style.width());
                 let top = self.top();
-                let item = match (from, to) {
+                ensure!(
+                    !drawing_layer || style.freehand(),
+                    "drawing_layer requires pen or marker"
+                );
+                let mut item = match (from, to) {
                     (Some(from), Some(to)) => {
                         ensure!(
                             style == StrokeStyle::Arrow && points.is_empty(),
@@ -896,8 +905,15 @@ impl Session {
                     _ => bail!("a connector needs both a source and a destination item"),
                 };
                 let identity = item.id.to_string();
+                let mut commands = Vec::new();
+                if drawing_layer
+                    && let Some(layer) = groups::drawing_parent(&self.scene, &mut item, None)
+                {
+                    commands.push(Command::Insert(layer));
+                }
                 let geometry = item_json(&item);
-                self.apply(vec![Command::Insert(item)])?;
+                commands.push(Command::Insert(item));
+                self.apply(commands)?;
                 Ok(json!({"id":identity,"item":geometry}))
             }
             Edit {

@@ -1731,10 +1731,9 @@ impl App {
                     erase.sample(board, p.position);
                     if !erase.strokes.is_empty() {
                         self.workspace.persist_batch(
-                            erase
-                                .strokes
+                            groups::removal(&board.scene, erase.strokes.into_iter().collect())
                                 .into_iter()
-                                .map(|id| (Command::Remove(id), None))
+                                .map(|command| (command, None))
                                 .collect(),
                         );
                     }
@@ -1806,7 +1805,10 @@ impl App {
                     drawing.sample(point, true, self.input.modifiers.shift);
                     if let Some(mut item) = drawing.item(board, false) {
                         item.parent = board.entered;
-                        self.workspace.persist_ink(item);
+                        self.workspace.persist_ink(
+                            item,
+                            drawing.style.freehand() && self.settings.drawing_layers == 0,
+                        );
                     }
                 }
             }
@@ -2376,7 +2378,7 @@ impl App {
             .query(rect)
             .iter()
             .filter(|i| board.presented(i))
-            .filter(|i| Some(i.id) != entered)
+            .filter(|i| Some(i.id) != entered && !i.is_drawing_layer())
             .map(|i| selection::target(&board.scene, entered, i.id))
             .collect();
         selection::area(

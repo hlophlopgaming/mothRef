@@ -45,7 +45,7 @@
   },
   "stroke": {
     "description": "Draw a vector stroke or connect two canvas items with an arrow.",
-    "parameters": "style?=pen|marker|arrow|line|rectangle|ellipse, points?=[[x,y],...] (two endpoints for line or arrow, opposite corners for rectangle or ellipse), from? and to? (item UUIDs, both required for a connected arrow), width? (board units), color? (0xRRGGBB); CLI uses repeated --point x,y or --style arrow --from UUID --to UUID"
+    "parameters": "drawing_layer?=false (pen or marker, CLI --drawing-layer), style?=pen|marker|arrow|line|rectangle|ellipse, points?=[[x,y],...] (two endpoints for line or arrow, opposite corners for rectangle or ellipse), from? and to? (item UUIDs, both required for a connected arrow), width? (board units), color? (0xRRGGBB); CLI uses repeated --point x,y or --style arrow --from UUID --to UUID"
   },
   "edit": {
     "description": "Edit a frame, note, label or content transform.",

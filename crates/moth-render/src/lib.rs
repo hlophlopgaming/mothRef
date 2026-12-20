@@ -348,7 +348,10 @@ struct CanvasItem {
 fn canvas_items<'a>(items: &'a [&Item]) -> impl Iterator<Item = CanvasItem> + 'a {
     items.iter().filter_map(|item| {
         let blob = item.render_key();
-        let group = item.group_style().map(|style| style.color);
+        let group = item
+            .group_style()
+            .filter(|_| !item.is_drawing_layer())
+            .map(|style| style.color);
         (blob.is_some() || group.is_some()).then_some(CanvasItem {
             blob,
             group,
@@ -1603,7 +1606,7 @@ impl Registry {
         instances: &mut Vec<Instance>,
         classes: &mut Vec<usize>,
     ) {
-        if let Some(group) = item.group_style() {
+        if let Some(group) = item.group_style().filter(|_| !item.is_drawing_layer()) {
             let mut style = self
                 .backdrops
                 .get(group.color as usize)

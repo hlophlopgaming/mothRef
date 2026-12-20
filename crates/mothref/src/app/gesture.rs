@@ -260,8 +260,16 @@ impl Erasing {
                 .extend(board.scene.query(region).into_iter().filter_map(|item| {
                     (item.stroke().is_some()
                         && board.presented(item)
-                        && super::selection::target(&board.scene, board.entered, item.id)
-                            == item.id
+                        && {
+                            let target =
+                                super::selection::target(&board.scene, board.entered, item.id);
+                            target == item.id
+                                || (item.parent == Some(target)
+                                    && board
+                                        .scene
+                                        .get(target)
+                                        .is_some_and(|group| group.is_drawing_layer()))
+                        }
                         && item.hits(point, radius))
                     .then_some(item.id)
                 }));

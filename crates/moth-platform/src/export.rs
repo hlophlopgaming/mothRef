@@ -485,7 +485,10 @@ fn copy_original(
 /// Expand selected groups without rendering their backdrops as part of the selection.
 fn picture_items<'a>(scene: &'a Scene, ids: &[Uuid]) -> io::Result<Vec<&'a Item>> {
     let mut items: Vec<_> = if ids.is_empty() {
-        scene.items().collect()
+        scene
+            .items()
+            .filter(|item| !item.is_drawing_layer())
+            .collect()
     } else {
         let mut pending = ids.to_vec();
         let mut visited = std::collections::HashSet::new();

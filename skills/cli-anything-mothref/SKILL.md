@@ -155,6 +155,8 @@ the bounding box. Each shape is a single stroke and can anchor a connector.
 For freehand or
 translucent strokes, use `--style pen` or `--style marker` and pass the path with
 repeated `--point`. Set `--color 0xRRGGBB` and `--width N` in board units.
+Use `--drawing-layer` (JSON `"drawing_layer":true`) with pen or marker to create or reuse the shared vector layer. The CLI keeps strokes separate when omitted.
+
 JSON uses `{"op":"stroke","style":"arrow","points":[[40,40],[160,90]]}`.
 Attach an arrow to two canvas frames with
 `mothref stroke BOARD --style arrow --from SOURCE_UUID --to TARGET_UUID` or

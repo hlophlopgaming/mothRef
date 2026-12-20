@@ -1014,6 +1014,23 @@ fn image_marks_survive_reopen_and_can_be_replaced_and_removed() {
 }
 
 #[test]
+fn drawing_layer_survives_reopen_and_keeps_standalone_strokes_separate() {
+    let cli = Native::new();
+    cli.op("create", &[]);
+    let mut args = vec!["--point", "0,0", "--point", "10,10"];
+    let loose = cli.op("stroke", &args);
+    assert!(loose["results"][0]["item"]["parent"].is_null());
+    args.push("--drawing-layer");
+    let pen = cli.op("stroke", &args);
+    let parent = &pen["results"][0]["item"]["parent"];
+    assert!(parent.is_string());
+    args.extend(["--style", "marker"]);
+    let marker = cli.op("stroke", &args);
+    assert_eq!(&marker["results"][0]["item"]["parent"], parent);
+    assert_eq!(cli.info()["items"].as_array().unwrap().len(), 4);
+}
+
+#[test]
 fn annotation_commands_persist_strokes_and_reflow_scaled_cards() {
     let cli = Native::new();
     cli.op("create", &[]);

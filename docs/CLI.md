@@ -145,6 +145,8 @@ The editor also accepts the visible markers `•`, `□` and `▣` followed by a
 `info` returns the presentation as `transform.note_kind`. Older plain notes can opt in via `edit --note-markup`. Text, font size,
 and wrapping edits reflow the card unless `--rect` sets the frame explicitly.
 
+Use `--drawing-layer` (JSON `"drawing_layer":true`) with pen or marker to create or reuse the shared vector layer. The CLI keeps strokes separate when omitted.
+
 `stroke` takes board-space points. Use two endpoints for `line` or `arrow`, or two
 opposite corners of the bounding box for `rectangle` or `ellipse`. For example,
 `mothref stroke BOARD --style rectangle --point 20,30 --point 180,120`.

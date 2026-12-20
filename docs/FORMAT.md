@@ -289,6 +289,11 @@ stays frozen, and `corpus/moth/v10.moth` adds a group with an origin.
 
 ## Migration 10 → 11: annotations
 
+The shared drawing layer uses an ordinary tag `23` group with the reserved
+origin `\0mothref:drawing` (a NUL byte followed by ASCII). The prefix keeps
+it distinct from folder paths. Its strokes use the existing parent UUID.
+Older readers that support annotations show the layer as an ordinary group.
+
 Tag `24` inserts a vector stroke. After the tag are a UUIDv7, the frame rectangle
 (four f32), the schema-5 transform (32 bytes), and the parent UUID (zero when
 loose). Three u8 encode sRGB, then an f32 gives the line width as a fraction of

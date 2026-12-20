@@ -681,10 +681,12 @@
     "operation": "edit"
   },
   "DrawPen": {
-    "operation": "stroke"
+    "operation": "stroke",
+    "parameters": {"style": "pen", "drawing_layer": true}
   },
   "DrawMarker": {
-    "operation": "stroke"
+    "operation": "stroke",
+    "parameters": {"style": "marker", "drawing_layer": true}
   },
   "DrawLine": {
     "operation": "stroke"

@@ -369,11 +369,25 @@ impl Workspace {
         self.try_persist(request);
     }
     /// Keep each accepted stroke visible until its own journal reply arrives.
-    pub(super) fn persist_ink(&mut self, item: Item) {
-        if self.try_persist(moth_platform::boards::Request::ApplyBatch(vec![(
-            Command::Insert(item.clone()),
-            None,
-        )])) {
+    pub(super) fn persist_ink(&mut self, mut item: Item, shared: bool) {
+        let mut batch = Vec::new();
+        if shared {
+            // A parent missing from the scene is queued ahead of us in the journal.
+            let pending = self
+                .board
+                .intake
+                .pending_ink
+                .iter()
+                .filter_map(|stroke| stroke.parent)
+                .find(|id| self.board.scene.get(*id).is_none());
+            if let Some(layer) =
+                super::groups::drawing_parent(&self.board.scene, &mut item, pending)
+            {
+                batch.push((Command::Insert(layer), None));
+            }
+        }
+        batch.push((Command::Insert(item.clone()), None));
+        if self.try_persist(moth_platform::boards::Request::ApplyBatch(batch)) {
             self.board.intake.pending_ink.push_back(item);
         }
     }
@@ -852,11 +866,12 @@ impl Workspace {
                     batch,
                     errors,
                 } => {
+                    self.board.notify_errors(errors);
                     if let Some(id) = confirmed_ink {
                         self.board.motion.remove(id);
-                    }
-                    self.board.notify_errors(errors);
-                    if batch {
+                        // Select the stroke consistently even when its layer was inserted with it.
+                        self.board.selection = HashSet::from([id]);
+                    } else if batch {
                         if !inserted.is_empty() {
                             self.board.selection = inserted.into_iter().collect();
                         } else if self.board.selection.is_empty() {

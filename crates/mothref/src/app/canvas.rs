@@ -402,7 +402,14 @@ fn items(
                     .show(ui, item, view.camera, view.viewport, c.enabled),
             );
         }
-        if item.is_group() {
+        if item.is_group()
+            && (!item.is_drawing_layer()
+                || board
+                    .group_edits
+                    .renaming
+                    .as_ref()
+                    .is_some_and(|(id, _)| *id == item.id))
+        {
             groups.push(item.as_ref().clone());
         }
         match item.render_key() {
