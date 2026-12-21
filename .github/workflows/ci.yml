@@ -18,6 +18,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Compile the Windows installer script with a minimal payload
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path package
+          Copy-Item LICENSE package/
+          $version = python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])'
+          & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" "/DAppVersion=$version" packaging/windows/mothref.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

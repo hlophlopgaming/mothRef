@@ -2,16 +2,17 @@
 
 ## Unreleased
 
-## 0.3.0-alpha.8 — 2026-12-21
+## 0.3.0-alpha.9 — 2026-12-21
 
 > **Linux x86_64 AppImage users — manual download required**
 >
 > The file name changed from `mothref-linux-x86_64.AppImage` to `MothRef-x86_64.AppImage`.
-> [Download MothRef-x86_64.AppImage](https://github.com/hlophlopgaming/mothRef/releases/download/v0.3.0-alpha.8/MothRef-x86_64.AppImage), make it executable
+> [Download MothRef-x86_64.AppImage](https://github.com/hlophlopgaming/mothRef/releases/download/v0.3.0-alpha.9/MothRef-x86_64.AppImage), make it executable
 > with `chmod +x MothRef-x86_64.AppImage` and launch it. Update any shortcuts that point to
 > the old filename. Older updaters can still use the identical copy under the old name.
 > ARM64 users need no changes.
 
+- Fix compilation of the Windows installer. The alpha.8 build was not published.
 - Notes support two heading sizes, quotes, code, centering, indentation, formatting copy and paste, and links to local files. Insert a heading label for a large title without a card.
 - Export code lines and use the labels of local file and board links in rendered notes.
 - Create a note with an image or group selected to keep them together. Use Parent to first selected for existing items. View a group alone and press Esc to return. Layers supports F2 for individual items and shows source, dimensions and status icons.

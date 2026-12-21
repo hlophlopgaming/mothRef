@@ -50,9 +50,10 @@ Root: HKCU; Subkey: "Software\Classes\MothRef.Board\shell\open\command"; ValueTy
 Filename: "{app}\mothref.exe"; Description: "{cm:LaunchProgram,MothRef}"; Flags: nowait postinstall skipifsilent
 
 [Code]
-procedure CurUninstallStepChanged(Step: TUninstallStep);
 const
   Handler = 'Software\Classes\.moth\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}';
+
+procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
   Provider: String;
 begin

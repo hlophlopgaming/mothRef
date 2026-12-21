@@ -132,20 +132,20 @@
 <img src="docs/screenshots/gamut.png" alt="Иллюстрация Peacock Dragon рядом с карточкой цветового охвата, цветовым кругом и образцами в тёмной теме MothRef" width="900">
 </details>
 
-### Новое в alpha.8
+### Новое в alpha.9
 
 - Перетаскивайте изображения из браузера на Wayland, выбирайте картинки из ZIP и сравнивайте оригиналы рядом.
 - Прикрепляйте заметки с форматированием к изображениям и открывайте группы по отдельности. Расставляйте объекты с интервалами или без зазоров.
 - Рисуйте на общем векторном слое. Маркер сохраняет равномерную прозрачность на поворотах.
 
-**Совместимость файлов.** Версия [0.3.0-alpha.8](docs/releases/v0.3.0-alpha.8.md) сохраняет доски в схеме 17. Если планируете вернуться к alpha.6, оставьте отдельную копию. См. [журнал изменений](CHANGELOG.md).
+**Совместимость файлов.** Версия [0.3.0-alpha.9](docs/releases/v0.3.0-alpha.9.md) сохраняет доски в схеме 17. Если планируете вернуться к alpha.6, оставьте отдельную копию. См. [журнал изменений](CHANGELOG.md).
 
 <a id="download"></a>
 
 ## Скачать
 
 Скачайте [публичную альфу на GitHub Releases](https://github.com/hlophlopgaming/mothRef/releases).
-В [релизе 0.3.0-alpha.8](docs/releases/v0.3.0-alpha.8.md#downloads) есть ZIP и установщик для Windows, архивы и DMG для macOS (Apple Silicon и Intel), архивы и AppImage для Linux x86_64 и ARM64, пакеты DEB и RPM для x86_64, пакет и рецепт сборки для Arch Linux. См. [форматы и установку](docs/RELEASING.md#downloads-and-installation).
+В [релизе 0.3.0-alpha.9](docs/releases/v0.3.0-alpha.9.md#downloads) есть ZIP и установщик для Windows, архивы и DMG для macOS (Apple Silicon и Intel), архивы и AppImage для Linux x86_64 и ARM64, пакеты DEB и RPM для x86_64, пакет и рецепт сборки для Arch Linux. См. [форматы и установку](docs/RELEASING.md#downloads-and-installation).
 
 Сборки Windows не подписаны. Сборки macOS не прошли нотаризацию.
 
