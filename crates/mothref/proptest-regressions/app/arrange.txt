@@ -1,0 +1,3 @@
+# Rotated images in long rows and columns. Regression cases from Linux and Windows CI.
+cc 6b8df93f3d7724df3e1b195b16e0c903e7c66c9455fa88bc5c6e2dd2cbae57a8
+cc 714512486e77a8e50d042ccb27486d1e0193f03a94e1dee5c62377f6ca966276

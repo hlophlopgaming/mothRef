@@ -305,41 +305,60 @@ pub fn counted(items: &[&Item], mode: Arrange, count: usize, gap: f32) -> Vec<Co
     let mut next_line = line_length(line);
     let mut commands = Vec::with_capacity(items.len());
     let (mut x, mut y) = start;
-    let mut extent = 0.0f32;
+    let mut line_end = f32::NEG_INFINITY;
     for (index, item) in items.iter().enumerate() {
         if index == next_line {
             line += 1;
             next_line += line_length(line);
-            if vertical {
-                x += extent + gap;
-                y = start.1;
+            (x, y) = if vertical {
+                (line_end + gap, start.1)
             } else {
-                y += extent + gap;
-                x = start.0;
-            }
-            extent = 0.;
+                (start.0, line_end + gap)
+            };
+            line_end = f32::NEG_INFINITY;
         }
-        let frame = item.rect.rotated_envelope(item.transform.rotation);
-        let [left, top] = frame.lower();
-        let [right, bottom] = frame.upper();
+        let half = [item.rect.width / 2., item.rect.height / 2.];
+        let centered = Rect {
+            x: -half[0],
+            y: -half[1],
+            ..item.rect
+        };
+        let extent = centered.rotated_envelope(item.transform.rotation).upper();
         let rect = Rect {
-            x: x + (item.rect.x - left),
-            y: y + (item.rect.y - top),
+            x: aligned_origin(x, half[0], extent[0]),
+            y: aligned_origin(y, half[1], extent[1]),
             ..item.rect
         };
         if !rect.valid() {
             return Vec::new();
         }
         commands.push(Command::SetRect { id: item.id, rect });
+        // Advance from the displayed edge of the stored f32 frame.
+        let right = (rect.x + half[0]) + extent[0];
+        let bottom = (rect.y + half[1]) + extent[1];
         if vertical {
-            y += bottom - top + gap;
-            extent = extent.max(right - left);
+            y = bottom + gap;
+            line_end = line_end.max(right);
         } else {
-            x += right - left + gap;
-            extent = extent.max(bottom - top);
+            x = right + gap;
+            line_end = line_end.max(bottom);
         }
     }
     commands
+}
+
+// Invert rotated_envelope's two rounded operations without stepping inside the gap.
+fn aligned_origin(edge: f32, half: f32, extent: f32) -> f32 {
+    let mut center = edge + extent;
+    if center - extent < edge {
+        center = center.next_up();
+    }
+    let origin = center - half;
+    if origin + half < center {
+        origin.next_up()
+    } else {
+        origin
+    }
 }
 
 /// Search finite square bins using all displayed sizes, independently of the viewport.
