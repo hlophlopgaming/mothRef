@@ -80,9 +80,30 @@ impl InputState {
     }
 }
 
-/// Physical chords remain usable with non-Latin layouts, as existing MothRef shortcuts did.
+/// Match the character produced by the current keyboard layout.
+/// Non-Latin layouts fall back to the physical key so Latin shortcuts stay reachable.
 pub(super) fn key(event: &winit::event::KeyEvent) -> Option<egui::Key> {
-    let winit::keyboard::PhysicalKey::Code(code) = event.physical_key else {
+    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+    mapped_key(&event.key_without_modifiers(), event.physical_key)
+}
+
+fn mapped_key(
+    logical: &winit::keyboard::Key,
+    physical: winit::keyboard::PhysicalKey,
+) -> Option<egui::Key> {
+    logical_key(logical).or_else(|| physical_key(physical))
+}
+
+fn logical_key(key: &winit::keyboard::Key) -> Option<egui::Key> {
+    match key {
+        winit::keyboard::Key::Named(named) => egui::Key::from_name(&format!("{named:?}")),
+        winit::keyboard::Key::Character(text) => egui::Key::from_name(text),
+        winit::keyboard::Key::Dead(_) | winit::keyboard::Key::Unidentified(_) => None,
+    }
+}
+
+fn physical_key(physical: winit::keyboard::PhysicalKey) -> Option<egui::Key> {
+    let winit::keyboard::PhysicalKey::Code(code) = physical else {
         return None;
     };
     let name = format!("{code:?}");
@@ -310,6 +331,41 @@ mod tests {
     use super::super::bindings::{Action, Registry};
     use super::*;
     use egui::Key;
+    #[test]
+    fn shortcuts_follow_the_layout_character() {
+        use winit::keyboard::{Key, KeyCode, PhysicalKey};
+        // Dvorak types S on the QWERTY semicolon key, and O on the QWERTY S key.
+        assert_eq!(
+            mapped_key(
+                &Key::Character("s".into()),
+                PhysicalKey::Code(KeyCode::Semicolon)
+            ),
+            Some(egui::Key::S)
+        );
+        assert_eq!(
+            mapped_key(
+                &Key::Character("o".into()),
+                PhysicalKey::Code(KeyCode::KeyS)
+            ),
+            Some(egui::Key::O)
+        );
+        assert_eq!(
+            mapped_key(
+                &Key::Character("s".into()),
+                PhysicalKey::Code(KeyCode::KeyS)
+            ),
+            Some(egui::Key::S)
+        );
+        // A non-Latin layout still reaches the Latin shortcut through the physical key.
+        assert_eq!(
+            mapped_key(
+                &Key::Character("ы".into()),
+                PhysicalKey::Code(KeyCode::KeyS)
+            ),
+            Some(egui::Key::S)
+        );
+    }
+
     #[test]
     fn only_a_plain_mouse_right_press_claims_default_pan() {
         use moth_platform::input::{Phase, Pointer};

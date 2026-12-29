@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keyboard shortcuts follow the active keyboard layout.
+
 ## 0.3.0-alpha.8 — 2026-12-21
 
 > **Linux x86_64 AppImage users — manual download required**

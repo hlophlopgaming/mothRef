@@ -64,7 +64,7 @@ Two-contact pan and visible zoom, fit, previous/next and menu controls remain pe
 Open **Settings → Keys and mouse → Keyboard and mouse bindings** (also available from the `/` cheat sheet). Search by localized
 name or stable action ID. Each row shows an editable proposed chord and the current
 binding. Leave a chord empty to unbind it. `Cmd` is the portable Ctrl/Command
-modifier; `Shift`, `Alt`, `Super` (Windows/Linux), physical key names (`R`, `ArrowLeft`, `F2`, `Space`)
+modifier; `Shift`, `Alt`, `Super` (Windows/Linux), layout key names (`R`, `ArrowLeft`, `F2`, `Space`)
 and `Mouse1/2/3` (left/right/middle) compose exact chords. Examples:
 `Cmd+Shift+S`, `Alt+Mouse1`, `Space+Mouse1`. Keyboard actions require keys;
 drag actions require a mouse button, optionally with one held key.
@@ -220,8 +220,9 @@ tap/drag/cancel, focus isolation and repeat handling. Synthetic egui tests exerc
 palette arrows, Enter, unavailable actions and Escape, and current/unbound tooltip
 labels. Adapter tests preserve left/right/middle identity through a full gesture.
 Manual native input qualification on Linux/Windows/macOS, hardware pen/touch and
-non-US keyboard layouts remains unverified; physical key positions are used,
-as in MothRef's previous command shortcuts. No PureRef binary was inspected.
+non-US keyboard layouts remains unverified. Shortcuts follow the character
+produced by the current layout, and fall back to the physical key when that
+character is not a Latin shortcut key. No PureRef binary was inspected.
 
 Validation for this change: workspace clippy and tests passed, followed by the
 final changed-crate tests after focus/gesture guards were tightened. The tier-2
