@@ -3566,6 +3566,7 @@ impl App {
                 self.input.gestures.cancel();
                 self.input.modifiers = egui::Modifiers::NONE;
                 self.input.super_key = false;
+                self.input.pressed_keys.clear();
                 self.input.held.clear();
                 self.input.pan_time = None;
                 self.input.pending_focus = None;
@@ -3583,7 +3584,7 @@ impl App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                let Some(key) = input::key(&event) else {
+                let Some(key) = self.input.key(&event) else {
                     return;
                 };
                 if self.workspace.board.refs.active() && !self.workspace.confirm_close {

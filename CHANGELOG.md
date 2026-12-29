@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Keyboard shortcuts follow the active keyboard layout.
+- Letter shortcuts follow the active keyboard layout, including Dvorak. Non-Latin letters still use the physical key.
 
 ## 0.3.0-alpha.8 — 2026-12-21
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Groups pointer adaptation, gesture recognition and current native input state.
 use moth_platform::input::{Adapter, Gestures, Kind};
+use winit::keyboard::{Key as LayoutKey, KeyCode, PhysicalKey};
 
 #[derive(Default)]
 pub(super) struct InputState {
@@ -11,6 +12,7 @@ pub(super) struct InputState {
     pub modifiers: egui::Modifiers,
     pub super_key: bool,
     pub held: std::collections::HashSet<egui::Key>,
+    pub(super) pressed_keys: std::collections::HashMap<PhysicalKey, egui::Key>,
     pub pan_time: Option<std::time::Instant>,
     pub pending_focus: Option<egui::Key>,
     pub pointer_action: Option<super::bindings::Action>,
@@ -78,40 +80,54 @@ impl InputState {
         }
         rejected
     }
-}
 
-/// Match the character produced by the current keyboard layout.
-/// Non-Latin layouts fall back to the physical key so Latin shortcuts stay reachable.
-pub(super) fn key(event: &winit::event::KeyEvent) -> Option<egui::Key> {
-    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-    mapped_key(&event.key_without_modifiers(), event.physical_key)
-}
+    pub(super) fn key(&mut self, event: &winit::event::KeyEvent) -> Option<egui::Key> {
+        use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+        self.track_key(
+            event.physical_key,
+            &event.key_without_modifiers(),
+            event.state.is_pressed(),
+        )
+    }
 
-fn mapped_key(
-    logical: &winit::keyboard::Key,
-    physical: winit::keyboard::PhysicalKey,
-) -> Option<egui::Key> {
-    logical_key(logical).or_else(|| physical_key(physical))
-}
-
-fn logical_key(key: &winit::keyboard::Key) -> Option<egui::Key> {
-    match key {
-        winit::keyboard::Key::Named(named) => egui::Key::from_name(&format!("{named:?}")),
-        winit::keyboard::Key::Character(text) => egui::Key::from_name(text),
-        winit::keyboard::Key::Dead(_) | winit::keyboard::Key::Unidentified(_) => None,
+    // A layout switch must not change a held key on repeat or release.
+    fn track_key(
+        &mut self,
+        physical: PhysicalKey,
+        logical: &LayoutKey,
+        pressed: bool,
+    ) -> Option<egui::Key> {
+        if !pressed {
+            return self.pressed_keys.remove(&physical);
+        }
+        if let Some(&key) = self.pressed_keys.get(&physical) {
+            return Some(key);
+        }
+        let key = mapped_key(logical, physical)?;
+        self.pressed_keys.insert(physical, key);
+        Some(key)
     }
 }
 
-fn physical_key(physical: winit::keyboard::PhysicalKey) -> Option<egui::Key> {
-    let winit::keyboard::PhysicalKey::Code(code) = physical else {
+fn mapped_key(logical: &LayoutKey, physical: PhysicalKey) -> Option<egui::Key> {
+    let PhysicalKey::Code(code) = physical else {
         return None;
     };
     let name = format!("{code:?}");
-    egui::Key::from_name(
-        name.strip_prefix("Key")
-            .or_else(|| name.strip_prefix("Digit"))
-            .unwrap_or(&name),
-    )
+    // Without modifiers, NumLock is lost (keypad decimal can become Delete)
+    // and the AZERTY number row produces punctuation instead of digits.
+    if !name.starts_with("Numpad")
+        && !name.starts_with("Digit")
+        && let LayoutKey::Character(text) = logical
+        && let Some(key) = egui::Key::from_name(text)
+    {
+        // On Russian keyboards the slash shortcut shares its key with the period.
+        if code == KeyCode::Slash && key == egui::Key::Period {
+            return Some(egui::Key::Slash);
+        }
+        return Some(key);
+    }
+    egui::Key::from_name(&name)
 }
 
 /// Wheel and trackpad navigation share the same canvas ownership check.
@@ -331,39 +347,52 @@ mod tests {
     use super::super::bindings::{Action, Registry};
     use super::*;
     use egui::Key;
+
     #[test]
     fn shortcuts_follow_the_layout_character() {
-        use winit::keyboard::{Key, KeyCode, PhysicalKey};
-        // Dvorak types S on the QWERTY semicolon key, and O on the QWERTY S key.
-        assert_eq!(
-            mapped_key(
-                &Key::Character("s".into()),
-                PhysicalKey::Code(KeyCode::Semicolon)
-            ),
-            Some(egui::Key::S)
-        );
-        assert_eq!(
-            mapped_key(
-                &Key::Character("o".into()),
-                PhysicalKey::Code(KeyCode::KeyS)
-            ),
-            Some(egui::Key::O)
-        );
-        assert_eq!(
-            mapped_key(
-                &Key::Character("s".into()),
-                PhysicalKey::Code(KeyCode::KeyS)
-            ),
-            Some(egui::Key::S)
-        );
-        // A non-Latin layout still reaches the Latin shortcut through the physical key.
-        assert_eq!(
-            mapped_key(
-                &Key::Character("ы".into()),
-                PhysicalKey::Code(KeyCode::KeyS)
-            ),
-            Some(egui::Key::S)
-        );
+        for (code, text, expected) in [
+            (KeyCode::Semicolon, "s", Key::S),
+            (KeyCode::KeyS, "o", Key::O),
+            (KeyCode::KeyS, "s", Key::S),
+            (KeyCode::KeyS, "ы", Key::S),
+            (KeyCode::Slash, "z", Key::Z),
+            (KeyCode::Slash, ".", Key::Slash),
+            (KeyCode::Digit6, "-", Key::Num6),
+        ] {
+            assert_eq!(
+                mapped_key(&LayoutKey::Character(text.into()), PhysicalKey::Code(code)),
+                Some(expected),
+                "{code:?} producing {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn keypad_shortcuts_ignore_num_lock_navigation_aliases() {
+        use winit::keyboard::NamedKey;
+        for (code, alias, expected) in [
+            (KeyCode::NumpadDecimal, NamedKey::Delete, Key::Period),
+            (KeyCode::Numpad2, NamedKey::ArrowDown, Key::Num2),
+            (KeyCode::Numpad7, NamedKey::Home, Key::Num7),
+            (KeyCode::Delete, NamedKey::Delete, Key::Delete),
+        ] {
+            assert_eq!(
+                mapped_key(&LayoutKey::Named(alias), PhysicalKey::Code(code)),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn layout_switch_keeps_the_pressed_key_until_release() {
+        let mut input = InputState::default();
+        let physical = PhysicalKey::Code(KeyCode::KeyA);
+        let a = LayoutKey::Character("a".into());
+        let q = LayoutKey::Character("q".into());
+        assert_eq!(input.track_key(physical, &a, true), Some(Key::A));
+        assert_eq!(input.track_key(physical, &q, true), Some(Key::A));
+        assert_eq!(input.track_key(physical, &q, false), Some(Key::A));
+        assert_eq!(input.track_key(physical, &q, true), Some(Key::Q));
     }
 
     #[test]
