@@ -52,6 +52,12 @@ An action being present in a menu does not mean its PureRef binding is implement
 | Zoom / 100% | `=` / `−`; bind Zoom to 100% in the editor |
 | Library / close tab / overlay | `Ctrl+L` / `Ctrl+W` / `Ctrl+T` |
 
+Letter shortcuts follow the active layout. For example, Ctrl+S saves on the
+key that types S on Dvorak. For non-Latin letters, use the physical QWERTY
+position. The digit keys and keypad keep their physical bindings, as does
+the `/` key when it types a period on a Russian keyboard. Switching layouts
+while holding a key takes effect on its next press.
+
 Keyboard actions match **exact modifiers** and are suppressed in text editors,
 modals and active drags. Single-shot actions do not repeat while held; nudges and
 zoom may repeat. A Space tap focuses the hovered item or the selected group;
@@ -64,7 +70,7 @@ Two-contact pan and visible zoom, fit, previous/next and menu controls remain pe
 Open **Settings → Keys and mouse → Keyboard and mouse bindings** (also available from the `/` cheat sheet). Search by localized
 name or stable action ID. Each row shows an editable proposed chord and the current
 binding. Leave a chord empty to unbind it. `Cmd` is the portable Ctrl/Command
-modifier; `Shift`, `Alt`, `Super` (Windows/Linux), physical key names (`R`, `ArrowLeft`, `F2`, `Space`)
+modifier; `Shift`, `Alt`, `Super` (Windows/Linux), key names (`R`, `ArrowLeft`, `F2`, `Space`)
 and `Mouse1/2/3` (left/right/middle) compose exact chords. Examples:
 `Cmd+Shift+S`, `Alt+Mouse1`, `Space+Mouse1`. Keyboard actions require keys;
 drag actions require a mouse button, optionally with one held key.
@@ -220,8 +226,7 @@ tap/drag/cancel, focus isolation and repeat handling. Synthetic egui tests exerc
 palette arrows, Enter, unavailable actions and Escape, and current/unbound tooltip
 labels. Adapter tests preserve left/right/middle identity through a full gesture.
 Manual native input qualification on Linux/Windows/macOS, hardware pen/touch and
-non-US keyboard layouts remains unverified; physical key positions are used,
-as in MothRef's previous command shortcuts. No PureRef binary was inspected.
+non-US keyboard layouts remains unverified. No PureRef binary was inspected.
 
 Validation for this change: workspace clippy and tests passed, followed by the
 final changed-crate tests after focus/gesture guards were tightened. The tier-2

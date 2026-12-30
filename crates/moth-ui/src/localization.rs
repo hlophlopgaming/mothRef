@@ -56,69 +56,6 @@ pub fn text(key: Text) -> &'static str {
     translated(locale(), key)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn plural_counts_and_messages_follow_the_render_language() {
-        assert_eq!(
-            Message::Count(Text::AddedImages, 6).render(Locale::EN),
-            "Added images: 6"
-        );
-        assert_eq!(
-            Message::Count(Text::AddedImages, 6).render(Locale::RU),
-            "Добавлено изображений: 6"
-        );
-        assert_eq!(item_counts(Locale::EN, 1, 2), "1 image · 2 notes");
-        assert_eq!(item_counts(Locale::EN, 1, 0), "1 image");
-        assert_eq!(item_counts(Locale::RU, 0, 1), "1 заметка");
-        assert_eq!(item_counts(Locale::EN, 0, 0), "0 images");
-        for (count, noun) in [
-            (0, "изображений"),
-            (1, "изображение"),
-            (2, "изображения"),
-            (5, "изображений"),
-            (11, "изображений"),
-            (12, "изображений"),
-            (21, "изображение"),
-            (24, "изображения"),
-            (111, "изображений"),
-        ] {
-            assert_eq!(item_counts(Locale::RU, count, 0), format!("{count} {noun}"));
-            assert_eq!(
-                item_counts(Locale::RU, count, 1),
-                if count == 0 {
-                    "1 заметка".to_owned()
-                } else {
-                    format!("{count} {noun} · 1 заметка")
-                }
-            );
-        }
-        let message = Message::Count(Text::ImportSkippedCount, 3);
-        assert_eq!(message.render(Locale::EN), "Imported; skipped 3 items");
-        assert_eq!(
-            message.render(Locale::RU),
-            "Импортировано; пропущено элементов: 3"
-        );
-        let saved = Message::from(Text::Saved);
-        assert_ne!(saved.render(Locale::EN), saved.render(Locale::RU));
-    }
-    #[test]
-    fn catalogs_and_language_tags() {
-        assert_eq!(Locale::from_code(" RU_ru.UTF-8 "), Some(Locale::RU));
-        assert_eq!(Locale::from_code("en-GB"), Some(Locale::EN));
-        assert_eq!(Locale::from_code("unknown"), None);
-        let english = &CATALOGS[Locale::EN.0];
-        for language in Locale::ALL {
-            let catalog = &CATALOGS[language.0];
-            assert!(!catalog.name.is_empty());
-            assert_eq!(catalog.strings.len(), english.strings.len());
-            assert!(catalog.strings.iter().all(|s| !s.trim().is_empty()));
-        }
-        assert_eq!(english.strings[index(Text::Title)], "MothRef");
-    }
-}
-
 /// Resolves a key without changing the application language.
 pub fn translated(language: Locale, key: Text) -> &'static str {
     CATALOGS[language.0].strings[index(key)]
@@ -202,5 +139,68 @@ impl Message {
             }
             Self::Detail(detail) => detail.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn plural_counts_and_messages_follow_the_render_language() {
+        assert_eq!(
+            Message::Count(Text::AddedImages, 6).render(Locale::EN),
+            "Added images: 6"
+        );
+        assert_eq!(
+            Message::Count(Text::AddedImages, 6).render(Locale::RU),
+            "Добавлено изображений: 6"
+        );
+        assert_eq!(item_counts(Locale::EN, 1, 2), "1 image · 2 notes");
+        assert_eq!(item_counts(Locale::EN, 1, 0), "1 image");
+        assert_eq!(item_counts(Locale::RU, 0, 1), "1 заметка");
+        assert_eq!(item_counts(Locale::EN, 0, 0), "0 images");
+        for (count, noun) in [
+            (0, "изображений"),
+            (1, "изображение"),
+            (2, "изображения"),
+            (5, "изображений"),
+            (11, "изображений"),
+            (12, "изображений"),
+            (21, "изображение"),
+            (24, "изображения"),
+            (111, "изображений"),
+        ] {
+            assert_eq!(item_counts(Locale::RU, count, 0), format!("{count} {noun}"));
+            assert_eq!(
+                item_counts(Locale::RU, count, 1),
+                if count == 0 {
+                    "1 заметка".to_owned()
+                } else {
+                    format!("{count} {noun} · 1 заметка")
+                }
+            );
+        }
+        let message = Message::Count(Text::ImportSkippedCount, 3);
+        assert_eq!(message.render(Locale::EN), "Imported; skipped 3 items");
+        assert_eq!(
+            message.render(Locale::RU),
+            "Импортировано; пропущено элементов: 3"
+        );
+        let saved = Message::from(Text::Saved);
+        assert_ne!(saved.render(Locale::EN), saved.render(Locale::RU));
+    }
+    #[test]
+    fn catalogs_and_language_tags() {
+        assert_eq!(Locale::from_code(" RU_ru.UTF-8 "), Some(Locale::RU));
+        assert_eq!(Locale::from_code("en-GB"), Some(Locale::EN));
+        assert_eq!(Locale::from_code("unknown"), None);
+        let english = &CATALOGS[Locale::EN.0];
+        for language in Locale::ALL {
+            let catalog = &CATALOGS[language.0];
+            assert!(!catalog.name.is_empty());
+            assert_eq!(catalog.strings.len(), english.strings.len());
+            assert!(catalog.strings.iter().all(|s| !s.trim().is_empty()));
+        }
+        assert_eq!(english.strings[index(Text::Title)], "MothRef");
     }
 }
